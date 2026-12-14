@@ -16,7 +16,6 @@ import { newTopupRef, receiptText } from '../services/orders.js';
 import { rupiah, truncate, escapeHtml, minutesLeft } from '../utils/format.js';
 import * as views from './views.js';
 import { handleCekText, handleFlowButton, handleFlowText, startCek, startOrder } from './flow.js';
-import { API_RETRY_HINT } from './text.js';
 
 function extraOf(view) {
   return { parse_mode: 'HTML', disable_web_page_preview: true, ...(view.keyboard || {}) };
@@ -59,9 +58,8 @@ async function showMainMenu(ctx) {
   return respond(ctx, views.mainMenuView(counts(), { balance }));
 }
 
-async function showList(ctx, session, catKey, page = 1, { reset = false } = {}) {
+async function showList(ctx, session, catKey, page = 1) {
   if (!CATEGORY_MAP.has(catKey)) catKey = 'semua';
-  if (reset) session.filters[catKey] = {};
   const filters = defaultFilters(catKey, session.filters[catKey] || {});
   session.filters[catKey] = filters;
 
@@ -160,7 +158,7 @@ async function showTrxList(ctx, page = 1) {
   } catch (err) {
     const friendly = friendlyError(err);
     return respond(ctx, {
-      text: `❌ ${friendly.text}\n\n${API_RETRY_HINT}`,
+      text: `❌ ${friendly.text}`,
       keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
     });
   }

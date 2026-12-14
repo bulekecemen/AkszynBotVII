@@ -67,12 +67,11 @@ export function chipsKeyboard(catKey, defs, filters, page) {
   return rows;
 }
 
-export function listView({ catKey, title, total, page, pages, items, defs, filters, search }) {
+export function listView({ catKey, title, total, page, pages, items, defs, filters }) {
   const category = CATEGORY_MAP.get(catKey);
   const headerTitle = title || (category ? `${category.title} — ${category.hint}` : 'Produk');
   const lines = [`<b>${escapeHtml(headerTitle)}</b>`, `${total} varian`];
 
-  if (search) lines.push(`Pencarian: <i>${escapeHtml(search)}</i>`);
   const filterText = defs?.length ? activeFiltersText(catKey, filters) : '';
   if (filterText) lines.push(`Filter: ${escapeHtml(filterText)}`);
   lines.push(`Halaman ${page} / ${pages}`);
@@ -95,7 +94,7 @@ export function itemButton(variant, stockSuffix = '') {
   return Markup.button.callback(truncateButton(`${prefix}${name}${price}`, 62), `prod:${variant.id}`);
 }
 
-export function listNavKeyboard(catKey, page, pages, { search = false } = {}) {
+export function listNavKeyboard(catKey, page, pages) {
   const rows = [];
   if (page < pages) rows.push([Markup.button.callback('➡️', `cat:${catKey}:${page + 1}`)]);
   rows.push([
@@ -158,13 +157,6 @@ export function confirmKeyboard() {
   return keyboard([
     [Markup.button.callback('✅ Bayar Sekarang', 'flow:confirm')],
     [Markup.button.callback('❌ Batal', 'flow:cancel')],
-  ]);
-}
-
-export function backKeyboard(catKey) {
-  return keyboard([
-    [Markup.button.callback('⬅️ Kembali', 'nav:back'), Markup.button.callback('🔎 Cari', `cari:${catKey || 'semua'}`)],
-    [Markup.button.callback('🏠 Menu Utama', 'menu:utama')],
   ]);
 }
 

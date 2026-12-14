@@ -50,7 +50,7 @@ function newRef(prefix, chatId) {
   return `${prefix}-${chatId || '0'}-${Date.now().toString(36).toUpperCase()}${random}`.slice(0, 50);
 }
 
-export async function purchaseCheck(variant, data) {
+async function purchaseCheck(variant, data) {
   if (variant.stock !== null && variant.stock <= 0) {
     throw new ApiError(400, 'OUT_OF_STOCK', 'Stok habis.');
   }
@@ -102,18 +102,13 @@ export async function checkout(variant, data, { chatId, prefix = 'TG' } = {}) {
 
   try {
     const res = await api.trxCreate(body);
-    return { res, lockToken, refId: body.ref_id };
+    return { res, refId: body.ref_id };
   } catch (err) {
     if (lockToken) {
       api.unlock(lockToken).catch(() => {});
     }
     throw err;
   }
-}
-
-export function releaseLock(lockToken) {
-  if (!lockToken) return;
-  api.unlock(lockToken).catch(() => {});
 }
 
 /* ------------------------------------------------------------------ */

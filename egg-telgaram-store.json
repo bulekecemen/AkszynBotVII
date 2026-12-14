@@ -1,0 +1,163 @@
+{
+  "_comment": "Egg Pterodactyl untuk Telgaram Store Bot (Node.js). Impor lewat Admin -> Nests -> Import Egg.",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-14T00:00:00+00:00",
+  "name": "Telgaram Store Bot",
+  "author": "bulekecemen",
+  "description": "Bot Telegram Telgaram Store (Node.js + Telegraf) dengan server webhook SekaliPay di port alokasi panel. Variabel egg dipakai langsung sebagai environment variable, jadi .env tidak wajib. Webhook butuh URL publik HTTPS: pakai reverse proxy atau Cloudflare Tunnel.",
+  "features": null,
+  "docker_images": {
+    "Node.js 22": "ghcr.io/pterodactyl/yolks:nodejs_22",
+    "Node.js 20": "ghcr.io/pterodactyl/yolks:nodejs_20"
+  },
+  "file_denylist": [],
+  "startup": "if [[ -d .git ]] && [[ \"{{AUTO_UPDATE}}\" == \"1\" ]]; then git pull --ff-only || true; fi; if [[ ! -d node_modules ]]; then /usr/local/bin/npm install --omit=dev; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/index.js",
+  "config": {
+    "files": {},
+    "startup": "{\"done\": [\"[server]\"]}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nset -e\n\nmkdir -p /mnt/server\ncd /mnt/server\n\napk add --no-cache git curl >/dev/null 2>&1 || true\n\necho \"Memasang Telgaram Store Bot...\"\n\nif [[ -n \"${GIT_ADDRESS}\" ]]; then\n  if [[ -d .git ]]; then\n    echo \"Repo sudah ada, perbarui ke branch ${BRANCH:-main}...\"\n    git fetch --all\n    git checkout \"${BRANCH:-main}\"\n    git reset --hard \"origin/${BRANCH:-main}\"\n  else\n    echo \"Mengunduh ${GIT_ADDRESS} (branch ${BRANCH:-main})...\"\n    git clone --depth 1 --branch \"${BRANCH:-main}\" \"${GIT_ADDRESS}\" .\n  fi\nelse\n  echo \"GIT_ADDRESS kosong. Unggah file bot ke folder server lewat File Manager.\"\nfi\n\nmkdir -p data\n\nif [[ -f package.json ]]; then\n  echo \"package.json ditemukan. Dependensi dipasang saat server pertama kali start.\"\nelse\n  echo \"PERINGATAN: package.json tidak ada. Unggah kode bot atau isi GIT_ADDRESS.\"\nfi\n\necho \"Instalasi selesai.\"\n",
+      "container": "ghcr.io/pterodactyl/installers:alpine",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Token Bot Telegram",
+      "description": "Token dari @BotFather.",
+      "env_variable": "BOT_TOKEN",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string",
+      "field_type": "text"
+    },
+    {
+      "name": "API Key SekaliPay",
+      "description": "API key reseller. IP node harus di-whitelist di dashboard SekaliPay.",
+      "env_variable": "SEKALIPAY_API_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Webhook Secret",
+      "description": "Secret dari POST /v1/webhook/secret. Kosongkan bila belum memakai webhook.",
+      "env_variable": "SEKALIPAY_WEBHOOK_SECRET",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Admin Chat ID",
+      "description": "Chat id admin untuk notifikasi pesanan dan error teknis.",
+      "env_variable": "ADMIN_CHAT_ID",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "URL Publik",
+      "description": "URL HTTPS server, mis. https://bot.domain.com. Dipakai di log callback webhook.",
+      "env_variable": "PUBLIC_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Nama Toko",
+      "description": "Nama toko yang tampil di pesan bot.",
+      "env_variable": "STORE_NAME",
+      "default_value": "Telgaram Store",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Markup Harga (%)",
+      "description": "Harga jual = harga API + persen ini. 0 berarti sama dengan harga API.",
+      "env_variable": "MARKUP_PERCENT",
+      "default_value": "0",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "Item per Halaman",
+      "description": "Jumlah produk per halaman (1-10).",
+      "env_variable": "PAGE_SIZE",
+      "default_value": "8",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Interval Sync Katalog (ms)",
+      "description": "Interval delta sync katalog. Minimal 60000.",
+      "env_variable": "CATALOG_SYNC_INTERVAL_MS",
+      "default_value": "600000",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Base URL API",
+      "description": "Jangan ubah kecuali SekaliPay memberi URL lain.",
+      "env_variable": "SEKALIPAY_BASE_URL",
+      "default_value": "https://sekalipay.com/api",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Repo Git",
+      "description": "Repo yang diunduh saat instalasi. Kosongkan bila mengunggah file manual.",
+      "env_variable": "GIT_ADDRESS",
+      "default_value": "https://github.com/bulekecemen/AkszynBotVII.git",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Branch Git",
+      "description": "Branch yang dipakai.",
+      "env_variable": "BRANCH",
+      "default_value": "main",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Auto Update",
+      "description": "1 = git pull setiap server start.",
+      "env_variable": "AUTO_UPDATE",
+      "default_value": "0",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:0,1",
+      "field_type": "text"
+    }
+  ]
+}

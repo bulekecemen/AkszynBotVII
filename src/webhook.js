@@ -39,11 +39,11 @@ function detailKeyboard(refId) {
   };
 }
 
-async function pushToUser(bot, refId, text, keyboard = true) {
+async function pushToUser(bot, refId, text) {
   const stored = getOrder(refId);
   if (!stored?.chatId) return false;
 
-  if (stored.messageId && keyboard) {
+  if (stored.messageId) {
     try {
       await bot.telegram.editMessageText(stored.chatId, stored.messageId, undefined, truncate(text, 3900), {
         parse_mode: 'HTML',
@@ -132,8 +132,6 @@ async function processEvent(bot, event, payload) {
     await notifyAdmin(`⚠️ Webhook tanpa ref_id: ${escapeHtml(event)}`);
     return;
   }
-
-  updateOrder(refId, { status: payload?.data?.status || undefined });
 
   if (event === 'order.paid') {
     await refreshOrder(bot, refId, '💳 Pembayaran diterima. Pesanan sedang diproses.');

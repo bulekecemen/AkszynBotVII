@@ -200,10 +200,6 @@ function mapVariant(apiCategory, product, variant) {
   };
 }
 
-function isSmm(apiCategory, variant) {
-  return variant.order_process === 'smm' || /\bsmm\b/i.test(apiCategory?.name || '');
-}
-
 /* ------------------------------------------------------------------ */
 /* Sinkronisasi katalog                                                */
 /* ------------------------------------------------------------------ */
