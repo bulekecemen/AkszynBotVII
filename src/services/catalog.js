@@ -43,6 +43,9 @@ const EWALLET_HINTS = /\bdana\b|gopay|go pay|ovo|shopeepay|astra ?pay|brizzi|fla
 const DIGITAL_HINTS = /pulsa|paket data|\bdata\b|telkomsel|indosat|smartfren|by\.?u|\bxl\b|\baxis\b|\btri\b|three|sms|telepon|voice/i;
 const VOUCHER_HINTS = /voucher|gift ?card|redeem|steam wallet|google play|itunes/i;
 
+// Status katalog yang berarti layanan sedang tidak siap jual.
+const UNAVAILABLE_STATUS = /^(off|inactive|disabled|sold[_ -]?out|habis|empty|unavailable|not[_ ]?ready)$/i;
+
 function detectCategory(apiCategoryName, variant) {
   const name = String(apiCategoryName || '');
   for (const [key, pattern] of CATEGORY_PATTERNS) {
@@ -162,6 +165,12 @@ function mapVariant(apiCategory, product, variant) {
   const isSmm = Boolean(variant.is_smm) || variant.order_process === 'smm' || categoryKey === 'smm';
   const orderProcess = isSmm ? 'smm' : variant.order_process || 'auto';
   const openDenom = Boolean(meta.open_denom) || requiresField('provider_qty');
+  const status = variant.status ? String(variant.status).trim().toLowerCase() : null;
+  const stock = variant.stock === null || variant.stock === undefined ? null : Number(variant.stock);
+  // Item SMM yang habis/belum siap tidak ditampilkan. Nilainya ikut sync katalog,
+  // jadi item muncul lagi otomatis saat status provider kembali siap.
+  const listed =
+    !isSmm || !(UNAVAILABLE_STATUS.test(status || '') || (stock !== null && stock <= 0));
   return {
     id: Number(variant.id),
     sku: variant.sku ? sanitizeText(variant.sku) : null,
@@ -170,7 +179,9 @@ function mapVariant(apiCategory, product, variant) {
     sellPrice: sellPrice(variant.price),
     comparePrice:
       Number(variant.compare_price || variant.original_price || variant.price_normal || variant.price_before) || null,
-    stock: variant.stock === null || variant.stock === undefined ? null : Number(variant.stock),
+    stock,
+    status,
+    listed,
     orderProcess,
     isSmm,
     h2hProvider: variant.h2h_provider || null,
@@ -298,8 +309,13 @@ export function catalogStatus() {
 
 export function counts() {
   const out = Object.fromEntries(CATEGORIES.map((c) => [c.key, 0]));
-  for (const row of state.variants) out[row.categoryKey] = (out[row.categoryKey] || 0) + 1;
-  out.semua = state.variants.length;
+  let total = 0;
+  for (const row of state.variants) {
+    if (row.listed === false) continue;
+    out[row.categoryKey] = (out[row.categoryKey] || 0) + 1;
+    total += 1;
+  }
+  out.semua = total;
   return out;
 }
 
@@ -325,7 +341,9 @@ function presentOptions(variants, field, labels, extra = {}) {
 }
 
 function variantsOf(catKey) {
-  return catKey === 'semua' ? state.variants : state.variants.filter((v) => v.categoryKey === catKey);
+  const rows = catKey === 'semua' ? state.variants : state.variants.filter((v) => v.categoryKey === catKey);
+  // Item SMM yang habis tidak ikut tampil sampai statusnya siap lagi.
+  return rows.filter((v) => v.listed !== false);
 }
 
 export function filtersFor(catKey, variants = variantsOf(catKey)) {
@@ -497,6 +515,7 @@ export async function searchItems(text, catKey = 'semua') {
     for (const product of category.products || []) {
       for (const variant of product.variants || []) {
         const mapped = mapVariant(category, product, variant);
+        if (mapped.listed === false) continue;
         if (catKey === 'semua' || mapped.categoryKey === catKey) rows.push(mapped);
       }
     }

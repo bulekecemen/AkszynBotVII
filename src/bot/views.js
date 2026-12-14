@@ -112,7 +112,8 @@ export function listNavKeyboard(catKey, page, pages) {
 }
 
 export function detailView(variant) {
-  const available = variant.stock === null || variant.stock > 0;
+  const hidden = variant.listed === false;
+  const available = !hidden && (variant.stock === null || variant.stock > 0);
   let badge = '⚡ Pengiriman Instan';
   if (variant.orderProcess === 'manual') badge = '🛠️ Diproses Admin';
   else if (variant.orderProcess === 'smm') badge = '📈 Proses Bertahap';
@@ -149,12 +150,16 @@ export function detailView(variant) {
   if (variant.validation.available) {
     lines.push(`Validasi akun: tersedia${variant.validation.requiresZoneId ? ' (butuh Server ID)' : ''}`);
   }
+  if (hidden) {
+    lines.push('', '⛔ Layanan ini sedang habis. Katalog menampilkannya lagi otomatis saat statusnya siap.');
+  }
   if (variant.description) lines.push('', escapeHtml(variant.description.slice(0, 400)));
 
   const rows = [];
   if (variant.validation.available) rows.push([Markup.button.callback('🛡️ Cek Akun', `cek:${variant.id}`)]);
   // Tombol tetap aktif; purchase_check saat checkout yang menentukan bisa dibeli atau tidak.
-  rows.push([Markup.button.callback('✅ Beli Sekarang', `order:${variant.id}`)]);
+  // Item SMM yang habis tidak diberi tombol beli karena belum siap dipesan.
+  if (!hidden) rows.push([Markup.button.callback('✅ Beli Sekarang', `order:${variant.id}`)]);
   rows.push([Markup.button.callback('⬅️ Kembali', 'nav:back'), Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
 
   return { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) };
@@ -203,23 +208,29 @@ export function trxListView(transactions, pagination) {
   return { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) };
 }
 
+export function activeChannels(channels) {
+  // Metode yang belum aktif (status selain "on") tidak ditampilkan.
+  return (Array.isArray(channels) ? channels : []).filter((ch) => ch.status === 'on');
+}
+
 export function saldoChannelsView(channels) {
+  const active = activeChannels(channels);
   const lines = ['➕ <b>Isi Saldo</b>', '', 'Pilih metode pembayaran:', ''];
   const rows = [];
 
-  for (const ch of channels) {
-    const off = ch.status !== 'on';
+  if (!active.length) {
+    lines.push('Belum ada metode pembayaran yang aktif. Coba lagi nanti.');
+  }
+
+  for (const ch of active) {
     lines.push(
-      `${off ? '⛔' : '✅'} <b>${escapeHtml(ch.name)}</b> · ${escapeHtml(ch.type || '')}`,
+      `✅ <b>${escapeHtml(ch.name)}</b> · ${escapeHtml(ch.type || '')}`,
       `Min ${rupiah(ch.minimum)} – maks ${rupiah(ch.maximum)}`,
       `Biaya: ${rupiah(ch.fee_flat)}${Number(ch.fee_percentage) ? ` + ${ch.fee_percentage}%` : ''}`,
       '',
     );
     rows.push([
-      Markup.button.callback(
-        truncateButton(`${off ? '⛔' : '💳'} ${ch.name}`, 58),
-        `saldo:ch:${ch.service}`,
-      ),
+      Markup.button.callback(truncateButton(`💳 ${ch.name}`, 58), `saldo:ch:${ch.service}`),
     ]);
   }
 

@@ -238,7 +238,10 @@ function paymentStatusView(refId, result) {
 async function showChannels(ctx, session) {
   try {
     const res = await api.channels();
-    const channels = [...(res?.data || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    // Hanya metode aktif yang disimpan dan ditampilkan.
+    const channels = views
+      .activeChannels(res?.data)
+      .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
     session.channels = channels;
     return respond(ctx, views.saldoChannelsView(channels));
   } catch (err) {
@@ -255,14 +258,14 @@ async function pickChannel(ctx, session, service) {
   if (!channel) {
     try {
       const res = await api.channels();
-      session.channels = res?.data || [];
+      session.channels = views.activeChannels(res?.data);
       channel = session.channels.find((c) => c.service === service);
     } catch {
       channel = null;
     }
   }
 
-  if (!channel) return answer(ctx, 'Metode tidak ditemukan. Muat ulang halaman.', true);
+  if (!channel) return answer(ctx, 'Metode tidak ditemukan. Buka lagi menu Isi Saldo.', true);
   if (channel.status !== 'on') return answer(ctx, 'Metode ini sedang nonaktif.', true);
 
   session.topup = {

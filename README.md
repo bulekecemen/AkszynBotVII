@@ -5,6 +5,9 @@ Bot Telegram katalog + order untuk API Reseller SekaliPay.
 Fitur: katalog 8 kategori, filter, pencarian, cek akun, isi saldo, pesanan, leaderboard,
 alur auto/manual/h2h/SMM, tagihan pascabayar, lock stok, dan webhook bertanda tangan.
 
+Item SMM yang statusnya `off`/habis atau stoknya `0` tidak ditampilkan di katalog dan
+pencarian. Item muncul lagi otomatis setelah sync katalog membawa status siap.
+
 ## Isi folder
 
 ```
