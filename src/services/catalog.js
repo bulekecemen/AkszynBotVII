@@ -1,0 +1,507 @@
+import { api } from '../api/client.js';
+import { config } from '../config.js';
+import { slugify } from '../utils/format.js';
+
+export const CATEGORIES = [
+  { key: 'semua', title: '🔎 SEMUA', short: 'Semua', hint: 'Pilih produk', emoji: '🔎' },
+  { key: 'aplikasi', title: '🛍️ APLIKASI PREMIUM', short: 'Aplikasi Premium', hint: 'Pilih nominal/lisensi', emoji: '🛍️' },
+  { key: 'game', title: '🎮 GAME 🇮🇩', short: 'Game', hint: 'Pilih nominal', emoji: '💎' },
+  { key: 'ewallet', title: '💳 E-WALLET', short: 'E-Wallet', hint: 'Pilih layanan', emoji: '💳' },
+  { key: 'digital', title: '📶 TOP UP & DIGITAL SERVICES', short: 'Top Up & Digital', hint: 'Pilih nominal', emoji: '📶' },
+  { key: 'voucher', title: '🎟️ VOUCHER', short: 'Voucher', hint: 'Pilih voucher', emoji: '🎟️' },
+  { key: 'smm', title: '📈 SMM', short: 'SMM', hint: 'Pilih layanan', emoji: '📈' },
+  { key: 'tagihan', title: '🧾 TAGIHAN (PPOB)', short: 'Tagihan', hint: 'Cek & bayar tagihan', emoji: '🧾' },
+];
+
+export const CATEGORY_MAP = new Map(CATEGORIES.map((c) => [c.key, c]));
+
+const state = {
+  variants: [],
+  byId: new Map(),
+  serverTime: null,
+  syncedAt: null,
+  syncing: null,
+  lastError: null,
+};
+
+/* ------------------------------------------------------------------ */
+/* Deteksi kategori & atribut filter                                   */
+/* ------------------------------------------------------------------ */
+
+const CATEGORY_PATTERNS = [
+  ['tagihan', /tagihan|ppob|pascabayar|postpaid/i],
+  ['smm', /\bsmm\b|social media/i],
+  ['voucher', /voucher|gift\s?card|redeem|kode/i],
+  ['ewallet', /e-?wallet|dompet|uang elektronik|emoney|e-money/i],
+  ['digital', /pulsa|paket data|digital service|top ?up &|operator|\bsms\b|telepon/i],
+  ['game', /\bgame\b|gaming/i],
+  ['aplikasi', /aplikasi|premium|apk|software|langganan/i],
+];
+
+const TAGIHAN_HINTS = /bpjs|pln|indihome|biznet|first media|iconnet|cbn|comet|pdam|tagihan|telkom|speedy|tv kabel|gramedia|gas pgn|internet/i;
+const EWALLET_HINTS = /\bdana\b|gopay|go pay|ovo|shopeepay|astra ?pay|brizzi|flazz|e-?money|tapcash|linkaja|jenius|sakuku/i;
+const DIGITAL_HINTS = /pulsa|paket data|\bdata\b|telkomsel|indosat|smartfren|by\.?u|\bxl\b|\baxis\b|\btri\b|three|sms|telepon|voice/i;
+const VOUCHER_HINTS = /voucher|gift ?card|redeem|steam wallet|google play|itunes/i;
+
+function detectCategory(apiCategoryName, variant) {
+  const name = String(apiCategoryName || '');
+  for (const [key, pattern] of CATEGORY_PATTERNS) {
+    if (pattern.test(name)) return key;
+  }
+  if (variant.order_process === 'smm') return 'smm';
+  const combined = `${name} ${variant.name || ''}`;
+  if (TAGIHAN_HINTS.test(combined)) return 'tagihan';
+  if (EWALLET_HINTS.test(combined)) return 'ewallet';
+  if (VOUCHER_HINTS.test(combined)) return 'voucher';
+  if (DIGITAL_HINTS.test(combined)) return 'digital';
+  if (variant.order_process === 'h2h') return 'game';
+  return 'aplikasi';
+}
+
+const REGION_RULES = [
+  ['indonesia', /indonesia/i],
+  ['membership', /membership|pass\b/i],
+  ['brazil', /brazil/i],
+  ['filipina', /filipina|philippines/i],
+  ['global', /global/i],
+  ['malaysia', /malaysia/i],
+  ['russia', /russia/i],
+  ['singapore', /singapore/i],
+  ['turkey', /turkey|türkiye/i],
+];
+
+const REGION_LABELS = {
+  indonesia: 'Indonesia 🇮🇩',
+  membership: 'Membership',
+  brazil: 'Brazil',
+  filipina: 'Filipina',
+  global: 'Global',
+  malaysia: 'Malaysia',
+  russia: 'Russia',
+  singapore: 'Singapore',
+  turkey: 'Turkey',
+};
+
+function regionOf(name) {
+  for (const [key, pattern] of REGION_RULES) {
+    if (pattern.test(name)) return key;
+  }
+  return null;
+}
+
+function gameTypeOf(name) {
+  if (/membership|pass\b|weekly|monthly/i.test(name)) return 'membership';
+  if (/diamond|diamonds|uc\b|point|coin|gem|token/i.test(name)) return 'diamond';
+  return null;
+}
+
+function smmTypeOf(name) {
+  if (/follower|subscriber|member/i.test(name)) return 'followers';
+  if (/like|reaction|heart/i.test(name)) return 'likes';
+  if (/save|bookmark/i.test(name)) return 'saves';
+  if (/story|view story/i.test(name)) return 'story';
+  if (/view|play|impression|watch/i.test(name)) return 'views';
+  if (/comment/i.test(name)) return 'comments';
+  return null;
+}
+
+function digitalTypeOf(variant) {
+  if (/\bsms\b|telepon|voice|nelpon/i.test(`${variant.productName} ${variant.name}`)) return 'sms';
+  return `prod_${slugify(variant.productName)}`;
+}
+
+function aplikasiGroupOf(variant) {
+  const text = `${variant.productName} ${variant.name}`;
+  if (/netflix|spotify|vidio|viu|disney|hbo|youtube|apple music|wetv|iqiyi|prime|bilibili|music|streaming/i.test(text)) {
+    return 'streaming';
+  }
+  if (/windows|office|microsoft|vpn|antivirus|idm|grammarly|google one|adobe|os\b|driver/i.test(text)) return 'tools';
+  if (/canva|picsart|lightroom|capcut|filmora|editor|design/i.test(text)) return 'editor';
+  if (/game|mod\b|apk mod/i.test(text)) return 'game_mod';
+  if (/edu|course|belajar|kelas|produktivitas|notion|chatgpt|gemini/i.test(text)) return 'edukasi';
+  return 'lainnya';
+}
+
+function voucherGroupOf(variant) {
+  const text = `${variant.productName} ${variant.name}`;
+  if (/gift ?card|google play|itunes|apple|amazon|playstation|steam wallet/i.test(text)) return 'giftcard';
+  if (/voucher|mobile legends|free fire|pubg|garena|valorant|genshin|roblox|diamond/i.test(text)) return 'game';
+  return 'lainnya';
+}
+
+function ewalletGroupOf(variant) {
+  if (/brizzi|flazz|e-?money|tapcash|kartu|card/i.test(`${variant.productName} ${variant.name}`)) return 'kartu';
+  return 'lokal';
+}
+
+function tagihanGroupOf(variant) {
+  const text = `${variant.productName} ${variant.name}`;
+  if (/internet|indihome|biznet|first media|iconnet|cbn|comet|tv kabel|speedy/i.test(text)) return 'internet';
+  if (/bpjs|pln|token listrik/i.test(text)) return 'pln_bpjs';
+  if (/gas|pdam|air|utilitas/i.test(text)) return 'utilitas';
+  if (/tv|vidio|nex|berlangganan|hiburan/i.test(text)) return 'tv';
+  return 'lainnya';
+}
+
+/* ------------------------------------------------------------------ */
+/* Pemetaan variant dari respons API                                   */
+/* ------------------------------------------------------------------ */
+
+function sellPrice(base) {
+  const price = Number(base) || 0;
+  if (!config.markupPercent) return price;
+  return Math.round(price * (1 + config.markupPercent / 100));
+}
+
+function mapVariant(apiCategory, product, variant) {
+  const categoryKey = detectCategory(apiCategory?.name, variant);
+  const meta = variant.provider_meta || {};
+  // Item di kategori SMM selalu memakai alur SMM (note JSON), walau order_process API h2h.
+  const orderProcess = categoryKey === 'smm' ? 'smm' : variant.order_process || 'auto';
+  return {
+    id: Number(variant.id),
+    sku: variant.sku || null,
+    name: variant.name || '',
+    price: Number(variant.price) || 0,
+    sellPrice: sellPrice(variant.price),
+    comparePrice:
+      Number(variant.compare_price || variant.original_price || variant.price_normal || variant.price_before) || null,
+    stock: variant.stock === null || variant.stock === undefined ? null : Number(variant.stock),
+    orderProcess,
+    h2hProvider: variant.h2h_provider || null,
+    providerMeta: {
+      openDenom: Boolean(meta.open_denom),
+      minQty: meta.min_qty ?? null,
+      maxQty: meta.max_qty ?? null,
+      stepQty: meta.step_qty ?? null,
+      qtyLabel: meta.qty_label || null,
+    },
+    requiredFields: Array.isArray(variant.required_fields) ? variant.required_fields : [],
+    validation: {
+      available: Boolean(variant.validation?.available),
+      requiresZoneId: Boolean(variant.validation?.requires_zone_id),
+      fields: Array.isArray(variant.validation?.fields) ? variant.validation.fields : [],
+    },
+    description: variant.description || null,
+    categoryKey,
+    apiCategory: apiCategory?.name || '',
+    apiCategoryId: apiCategory?.id ?? null,
+    productId: product?.id ?? null,
+    productName: product?.name || '',
+    region: regionOf(variant.name || ''),
+    gameType: gameTypeOf(variant.name || ''),
+    smmType: smmTypeOf(`${product?.name || ''} ${variant.name || ''}`),
+    digitalType: digitalTypeOf({ productName: product?.name || '', name: variant.name || '' }),
+    aplikasiGroup: aplikasiGroupOf({ productName: product?.name || '', name: variant.name || '' }),
+    voucherGroup: voucherGroupOf({ productName: product?.name || '', name: variant.name || '' }),
+    ewalletGroup: ewalletGroupOf({ productName: product?.name || '', name: variant.name || '' }),
+    tagihanGroup: tagihanGroupOf({ productName: product?.name || '', name: variant.name || '' }),
+    updatedAt: variant.updated_at || null,
+  };
+}
+
+function isSmm(apiCategory, variant) {
+  return variant.order_process === 'smm' || /\bsmm\b/i.test(apiCategory?.name || '');
+}
+
+/* ------------------------------------------------------------------ */
+/* Sinkronisasi katalog                                                */
+/* ------------------------------------------------------------------ */
+
+function upsert(rows) {
+  for (const row of rows) {
+    const existing = state.byId.get(row.id);
+    if (existing) {
+      Object.assign(existing, row);
+    } else {
+      const mapped = row;
+      state.variants.push(mapped);
+      state.byId.set(mapped.id, mapped);
+    }
+  }
+}
+
+export async function syncCatalog({ delta = false } = {}) {
+  if (state.syncing) return state.syncing;
+
+  state.syncing = (async () => {
+    const query = { per_page: 'all' };
+    if (delta && state.serverTime) {
+      // Nilai dimundurkan 10 menit seperti anjuran dokumentasi (upsert berdasarkan id).
+      query.updated_since = new Date(new Date(state.serverTime).getTime() - 10 * 60_000).toISOString();
+    }
+
+    const res = await api.items(query);
+    const rows = [];
+    for (const category of res.data || []) {
+      for (const product of category.products || []) {
+        for (const variant of product.variants || []) {
+          rows.push(mapVariant(category, product, variant));
+        }
+      }
+    }
+
+    if (!delta) {
+      state.variants = rows;
+      state.byId = new Map(rows.map((row) => [row.id, row]));
+    } else {
+      upsert(rows);
+      // Buang duplikat id (jaga-jaga bila delta mengirim ulang item yang sama).
+      const seen = new Set();
+      state.variants = state.variants.filter((row) => {
+        if (seen.has(row.id)) return false;
+        seen.add(row.id);
+        return true;
+      });
+    }
+
+    state.serverTime = res.server_time || new Date().toISOString();
+    state.syncedAt = new Date();
+    state.lastError = null;
+    return rows.length;
+  })()
+    .catch((err) => {
+      state.lastError = err.message;
+      throw err;
+    })
+    .finally(() => {
+      state.syncing = null;
+    });
+
+  return state.syncing;
+}
+
+export function startCatalogSync(onSync) {
+  const run = async (delta) => {
+    try {
+      await syncCatalog({ delta });
+      if (onSync) onSync();
+    } catch (err) {
+      console.error('[catalog] sync gagal:', err.code || err.message);
+    }
+  };
+  run(false).then(() => {
+    const timer = setInterval(() => run(true), config.syncIntervalMs);
+    timer.unref?.();
+  });
+}
+
+export function catalogStatus() {
+  return {
+    count: state.variants.length,
+    syncedAt: state.syncedAt,
+    serverTime: state.serverTime,
+    lastError: state.lastError,
+  };
+}
+
+export function counts() {
+  const out = Object.fromEntries(CATEGORIES.map((c) => [c.key, 0]));
+  for (const row of state.variants) out[row.categoryKey] = (out[row.categoryKey] || 0) + 1;
+  out.semua = state.variants.length;
+  return out;
+}
+
+export function findVariant(id) {
+  return state.byId.get(Number(id)) || null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Filter chip                                                         */
+/* ------------------------------------------------------------------ */
+
+function option(value, label, match) {
+  return { value, label, match };
+}
+
+function presentOptions(variants, field, labels, extra = {}) {
+  const seen = new Set(variants.map((v) => v[field]).filter(Boolean));
+  const rows = [option('all', extra.allLabel || 'Semua', null)];
+  for (const [key, label] of Object.entries(labels)) {
+    if (seen.has(key)) rows.push(option(key, label, (v) => v[field] === key));
+  }
+  return rows;
+}
+
+function variantsOf(catKey) {
+  return catKey === 'semua' ? state.variants : state.variants.filter((v) => v.categoryKey === catKey);
+}
+
+export function filtersFor(catKey, variants = variantsOf(catKey)) {
+  if (!variants.length) return [];
+
+  if (catKey === 'game') {
+    return [
+      {
+        key: 'region',
+        label: 'Region',
+        options: presentOptions(variants, 'region', REGION_LABELS, { allLabel: 'Semua' }),
+      },
+      {
+        key: 'jenis',
+        label: 'Jenis',
+        options: presentOptions(variants, 'gameType', { diamond: 'Diamond', membership: 'Membership' }),
+      },
+    ];
+  }
+
+  if (catKey === 'digital') {
+    const smsCount = variants.filter((v) => v.digitalType === 'sms').length;
+    const productCount = new Map();
+    for (const v of variants) {
+      if (v.digitalType === 'sms') continue;
+      const key = v.digitalType;
+      const entry = productCount.get(key) || { label: v.productName, count: 0 };
+      entry.count += 1;
+      productCount.set(key, entry);
+    }
+    const options = [option('all', 'Semua', null)];
+    if (smsCount) options.push(option('sms', '📞 SMS & Telepon', (v) => v.digitalType === 'sms'));
+    const products = [...productCount.entries()]
+      .sort((a, b) => b[1].count - a[1].count || a[1].label.localeCompare(b[1].label, 'id'))
+      .slice(0, 10);
+    for (const [key, entry] of products) {
+      options.push(option(key, entry.label, (v) => v.digitalType === key));
+    }
+    return [{ key: 'tipe', label: 'Layanan', options }];
+  }
+
+  if (catKey === 'smm') {
+    const options = [option('all', 'Semua', null)];
+    for (const [key, label] of [
+      ['followers', 'Followers'],
+      ['likes', 'Likes'],
+      ['saves', 'Saves'],
+      ['story', 'Story'],
+      ['views', 'Views'],
+      ['comments', 'Comments'],
+    ]) {
+      if (variants.some((v) => v.smmType === key)) options.push(option(key, label, (v) => v.smmType === key));
+    }
+    if (variants.some((v) => /indonesia/i.test(`${v.productName} ${v.name}`))) {
+      options.push(option('indonesia', 'Indonesia', (v) => /indonesia/i.test(`${v.productName} ${v.name}`)));
+    }
+    return [{ key: 'tipe', label: 'Jenis', options }];
+  }
+
+  if (catKey === 'aplikasi') {
+    const labels = {
+      streaming: '🎬 Streaming & Musik',
+      tools: '🛠️ Tools & Utilitas',
+      editor: '🎨 Editor & Kreatif',
+      game_mod: '🎮 Game/Aplikasi Mod',
+      edukasi: '📚 Edukasi & Produktivitas',
+      lainnya: '🗂️ Lainnya',
+    };
+    return [{ key: 'grup', label: 'Grup', options: presentOptions(variants, 'aplikasiGroup', labels) }];
+  }
+
+  if (catKey === 'voucher') {
+    const labels = { game: '🎟️ Voucher Game', giftcard: '🎬 Gift Card', lainnya: '📋 Voucher Lainnya' };
+    return [{ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'voucherGroup', labels) }];
+  }
+
+  if (catKey === 'ewallet') {
+    const labels = { lokal: '💵 E-Wallet Lokal', kartu: '💳 Kartu/Uang Elektronik' };
+    return [{ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'ewalletGroup', labels) }];
+  }
+
+  if (catKey === 'tagihan') {
+    const labels = {
+      internet: '🌐 Internet & TV Kabel',
+      pln_bpjs: '🏥 BPJS & PLN',
+      utilitas: '⛽ Utilitas (Gas/PDAM)',
+      tv: '📺 TV Berlangganan',
+      lainnya: '🗂️ Lainnya',
+    };
+    return [{ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'tagihanGroup', labels) }];
+  }
+
+  return [];
+}
+
+export function defaultFilters(catKey, filters = {}) {
+  const defs = filtersFor(catKey);
+  const out = { ...filters };
+  for (const def of defs) {
+    const current = out[def.key];
+    const valid = current && current !== 'semua' && def.options.some((o) => o.value === current);
+    if (valid) continue;
+    if (catKey === 'game' && def.key === 'region' && def.options.some((o) => o.value === 'indonesia')) {
+      out[def.key] = 'indonesia';
+    } else {
+      out[def.key] = 'all';
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Daftar & pencarian                                                  */
+/* ------------------------------------------------------------------ */
+
+export function listVariants(catKey, filters = {}, search = '') {
+  let rows = variantsOf(catKey);
+  const defs = filtersFor(catKey, rows);
+
+  for (const def of defs) {
+    const value = filters[def.key];
+    if (!value || value === 'all' || value === 'semua') continue;
+    const opt = def.options.find((o) => o.value === value);
+    if (opt?.match) rows = rows.filter(opt.match);
+  }
+
+  if (search) {
+    const q = search.toLowerCase();
+    rows = rows.filter((v) => `${v.productName} ${v.name} ${v.sku || ''}`.toLowerCase().includes(q));
+  }
+
+  rows = [...rows].sort(
+    (a, b) =>
+      a.productName.localeCompare(b.productName, 'id') ||
+      a.name.localeCompare(b.name, 'id') ||
+      a.id - b.id,
+  );
+
+  const pages = Math.max(1, Math.ceil(rows.length / config.pageSize));
+  return { rows, total: rows.length, pages, defs };
+}
+
+export function pageOf(catKey, filters, page, search = '') {
+  const result = listVariants(catKey, filters, search);
+  const current = Math.min(Math.max(1, Number(page) || 1), result.pages);
+  const start = (current - 1) * config.pageSize;
+  return {
+    ...result,
+    page: current,
+    items: result.rows.slice(start, start + config.pageSize),
+  };
+}
+
+export function activeFiltersText(catKey, filters) {
+  const active = [];
+  for (const def of filtersFor(catKey)) {
+    const value = filters[def.key];
+    if (!value || value === 'all') continue;
+    const opt = def.options.find((o) => o.value === value);
+    if (opt) active.push(opt.label.replace(/\s*🇮🇩$/, ' 🇮🇩'));
+  }
+  return active.join(' · ');
+}
+
+export async function searchItems(text, catKey = 'semua') {
+  const res = await api.items({ search: text, per_page: 'all' });
+  const rows = [];
+  for (const category of res.data || []) {
+    for (const product of category.products || []) {
+      for (const variant of product.variants || []) {
+        const mapped = mapVariant(category, product, variant);
+        if (catKey === 'semua' || mapped.categoryKey === catKey) rows.push(mapped);
+      }
+    }
+  }
+  rows.sort(
+    (a, b) => a.productName.localeCompare(b.productName, 'id') || a.name.localeCompare(b.name, 'id') || a.id - b.id,
+  );
+  return rows;
+}

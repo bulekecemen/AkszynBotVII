@@ -1,0 +1,253 @@
+import { Markup } from 'telegraf';
+import { CATEGORIES, CATEGORY_MAP, activeFiltersText } from '../services/catalog.js';
+import { config } from '../config.js';
+import { chunk, escapeHtml, rupiah, statusLabel, truncate, truncateButton } from '../utils/format.js';
+
+export function keyboard(rows) {
+  return Markup.inlineKeyboard(rows.filter((row) => row && row.length));
+}
+
+export function sendOptions(kb) {
+  return { parse_mode: 'HTML', ...(kb ? kb : {}) };
+}
+
+export function itemName(variant) {
+  const variantName = variant.name || '';
+  const productName = variant.productName || '';
+  if (!productName) return variantName;
+  if (!variantName) return productName;
+  if (variantName.toLowerCase().includes(productName.toLowerCase())) return variantName;
+  return `${productName} · ${variantName}`;
+}
+
+export function itemEmoji(variant) {
+  if (variant.categoryKey === 'game') return variant.gameType === 'membership' ? '🎫' : '💎';
+  const cat = CATEGORY_MAP.get(variant.categoryKey);
+  return cat?.emoji || '🛒';
+}
+
+export function mainMenuView(counts, { balance = null } = {}) {
+  const lines = [
+    `🛍️ <b>Katalog Produk ${escapeHtml(config.storeName)}</b>`,
+    'Silakan pilih kategori produk:',
+    '',
+  ];
+  for (const category of CATEGORIES) {
+    lines.push(`${category.title} · ${counts[category.key] || 0} varian`);
+  }
+
+  if (balance !== null) {
+    lines.push('', `Saldo toko: <b>${rupiah(balance)}</b>`);
+  }
+
+  const rows = CATEGORIES.map((category) => [
+    Markup.button.callback(
+      truncateButton(`${category.title} (${counts[category.key] || 0})`, 60),
+      `cat:${category.key}:1`,
+    ),
+  ]);
+  rows.push([Markup.button.callback('➕ Isi Saldo', 'saldo:channels'), Markup.button.callback('📋 Pesanan Saya', 'trx:list:1')]);
+  rows.push([Markup.button.callback('🏆 Leaderboard', 'lb:top'), Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+
+  return { text: lines.join('\n'), keyboard: keyboard(rows) };
+}
+
+export function chipsKeyboard(catKey, defs, filters, page) {
+  const rows = [];
+  for (const def of defs) {
+    const active = filters[def.key] || 'all';
+    const chips = def.options.map((opt) =>
+      Markup.button.callback(
+        truncateButton(opt.value === active ? `✅ ${opt.label}` : opt.label, 40),
+        `f:${catKey}:${def.key}:${opt.value}:p:${page}`,
+      ),
+    );
+    rows.push(...chunk(chips, 3));
+  }
+  return rows;
+}
+
+export function listView({ catKey, title, total, page, pages, items, defs, filters, search }) {
+  const category = CATEGORY_MAP.get(catKey);
+  const headerTitle = title || (category ? `${category.title} — ${category.hint}` : 'Produk');
+  const lines = [`<b>${escapeHtml(headerTitle)}</b>`, `${total} varian`];
+
+  if (search) lines.push(`Pencarian: <i>${escapeHtml(search)}</i>`);
+  const filterText = defs?.length ? activeFiltersText(catKey, filters) : '';
+  if (filterText) lines.push(`Filter: ${escapeHtml(filterText)}`);
+  lines.push(`Halaman ${page} / ${pages}`);
+
+  const rows = [];
+  if (Array.isArray(items)) {
+    for (const variant of items) {
+      const stockMark = variant.stock !== null && variant.stock <= 0 ? ' ⛔' : '';
+      rows.push([itemButton(variant, stockMark)]);
+    }
+  }
+
+  return { text: lines.join('\n'), rows };
+}
+
+export function itemButton(variant, stockSuffix = '') {
+  const price = ` — ${rupiah(variant.sellPrice)}${stockSuffix}`;
+  const prefix = `${itemEmoji(variant)} `;
+  const name = truncateButton(itemName(variant), Math.max(10, 62 - prefix.length - price.length));
+  return Markup.button.callback(truncateButton(`${prefix}${name}${price}`, 62), `prod:${variant.id}`);
+}
+
+export function listNavKeyboard(catKey, page, pages, { search = false } = {}) {
+  const rows = [];
+  if (page < pages) rows.push([Markup.button.callback('➡️', `cat:${catKey}:${page + 1}`)]);
+  rows.push([
+    Markup.button.callback('⬅️ Kembali', 'nav:back'),
+    Markup.button.callback('🔎 Cari', `cari:${catKey}`),
+  ]);
+  rows.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+  return rows;
+}
+
+export function detailView(variant) {
+  const available = variant.stock === null || variant.stock > 0;
+  let badge = '⚡ Pengiriman Instan';
+  if (variant.orderProcess === 'manual') badge = '🛠️ Diproses Admin';
+  else if (variant.orderProcess === 'smm') badge = '📈 Proses Bertahap';
+  else if (variant.orderProcess === 'vip') badge = '🛠️ Konfirmasi Admin';
+
+  const lines = [
+    `🛍️ <b>${escapeHtml(config.storeName)}</b>`,
+    '',
+    `<b>${escapeHtml(variant.productName || variant.name)}</b>`,
+  ];
+  if (variant.productName && variant.name) lines.push(escapeHtml(variant.name));
+  lines.push('');
+
+  if (variant.comparePrice && variant.comparePrice > variant.sellPrice) {
+    lines.push(`Harga: <b>${rupiah(variant.sellPrice)}</b>  <s>${rupiah(variant.comparePrice)}</s>`);
+  } else {
+    lines.push(`Harga: <b>${rupiah(variant.sellPrice)}</b>`);
+  }
+
+  lines.push(
+    `Status: ${available ? '● Tersedia' : '⛔ Habis'}`,
+    `${badge}`,
+  );
+
+  if (variant.stock !== null) lines.push(`Stok: ${variant.stock}`);
+  if (variant.sku) lines.push(`SKU: <code>${escapeHtml(variant.sku)}</code>`);
+  if (variant.providerMeta.openDenom) {
+    lines.push(
+      `Nominal: ${rupiah(variant.providerMeta.minQty)} – ${rupiah(variant.providerMeta.maxQty)}${
+        variant.providerMeta.qtyLabel ? ` · ${escapeHtml(variant.providerMeta.qtyLabel)}` : ''
+      }`,
+    );
+  }
+  if (variant.validation.available) {
+    lines.push(`Validasi akun: tersedia${variant.validation.requiresZoneId ? ' (butuh Server ID)' : ''}`);
+  }
+  if (variant.description) lines.push('', escapeHtml(variant.description.slice(0, 400)));
+
+  const rows = [];
+  if (variant.validation.available) rows.push([Markup.button.callback('🛡️ Cek Akun', `cek:${variant.id}`)]);
+  rows.push([Markup.button.callback(available ? '✅ Beli Sekarang' : '⛔ Stok Habis', available ? `order:${variant.id}` : 'noop:stock')]);
+  rows.push([Markup.button.callback('⬅️ Kembali', 'nav:back'), Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+
+  return { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) };
+}
+
+export function confirmKeyboard() {
+  return keyboard([
+    [Markup.button.callback('✅ Bayar Sekarang', 'flow:confirm')],
+    [Markup.button.callback('❌ Batal', 'flow:cancel')],
+  ]);
+}
+
+export function backKeyboard(catKey) {
+  return keyboard([
+    [Markup.button.callback('⬅️ Kembali', 'nav:back'), Markup.button.callback('🔎 Cari', `cari:${catKey || 'semua'}`)],
+    [Markup.button.callback('🏠 Menu Utama', 'menu:utama')],
+  ]);
+}
+
+export function trxListView(transactions, pagination) {
+  const lines = ['📋 <b>Pesanan Saya</b>', ''];
+  const rows = [];
+
+  if (!transactions.length) {
+    lines.push('Belum ada pesanan.');
+  }
+
+  for (const trx of transactions) {
+    lines.push(
+      `<b>${escapeHtml(trx.invoice || '-')}</b>`,
+      `Ref: <code>${escapeHtml(trx.ref_id || '-')}</code>`,
+      `${statusLabel(trx.status)} · ${rupiah(trx.amount)}`,
+      '',
+    );
+    rows.push([
+      Markup.button.callback(
+        truncateButton(`🔎 ${trx.invoice || trx.ref_id} — ${rupiah(trx.amount)}`, 60),
+        `trx:detail:${trx.ref_id || trx.invoice}`,
+      ),
+    ]);
+  }
+
+  const page = Number(pagination?.current_page) || 1;
+  const lastPage = Number(pagination?.last_page) || 1;
+  lines.push(`Halaman ${page} / ${lastPage}`);
+
+  const nav = [];
+  if (page > 1) nav.push(Markup.button.callback('⬅️', `trx:list:${page - 1}`));
+  if (page < lastPage) nav.push(Markup.button.callback('➡️', `trx:list:${page + 1}`));
+  if (nav.length) rows.push(nav);
+  rows.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+
+  return { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) };
+}
+
+export function saldoChannelsView(channels) {
+  const lines = ['➕ <b>Isi Saldo</b>', '', 'Pilih metode pembayaran:', ''];
+  const rows = [];
+
+  for (const ch of channels) {
+    const off = ch.status !== 'on';
+    lines.push(
+      `${off ? '⛔' : '✅'} <b>${escapeHtml(ch.name)}</b> · ${escapeHtml(ch.type || '')}`,
+      `Min ${rupiah(ch.minimum)} – maks ${rupiah(ch.maximum)}`,
+      `Biaya: ${rupiah(ch.fee_flat)}${Number(ch.fee_percentage) ? ` + ${ch.fee_percentage}%` : ''}`,
+      '',
+    );
+    rows.push([
+      Markup.button.callback(
+        truncateButton(`${off ? '⛔' : '💳'} ${ch.name}`, 58),
+        `saldo:ch:${ch.service}`,
+      ),
+    ]);
+  }
+
+  rows.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+  return { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) };
+}
+
+export function saldoPendingView(data) {
+  const lines = [
+    '🧾 <b>Tagihan Isi Saldo</b>',
+    '',
+    `Invoice: <code>${escapeHtml(data.invoice || '-')}</code>`,
+    `Ref: <code>${escapeHtml(data.ref_id || '-')}</code>`,
+    `Masuk saldo: ${rupiah(data.price)}`,
+    `Biaya: ${rupiah(data.fees)}`,
+    `Total bayar: <b>${rupiah(data.amount)}</b>`,
+    `Status: ${statusLabel(data.status)}`,
+  ];
+  if (data.expired_at) lines.push(`Kedaluwarsa: ${escapeHtml(data.expired_at)}`);
+  if (data.payment_link) lines.push('', `Bayar: ${escapeHtml(data.payment_link)}`);
+  if (data.qr_link) lines.push(`QR: ${escapeHtml(data.qr_link)}`);
+  if (!data.payment_link && !data.qr_link) {
+    lines.push('', 'Link pembayaran belum tersedia. Tagihan tetap pending — cek lagi beberapa saat.');
+  }
+
+  return {
+    text: truncate(lines.join('\n'), 3800),
+    keyboard: keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+  };
+}

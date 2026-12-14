@@ -1,0 +1,437 @@
+import { Markup } from 'telegraf';
+import { api } from '../api/client.js';
+import { friendlyError } from '../api/errors.js';
+import { findVariant } from '../services/catalog.js';
+import {
+  checkout,
+  fieldLabel,
+  isPostpaid,
+  orderSummary,
+  receiptText,
+  requiresNote,
+} from '../services/orders.js';
+import { saveOrder } from '../services/store.js';
+import { notifyAdmin } from '../services/notify.js';
+import { clearFlow } from '../services/session.js';
+import { escapeHtml, rupiah, truncate } from '../utils/format.js';
+import { confirmKeyboard, keyboard, sendOptions } from './views.js';
+
+function stepsFor(variant) {
+  if (isPostpaid(variant)) return ['tagihan_target', 'confirm'];
+  if (variant.providerMeta.openDenom) return ['target', 'provider_qty', 'confirm'];
+  if (variant.orderProcess === 'smm') return ['smm_target', 'confirm'];
+
+  const steps = [];
+  if (variant.orderProcess === 'auto' || variant.orderProcess === 'manual') steps.push('quantity');
+  if (variant.validation.requiresZoneId) steps.push('zone');
+  if (variant.orderProcess === 'manual') steps.push('note_optional');
+  else if (requiresNote(variant)) steps.push('note');
+  steps.push('confirm');
+  return steps;
+}
+
+const TEXT_STEPS = new Set([
+  'quantity',
+  'zone',
+  'note',
+  'note_optional',
+  'target',
+  'provider_qty',
+  'smm_target',
+  'tagihan_target',
+]);
+
+function ask(ctx, text, kb) {
+  return ctx.reply(text, sendOptions(kb));
+}
+
+async function promptStep(ctx, session) {
+  const flow = session.flow;
+  const variant = findVariant(flow.variantId);
+  if (!variant || !flow) {
+    clearFlow(session);
+    return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+  }
+
+  const step = flow.steps[flow.i];
+  const head = `<b>${escapeHtml(variant.productName || variant.name)}</b>\n${escapeHtml(variant.name)}\n`;
+
+  if (step === 'quantity') {
+    return ask(
+      ctx,
+      `${head}\nMasukkan jumlah pembelian (angka).`,
+      keyboard([[Markup.button.callback('1️⃣ Beli 1', 'flow:qty:1')], [Markup.button.callback('❌ Batal', 'flow:cancel')]]),
+    );
+  }
+
+  if (step === 'zone') {
+    const label = fieldLabel(variant, 'zone_id', 'Server ID / Zone ID');
+    return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b> akun tujuan.`);
+  }
+
+  if (step === 'note') {
+    const label = fieldLabel(variant, 'note', 'Nomor Tujuan / User ID');
+    return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b>.\nMaksimal 50 karakter.`);
+  }
+
+  if (step === 'note_optional') {
+    return ask(
+      ctx,
+      `${head}\nMasukkan catatan untuk admin (opsional).\nContoh: email akun tujuan.`,
+      keyboard([[Markup.button.callback('⏭️ Lewati', 'flow:skip')], [Markup.button.callback('❌ Batal', 'flow:cancel')]]),
+    );
+  }
+
+  if (step === 'target') {
+    return ask(ctx, `${head}\nMasukkan <b>nomor tujuan</b> (nomor HP / ID pelanggan).`);
+  }
+
+  if (step === 'provider_qty') {
+    const meta = variant.providerMeta;
+    const label = meta.qtyLabel || 'Nominal';
+    const range = [
+      meta.minQty ? `min ${rupiah(meta.minQty)}` : null,
+      meta.maxQty ? `maks ${rupiah(meta.maxQty)}` : null,
+      meta.stepQty && Number(meta.stepQty) > 1 ? `kelipatan ${meta.stepQty}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b>.\n${escapeHtml(range)}`);
+  }
+
+  if (step === 'smm_target') {
+    return ask(ctx, `${head}\nMasukkan <b>link postingan</b> atau <b>username</b> target.`);
+  }
+
+  if (step === 'tagihan_target') {
+    return ask(
+      ctx,
+      `${head}\nMasukkan <b>nomor pelanggan / ID pelanggan</b> untuk cek tagihan.`,
+      keyboard([[Markup.button.callback('❌ Batal', 'flow:cancel')]]),
+    );
+  }
+
+  return promptConfirm(ctx, session);
+}
+
+async function promptConfirm(ctx, session) {
+  const flow = session.flow;
+  const variant = findVariant(flow.variantId);
+  if (!variant) {
+    clearFlow(session);
+    return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+  }
+  const text = orderSummary(variant, flow.data);
+  return ask(ctx, text, confirmKeyboard());
+}
+
+export async function startOrder(ctx, session, variant) {
+  const cek = session.cek;
+  const seed = { quantity: 1 };
+
+  if (cek?.itemId === variant.id && cek.data?.customer_id) {
+    seed.note = cek.data.customer_id;
+    if (cek.data.zone_id) seed.zone_id = cek.data.zone_id;
+  }
+
+  const steps = stepsFor(variant).filter((step) => {
+    if (step === 'note' && seed.note) return false;
+    if (step === 'zone' && seed.zone_id) return false;
+    return true;
+  });
+
+  session.flow = { variantId: variant.id, steps, i: 0, data: seed };
+  if (steps[0] === 'confirm') return promptConfirm(ctx, session);
+  return promptStep(ctx, session);
+}
+
+async function advance(ctx, session) {
+  session.flow.i += 1;
+  if (session.flow.i >= session.flow.steps.length) {
+    session.flow.steps.push('confirm');
+  }
+  if (session.flow.steps[session.flow.i] === 'confirm') return promptConfirm(ctx, session);
+  return promptStep(ctx, session);
+}
+
+export async function handleFlowText(ctx, session, text) {
+  const flow = session.flow;
+  const variant = findVariant(flow.variantId);
+  if (!variant) {
+    clearFlow(session);
+    return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+  }
+
+  const step = flow.steps[flow.i];
+  if (!TEXT_STEPS.has(step)) {
+    return ctx.reply('Tekan tombol yang tersedia, atau ketik /start untuk membuka katalog.');
+  }
+
+  const value = String(text).trim();
+
+  if (step === 'quantity') {
+    const qty = Number(value.replace(/[^\d]/g, ''));
+    if (!qty || qty < 1 || qty > 100000) {
+      return ctx.reply('Jumlah tidak valid. Masukkan angka 1 – 100.000.');
+    }
+    flow.data.quantity = qty;
+    return advance(ctx, session);
+  }
+
+  if (step === 'provider_qty') {
+    const nominal = Number(value.replace(/[^\d]/g, ''));
+    const meta = variant.providerMeta;
+    if (!nominal) return ctx.reply('Nominal tidak valid. Masukkan angka.');
+    if (meta.minQty && nominal < meta.minQty) return ctx.reply(`Nominal minimum ${rupiah(meta.minQty)}.`);
+    if (meta.maxQty && nominal > meta.maxQty) return ctx.reply(`Nominal maksimum ${rupiah(meta.maxQty)}.`);
+    if (meta.stepQty && Number(meta.stepQty) > 1 && nominal % Number(meta.stepQty) !== 0) {
+      return ctx.reply(`Nominal harus kelipatan ${meta.stepQty}.`);
+    }
+    flow.data.provider_qty = nominal;
+    return advance(ctx, session);
+  }
+
+  if (step === 'zone') {
+    if (!/^[0-9A-Za-z_-]{1,30}$/.test(value)) return ctx.reply('Server ID tidak valid.');
+    flow.data.zone_id = value;
+    return advance(ctx, session);
+  }
+
+  if (step === 'note') {
+    if (value.length > 50) return ctx.reply('Data tujuan maksimal 50 karakter.');
+    flow.data.note = value;
+    return advance(ctx, session);
+  }
+
+  if (step === 'note_optional') {
+    flow.data.note = value.slice(0, 200);
+    return advance(ctx, session);
+  }
+
+  if (step === 'target') {
+    if (value.length > 50) return ctx.reply('Nomor tujuan maksimal 50 karakter.');
+    flow.data.target = value;
+    return advance(ctx, session);
+  }
+
+  if (step === 'smm_target') {
+    if (value.length > 300) return ctx.reply('Target terlalu panjang.');
+    flow.data.target = value;
+    return advance(ctx, session);
+  }
+
+  if (step === 'tagihan_target') {
+    if (!/^[0-9A-Za-z._-]{3,40}$/.test(value)) return ctx.reply('Nomor pelanggan tidak valid.');
+    flow.data.target = value;
+    return doInquiry(ctx, session, variant);
+  }
+
+  return null;
+}
+
+async function doInquiry(ctx, session, variant) {
+  const flow = session.flow;
+  await ctx.reply('⏳ Mengecek tagihan...');
+  try {
+    const res = await api.inquiry({ item_id: variant.id, target: flow.data.target });
+    const inquiry = res?.data || {};
+    flow.data.inquiry = inquiry;
+    flow.data.inquiry_token = inquiry.inquiry_token;
+    flow.steps = ['confirm'];
+    flow.i = 0;
+    return promptConfirm(ctx, session);
+  } catch (err) {
+    const friendly = friendlyError(err);
+    notifyAdmin(`⚠️ <b>Inquiry gagal</b>\nItem: ${variant.id}\nKode: ${escapeHtml(friendly.code)}\n${escapeHtml(err.message || '')}`);
+    return ctx.reply(`❌ ${friendly.text}`, sendOptions(keyboard([[Markup.button.callback('❌ Batal', 'flow:cancel')]])));
+  }
+}
+
+export async function handleFlowButton(ctx, session, action) {
+  const flow = session.flow;
+  if (!flow) {
+    return ctx.answerCbQuery('Sesi pesanan sudah berakhir. Buka katalog lagi.');
+  }
+
+  if (action === 'cancel') {
+    clearFlow(session);
+    await ctx.answerCbQuery('Pesanan dibatalkan');
+    return ctx.reply('Pesanan dibatalkan.', sendOptions(keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]])));
+  }
+
+  if (action === 'skip') {
+    await ctx.answerCbQuery();
+    return advance(ctx, session);
+  }
+
+  if (action.startsWith('qty:')) {
+    flow.data.quantity = Number(action.split(':')[1]) || 1;
+    await ctx.answerCbQuery(`Jumlah: ${flow.data.quantity}`);
+    return advance(ctx, session);
+  }
+
+  if (action === 'confirm') {
+    await ctx.answerCbQuery('Memproses pesanan...');
+    return confirmOrder(ctx, session);
+  }
+
+  return ctx.answerCbQuery();
+}
+
+export async function confirmOrder(ctx, session) {
+  const flow = session.flow;
+  if (!flow) return null;
+  if (session.busy) {
+    return ctx.reply('Pesanan sedang diproses. Tunggu sebentar.');
+  }
+
+  const variant = findVariant(flow.variantId);
+  if (!variant) {
+    clearFlow(session);
+    return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+  }
+
+  session.busy = true;
+  try {
+    const { res, refId } = await checkout(variant, flow.data, { chatId: ctx.chat.id });
+    const trx = res?.data || {};
+    const status = trx.status || 'pending';
+
+    const lines = [
+      '✅ <b>Pesanan dibuat</b>',
+      '',
+      `Invoice: <code>${escapeHtml(trx.invoice || '-')}</code>`,
+      `Ref: <code>${escapeHtml(trx.ref_id || refId)}</code>`,
+      `Status: <b>${escapeHtml(status)}</b>`,
+      `Total: <b>${rupiah(trx.amount)}</b>`,
+    ];
+
+    const sent = await ctx.reply(
+      truncate(lines.join('\n'), 3900),
+      sendOptions(
+        keyboard([[Markup.button.callback('📄 Detail Pesanan', `trx:detail:${trx.ref_id || refId}`)]]),
+      ),
+    );
+
+    saveOrder(trx.ref_id || refId, {
+      chatId: ctx.chat.id,
+      messageId: sent?.message_id,
+      status,
+      invoice: trx.invoice,
+      variantId: variant.id,
+    });
+
+    clearFlow(session);
+
+    notifyAdmin(
+      `🛒 <b>Pesanan baru</b>\nRef: <code>${escapeHtml(trx.ref_id || refId)}</code>\nProduk: ${escapeHtml(variant.productName)} — ${escapeHtml(variant.name)}\nTotal: ${rupiah(trx.amount)}\nStatus: ${escapeHtml(status)}`,
+    );
+
+    // Ambil lisensi/SN agar pembeli langsung melihat hasilnya.
+    try {
+      const detail = await api.trxDetail(trx.ref_id || refId);
+      const text = receiptText(detail, trx.ref_id || refId);
+      await ctx.telegram.editMessageText(ctx.chat.id, sent.message_id, undefined, text, {
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        reply_markup: keyboard([[Markup.button.callback('📄 Detail Pesanan', `trx:detail:${trx.ref_id || refId}`)]]).reply_markup,
+      });
+    } catch {
+      /* detail bisa dibuka lewat tombol */
+    }
+
+    return null;
+  } catch (err) {
+    const friendly = friendlyError(err);
+    notifyAdmin(
+      `⚠️ <b>Order gagal</b>\nItem: ${variant.id}\nKode: ${escapeHtml(friendly.code)}\nPesan: ${escapeHtml(err.message || '')}`,
+    );
+    return ctx.reply(
+      `❌ ${friendly.text}`,
+      sendOptions(keyboard([[Markup.button.callback('🔁 Coba Lagi', 'flow:confirm')], [Markup.button.callback('❌ Batal', 'flow:cancel')]])),
+    );
+  } finally {
+    session.busy = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Cek akun                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function startCek(ctx, session, variant) {
+  session.cek = { itemId: variant.id, step: 'customer_id', data: {} };
+  const label = fieldLabel(variant, 'customer_id', 'User ID / Nomor Tujuan');
+  return ctx.reply(
+    `🛡️ <b>Cek Akun</b>\n${escapeHtml(variant.productName)} — ${escapeHtml(variant.name)}\n\nMasukkan <b>${escapeHtml(label)}</b>.`,
+    sendOptions(keyboard([[Markup.button.callback('❌ Batal', 'nav:back')]])),
+  );
+}
+
+export async function handleCekText(ctx, session, text) {
+  const cek = session.cek;
+  const variant = findVariant(cek.itemId);
+  if (!variant) {
+    session.cek = null;
+    return ctx.reply('Produk tidak ditemukan.');
+  }
+
+  const value = String(text).trim();
+  if (!value || value.length > 50) return ctx.reply('Data tidak valid. Maksimal 50 karakter.');
+
+  if (cek.step === 'customer_id') {
+    cek.data.customer_id = value;
+    if (variant.validation.requiresZoneId) {
+      cek.step = 'zone_id';
+      const label = fieldLabel(variant, 'zone_id', 'Server ID / Zone ID');
+      return ctx.reply(`Masukkan <b>${escapeHtml(label)}</b>.`, sendOptions(keyboard([[Markup.button.callback('❌ Batal', 'nav:back')]])));
+    }
+    return runValidate(ctx, session, variant);
+  }
+
+  if (cek.step === 'zone_id') {
+    cek.data.zone_id = value;
+    return runValidate(ctx, session, variant);
+  }
+
+  return null;
+}
+
+async function runValidate(ctx, session, variant) {
+  const cek = session.cek;
+  await ctx.reply('⏳ Mengecek akun...');
+  try {
+    const res = await api.validate({
+      item_id: variant.id,
+      customer_id: cek.data.customer_id,
+      ...(cek.data.zone_id ? { zone_id: cek.data.zone_id } : {}),
+    });
+    const data = res?.data || {};
+    cek.data.display_name = data.display_name || data.account_name || cek.data.customer_id;
+    cek.step = 'done';
+
+    const lines = [
+      '✅ <b>Akun ditemukan</b>',
+      '',
+      `Nama: <b>${escapeHtml(cek.data.display_name)}</b>`,
+    ];
+    if (data.region) lines.push(`Region: ${escapeHtml(data.region)}`);
+    if (data.cached) lines.push('Sumber: cache');
+    lines.push('', 'Lanjutkan pembelian dengan akun ini?');
+
+    return ctx.reply(
+      lines.join('\n'),
+      sendOptions(
+        keyboard([
+          [Markup.button.callback('✅ Beli Sekarang', `order:${variant.id}`)],
+          [Markup.button.callback('⬅️ Kembali', `prod:${variant.id}`)],
+        ]),
+      ),
+    );
+  } catch (err) {
+    const friendly = friendlyError(err);
+    notifyAdmin(`⚠️ <b>Validasi gagal</b>\nItem: ${variant.id}\nKode: ${escapeHtml(friendly.code)}`);
+    session.cek = null;
+    return ctx.reply(`❌ ${friendly.text}`, sendOptions(keyboard([[Markup.button.callback('⬅️ Kembali', `prod:${variant.id}`)]])));
+  }
+}

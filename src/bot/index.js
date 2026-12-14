@@ -1,0 +1,626 @@
+import { Telegraf, Markup } from 'telegraf';
+import { config, isAdmin } from '../config.js';
+import { api } from '../api/client.js';
+import { friendlyError } from '../api/errors.js';
+import {
+  CATEGORY_MAP,
+  counts,
+  defaultFilters,
+  findVariant,
+  pageOf,
+  searchItems,
+} from '../services/catalog.js';
+import { getSession, resetSession, clearFlow } from '../services/session.js';
+import { bindBot, notifyAdmin } from '../services/notify.js';
+import { newTopupRef, receiptText } from '../services/orders.js';
+import { rupiah, truncate, escapeHtml, minutesLeft } from '../utils/format.js';
+import * as views from './views.js';
+import { handleCekText, handleFlowButton, handleFlowText, startCek, startOrder } from './flow.js';
+import { API_RETRY_HINT } from './text.js';
+
+function extraOf(view) {
+  return { parse_mode: 'HTML', disable_web_page_preview: true, ...(view.keyboard || {}) };
+}
+
+async function respond(ctx, view) {
+  if (ctx.callbackQuery) {
+    try {
+      await ctx.editMessageText(view.text, extraOf(view));
+      return;
+    } catch (err) {
+      if (/message is not modified/i.test(err?.description || '')) return;
+    }
+  }
+  await ctx.reply(view.text, extraOf(view));
+}
+
+async function answer(ctx, text, alert = false) {
+  try {
+    await ctx.answerCbQuery(text, alert ? { show_alert: true } : undefined);
+  } catch {
+    /* callback lama */
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Menu & katalog                                                      */
+/* ------------------------------------------------------------------ */
+
+async function showMainMenu(ctx) {
+  let balance = null;
+  if (isAdmin(ctx.chat?.id)) {
+    try {
+      const res = await api.balance();
+      balance = res?.data?.balance ?? null;
+    } catch {
+      balance = null;
+    }
+  }
+  return respond(ctx, views.mainMenuView(counts(), { balance }));
+}
+
+async function showList(ctx, session, catKey, page = 1, { reset = false } = {}) {
+  if (!CATEGORY_MAP.has(catKey)) catKey = 'semua';
+  if (reset) session.filters[catKey] = {};
+  const filters = defaultFilters(catKey, session.filters[catKey] || {});
+  session.filters[catKey] = filters;
+
+  const result = pageOf(catKey, filters, page, '');
+  const category = CATEGORY_MAP.get(catKey);
+  const view = views.listView({
+    catKey,
+    title: `${category.title} — ${category.hint}`,
+    total: result.total,
+    page: result.page,
+    pages: result.pages,
+    items: result.items,
+    defs: result.defs,
+    filters,
+  });
+
+  const rows = [
+    ...views.chipsKeyboard(catKey, result.defs, filters, result.page),
+    ...view.rows,
+    ...views.listNavKeyboard(catKey, result.page, result.pages),
+  ];
+
+  session.lastList = { catKey, page: result.page };
+  return respond(ctx, { text: view.text, keyboard: views.keyboard(rows) });
+}
+
+async function showDetail(ctx, variant) {
+  if (!variant) return answer(ctx, 'Produk tidak ditemukan', true);
+  return respond(ctx, views.detailView(variant));
+}
+
+function listFiltersFromCallback(session, catKey, key, value) {
+  session.filters[catKey] = { ...(session.filters[catKey] || {}), [key]: value };
+}
+
+/* ------------------------------------------------------------------ */
+/* Pencarian                                                           */
+/* ------------------------------------------------------------------ */
+
+async function promptSearch(ctx, session, catKey) {
+  const category = CATEGORY_MAP.get(catKey || 'semua');
+  session.search = { catKey: catKey || 'semua', awaiting: true };
+  return respond(ctx, {
+    text: `🔎 <b>Cari varian produk</b>\nKategori: ${escapeHtml(category?.short || 'Semua')}\n\nKetik kata kunci produk, misalnya <i>netflix</i>, <i>telkomsel</i>, atau <i>diamond</i>.`,
+    keyboard: views.keyboard([[Markup.button.callback('❌ Batal', 'nav:back')]]),
+  });
+}
+
+async function runSearch(ctx, session, text) {
+  const { catKey } = session.search;
+  await ctx.reply('🔎 Mencari...');
+  try {
+    const rows = await searchItems(text, catKey);
+    session.search = { catKey, text, rows, page: 1 };
+    return renderSearch(ctx, session, 1);
+  } catch (err) {
+    const friendly = friendlyError(err);
+    session.search = null;
+    return ctx.reply(`❌ ${friendly.text}`);
+  }
+}
+
+function renderSearch(ctx, session, page) {
+  const { catKey, text, rows } = session.search;
+  const pages = Math.max(1, Math.ceil(rows.length / config.pageSize));
+  const current = Math.min(Math.max(1, page), pages);
+  const items = rows.slice((current - 1) * config.pageSize, current * config.pageSize);
+
+  const lines = [`🔎 <b>Hasil pencarian: ${escapeHtml(text)}</b>`, `${rows.length} varian`, `Halaman ${current} / ${pages}`];
+  if (!rows.length) lines.push('', 'Tidak ada produk yang cocok. Coba kata kunci lain.');
+
+  const rowsKb = items.map((variant) => [views.itemButton(variant)]);
+
+  const nav = [];
+  if (current < pages) nav.push([Markup.button.callback('➡️', `sp:${current + 1}`)]);
+  nav.push([
+    Markup.button.callback('⬅️ Kembali', `cat:${catKey}:1`),
+    Markup.button.callback('🔎 Cari Lagi', `cari:${catKey}`),
+  ]);
+  nav.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+
+  session.search.page = current;
+  return respond(ctx, { text: truncate(lines.join('\n'), 3800), keyboard: views.keyboard([...rowsKb, ...nav]) });
+}
+
+/* ------------------------------------------------------------------ */
+/* Pesanan saya                                                        */
+/* ------------------------------------------------------------------ */
+
+async function showTrxList(ctx, page = 1) {
+  try {
+    const res = await api.trxList({ page, per_page: 5 });
+    const transactions = res?.data?.transactions || [];
+    const pagination = res?.data?.pagination || {};
+    return respond(ctx, views.trxListView(transactions, pagination));
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return respond(ctx, {
+      text: `❌ ${friendly.text}\n\n${API_RETRY_HINT}`,
+      keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+    });
+  }
+}
+
+async function showTrxDetail(ctx, ref) {
+  try {
+    const res = await api.trxDetail(ref);
+    const text = receiptText(res, ref);
+    const item = res?.data?.items?.[0];
+    const rows = [];
+    if (item?.variant_id && findVariant(item.variant_id)) {
+      rows.push([Markup.button.callback('🔁 Beli Lagi', `prod:${item.variant_id}`)]);
+    }
+    rows.push([
+      Markup.button.callback('⬅️ Kembali', 'trx:list:1'),
+      Markup.button.callback('🏠 Menu Utama', 'menu:utama'),
+    ]);
+    return respond(ctx, { text, keyboard: views.keyboard(rows) });
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return respond(ctx, {
+      text: `❌ ${friendly.text}`,
+      keyboard: views.keyboard([[Markup.button.callback('⬅️ Kembali', 'trx:list:1')]]),
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Isi saldo                                                           */
+/* ------------------------------------------------------------------ */
+
+async function showChannels(ctx, session) {
+  try {
+    const res = await api.channels();
+    const channels = [...(res?.data || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    session.channels = channels;
+    return respond(ctx, views.saldoChannelsView(channels));
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return respond(ctx, {
+      text: `❌ ${friendly.text}`,
+      keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+    });
+  }
+}
+
+async function pickChannel(ctx, session, service) {
+  let channel = (session.channels || []).find((c) => c.service === service);
+  if (!channel) {
+    try {
+      const res = await api.channels();
+      session.channels = res?.data || [];
+      channel = session.channels.find((c) => c.service === service);
+    } catch {
+      channel = null;
+    }
+  }
+
+  if (!channel) return answer(ctx, 'Metode tidak ditemukan. Muat ulang halaman.', true);
+  if (channel.status !== 'on') return answer(ctx, 'Metode ini sedang nonaktif.', true);
+
+  session.topup = {
+    service: channel.service,
+    name: channel.name,
+    minimum: Number(channel.minimum) || 0,
+    maximum: Number(channel.maximum) || 0,
+    awaiting: true,
+  };
+
+  return respond(ctx, {
+    text: [
+      `➕ <b>Isi Saldo — ${escapeHtml(channel.name)}</b>`,
+      '',
+      `Minimal ${rupiah(channel.minimum)}`,
+      `Maksimal ${rupiah(channel.maximum)}`,
+      `Biaya: ${rupiah(channel.fee_flat)}${Number(channel.fee_percentage) ? ` + ${channel.fee_percentage}%` : ''}`,
+      '',
+      'Ketik nominal isi saldo (angka).',
+    ].join('\n'),
+    keyboard: views.keyboard([[Markup.button.callback('❌ Batal', 'saldo:channels')]]),
+  });
+}
+
+async function createTopup(ctx, session, amount) {
+  const topup = session.topup;
+  const value = Number(String(amount).replace(/[^\d]/g, ''));
+
+  if (!value) return ctx.reply('Nominal tidak valid. Masukkan angka.');
+  if (topup.minimum && value < topup.minimum) return ctx.reply(`Minimal ${rupiah(topup.minimum)}.`);
+  if (topup.maximum && value > topup.maximum) return ctx.reply(`Maksimal ${rupiah(topup.maximum)}.`);
+
+  await ctx.reply('⏳ Membuat tagihan...');
+  try {
+    const res = await api.topup({
+      ref_id: newTopupRef(ctx.chat.id),
+      code: topup.service,
+      amount: value,
+    });
+    session.topup = null;
+    const view = views.saldoPendingView(res?.data || {});
+    if (res?.data?.expired_at) {
+      const left = minutesLeft(res.data.expired_at);
+      if (left !== null) view.text += `\nSisa waktu: ± ${left} menit`;
+    }
+    return ctx.reply(view.text, extraOf(view));
+  } catch (err) {
+    const friendly = friendlyError(err);
+    notifyAdmin(`⚠️ <b>Top up gagal</b>\nChannel: ${escapeHtml(topup.service)}\nKode: ${escapeHtml(friendly.code)}`);
+    return ctx.reply(`❌ ${friendly.text}`, extraOf(views.saldoChannelsView(session.channels || [])));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Leaderboard                                                         */
+/* ------------------------------------------------------------------ */
+
+function lbEntries(res) {
+  const data = res?.data ?? res;
+  if (Array.isArray(data)) return data;
+  for (const key of ['data', 'leaderboard', 'rankings', 'top']) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+  return [];
+}
+
+function lbName(entry) {
+  return entry?.name || entry?.username || entry?.reseller_name || entry?.user || 'Reseller';
+}
+
+function lbValue(entry) {
+  for (const key of ['total', 'turnover', 'amount', 'omset', 'omzet', 'total_amount', 'trx_total', 'total_transaction']) {
+    if (entry?.[key] !== undefined && entry?.[key] !== null) return entry[key];
+  }
+  return null;
+}
+
+async function showLeaderboard(ctx) {
+  try {
+    const [topRes, meRes] = await Promise.all([api.leaderboard(), api.leaderboardProfile().catch(() => null)]);
+    const entries = lbEntries(topRes);
+    const lines = ['🏆 <b>Leaderboard Reseller</b>', ''];
+
+    if (!entries.length) lines.push('Data leaderboard belum tersedia.');
+    entries.slice(0, 10).forEach((entry, index) => {
+      const value = lbValue(entry);
+      lines.push(`${index + 1}. ${escapeHtml(lbName(entry))}${value !== null ? ` — ${typeof value === 'number' ? rupiah(value) : escapeHtml(value)}` : ''}`);
+    });
+
+    const profile = meRes?.data || null;
+    if (profile && !Array.isArray(profile)) {
+      lines.push('', '<b>Peringkat Anda</b>');
+      lines.push(`Nama: ${escapeHtml(lbName(profile))}`);
+      if (profile.rank || profile.position) lines.push(`Peringkat: #${profile.rank || profile.position}`);
+      const value = lbValue(profile);
+      if (value !== null) lines.push(`Total: ${typeof value === 'number' ? rupiah(value) : escapeHtml(value)}`);
+    }
+
+    return respond(ctx, {
+      text: truncate(lines.join('\n'), 3800),
+      keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+    });
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return respond(ctx, {
+      text: `❌ ${friendly.text}`,
+      keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Router callback                                                     */
+/* ------------------------------------------------------------------ */
+
+async function handleCallback(ctx) {
+  const data = ctx.callbackQuery?.data || '';
+  const session = getSession(ctx);
+  const parts = data.split(':');
+  const ns = parts[0];
+
+  if (ns === 'noop') return answer(ctx, 'Stok produk habis.');
+
+  if (ns === 'menu') {
+    await answer(ctx);
+    return showMainMenu(ctx);
+  }
+
+  if (ns === 'cat') {
+    await answer(ctx);
+    return showList(ctx, session, parts[1], Number(parts[2]) || 1);
+  }
+
+  if (ns === 'f') {
+    const [, catKey, key, value, , page] = parts;
+    await answer(ctx);
+    listFiltersFromCallback(session, catKey, key, value);
+    return showList(ctx, session, catKey, Number(page) || 1);
+  }
+
+  if (ns === 'prod') {
+    await answer(ctx);
+    return showDetail(ctx, findVariant(parts[1]));
+  }
+
+  if (ns === 'cek') {
+    const variant = findVariant(parts[1]);
+    await answer(ctx);
+    if (!variant?.validation.available) return showDetail(ctx, variant);
+    return startCek(ctx, session, variant);
+  }
+
+  if (ns === 'order') {
+    const variant = findVariant(parts[1]);
+    if (!variant) {
+      await answer(ctx, 'Produk tidak ditemukan.', true);
+      return ctx.reply('Produk tidak ditemukan. Buka katalog lagi.');
+    }
+    if (variant.stock !== null && variant.stock <= 0) {
+      return answer(ctx, 'Stok habis.', true);
+    }
+    await answer(ctx);
+    return startOrder(ctx, session, variant);
+  }
+
+  if (ns === 'flow') {
+    return handleFlowButton(ctx, session, parts.slice(1).join(':'));
+  }
+
+  if (ns === 'nav') {
+    await answer(ctx);
+    if (session.lastList) return showList(ctx, session, session.lastList.catKey, session.lastList.page);
+    return showMainMenu(ctx);
+  }
+
+  if (ns === 'cari') {
+    await answer(ctx);
+    return promptSearch(ctx, session, parts[1] || 'semua');
+  }
+
+  if (ns === 'sp') {
+    await answer(ctx);
+    if (!session.search?.rows) return showMainMenu(ctx);
+    return renderSearch(ctx, session, Number(parts[1]) || 1);
+  }
+
+  if (ns === 'trx') {
+    await answer(ctx);
+    if (parts[1] === 'list') return showTrxList(ctx, Number(parts[2]) || 1);
+    if (parts[1] === 'detail') return showTrxDetail(ctx, parts.slice(2).join(':'));
+  }
+
+  if (ns === 'saldo') {
+    if (parts[1] === 'channels') {
+      await answer(ctx);
+      return showChannels(ctx, session);
+    }
+    if (parts[1] === 'ch') {
+      await answer(ctx);
+      return pickChannel(ctx, session, parts.slice(2).join(':'));
+    }
+  }
+
+  if (ns === 'lb') {
+    await answer(ctx);
+    return showLeaderboard(ctx);
+  }
+
+  return answer(ctx);
+}
+
+/* ------------------------------------------------------------------ */
+/* Router pesan teks                                                   */
+/* ------------------------------------------------------------------ */
+
+async function handleText(ctx) {
+  const session = getSession(ctx);
+  const text = ctx.message?.text || '';
+
+  if (text === '/start' || text === '/menu') {
+    resetSession(ctx);
+    return showMainMenu(ctx);
+  }
+
+  if (text === '/batal' || text === '/cancel') {
+    clearFlow(session);
+    return ctx.reply('Sesi dibatalkan. Ketik /start untuk membuka katalog.');
+  }
+
+  // Perintah lain ditangani bot.command; jangan dipakai sebagai input form.
+  if (text.startsWith('/')) return null;
+
+  if (session.flow) return handleFlowText(ctx, session, text);
+  if (session.cek) return handleCekText(ctx, session, text);
+  if (session.search?.awaiting) return runSearch(ctx, session, text);
+  if (session.topup?.awaiting) return createTopup(ctx, session, text);
+
+  return ctx.reply(
+    'Ketik /start untuk membuka katalog Telgaram Store.',
+    extraOf(views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]])),
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Perintah admin                                                      */
+/* ------------------------------------------------------------------ */
+
+function adminOnly(handler) {
+  return (ctx) => {
+    if (!isAdmin(ctx.chat?.id)) return ctx.reply('Perintah ini khusus admin toko.');
+    return handler(ctx);
+  };
+}
+
+async function showMutations(ctx) {
+  try {
+    const res = await api.mutations({ page: 1, per_page: 10 });
+    const rows = res?.data || [];
+    const lines = ['💸 <b>Mutasi Saldo</b>', ''];
+    if (!rows.length) lines.push('Belum ada mutasi.');
+    for (const row of rows) {
+      const mark = row.direction === 'credit' ? '⬆️' : '⬇️';
+      lines.push(
+        `${mark} ${escapeHtml(row.type || '-')} · ${rupiah(row.amount)}`,
+        `   ${escapeHtml(row.invoice || '-')} · saldo ${rupiah(row.balance_after)}`,
+      );
+    }
+    const meta = res?.meta || {};
+    if (meta.total !== undefined) lines.push('', `Total mutasi: ${meta.total}`);
+    return respond(ctx, {
+      text: truncate(lines.join('\n'), 3800),
+      keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+    });
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return ctx.reply(`❌ ${friendly.text}`);
+  }
+}
+
+async function showLocks(ctx) {
+  try {
+    const res = await api.locks();
+    const rows = Array.isArray(res?.data) ? res.data : [];
+    const lines = ['🔒 <b>Lock Stok Aktif</b>', ''];
+    if (!rows.length) lines.push('Tidak ada lock aktif.');
+    for (const row of rows) {
+      lines.push(`• Item ${row.item_id} × ${row.quantity}`, `  <code>${escapeHtml(row.lock_token || '-')}</code>`, `  Sampai: ${escapeHtml(row.expires_at || '-')}`);
+    }
+    return respond(ctx, {
+      text: truncate(lines.join('\n'), 3800),
+      keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+    });
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return ctx.reply(`❌ ${friendly.text}`);
+  }
+}
+
+async function setWebhookUrl(ctx, url) {
+  if (!/^https:\/\/[^\s]+$/i.test(url || '')) {
+    return ctx.reply('Format: /setwebhook https://domain-anda.com/sekalipay/webhook');
+  }
+  try {
+    await api.webhookSet({ callback_url: url, webhook_enabled: true });
+    return ctx.reply('✅ URL webhook disimpan dan diaktifkan. Uji dengan /webhooktest.');
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return ctx.reply(`❌ ${friendly.text}`);
+  }
+}
+
+async function testWebhook(ctx) {
+  try {
+    await api.webhookTest();
+    return ctx.reply('📨 Permintaan tes webhook dikirim. Cek pesan yang masuk setelah ini.');
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return ctx.reply(`❌ ${friendly.text}`);
+  }
+}
+
+async function showWebhookInfo(ctx) {
+  try {
+    const res = await api.webhookInfo();
+    const data = res?.data || res || {};
+    const lines = [
+      '🪝 <b>Konfigurasi Webhook</b>',
+      '',
+      `URL: <code>${escapeHtml(data.callback_url || '-')}</code>`,
+      `Aktif: ${data.webhook_enabled ? 'ya' : 'tidak'}`,
+    ];
+    if (config.webhookSecret) lines.push('', 'Secret verifikasi: tersimpan di environment.');
+    return respond(ctx, {
+      text: lines.join('\n'),
+      keyboard: views.keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
+    });
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return ctx.reply(`❌ ${friendly.text}`);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Bot instance                                                        */
+/* ------------------------------------------------------------------ */
+
+export function createBot() {
+  const token = config.botToken || '0:missing-token';
+  const bot = new Telegraf(token);
+  bindBot(bot);
+
+  bot.start((ctx) => {
+    resetSession(ctx);
+    return showMainMenu(ctx);
+  });
+
+  bot.command('menu', (ctx) => {
+    resetSession(ctx);
+    return showMainMenu(ctx);
+  });
+
+  bot.command('saldo', (ctx) => {
+    const session = getSession(ctx);
+    return showChannels(ctx, session);
+  });
+
+  bot.command('pesanan', (ctx) => showTrxList(ctx, 1));
+
+  bot.command('mutasi', adminOnly(showMutations));
+  bot.command('locks', adminOnly(showLocks));
+  bot.command('webhookinfo', adminOnly(showWebhookInfo));
+  bot.command('setwebhook', adminOnly((ctx) => setWebhookUrl(ctx, (ctx.message.text.split(/\s+/)[1] || '').trim())));
+  bot.command('webhooktest', adminOnly(testWebhook));
+
+  bot.on('callback_query', async (ctx) => {
+    try {
+      return await handleCallback(ctx);
+    } catch (err) {
+      console.error('[bot] callback error:', err);
+      await notifyAdmin(`⚠️ <b>Callback error</b>\n${escapeHtml(err.message || '')}`);
+      return answer(ctx, 'Terjadi kesalahan. Coba lagi.', true);
+    }
+  });
+
+  bot.on('text', async (ctx) => {
+    try {
+      return await handleText(ctx);
+    } catch (err) {
+      console.error('[bot] text error:', err);
+      await notifyAdmin(`⚠️ <b>Error</b>\n${escapeHtml(err.message || '')}`);
+      return ctx.reply('Terjadi kesalahan. Ketik /start untuk memulai lagi.');
+    }
+  });
+
+  bot.catch((err, ctx) => {
+    console.error('[bot] fatal:', err);
+    notifyAdmin(`⚠️ <b>Bot error</b>\n${escapeHtml(err.message || '')}`);
+    ctx.reply('Terjadi kesalahan. Coba lagi sebentar lagi.').catch(() => {});
+  });
+
+  return bot;
+}
+
