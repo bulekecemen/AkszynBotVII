@@ -54,5 +54,18 @@ async function request(method, path, body) {
 export const merchant = {
   paymentMethods: () => request('GET', '/payment-methods'),
   createPayment: (body) => request('POST', '/payment', body),
+  // GET /api/v1/gateway/payment/{merchant_ref_id}
+  // Respons: { status: true, message: "OK", data: { status: "pending|paid|completed|canceled|failed", ... } }
   paymentStatus: (ref) => request('GET', `/payment/${encodeURIComponent(ref)}`),
 };
+
+/**
+ * Status dari respons GET /payment/{merchant_ref_id}.
+ * Field-nya ada di data.status dan berupa string.
+ */
+export function merchantPaymentStatus(res) {
+  const data = res?.data || res || {};
+  // Beberapa respons lama bisa menaruh status di dalam data.data.
+  const status = [data.status, data?.data?.status].find((value) => typeof value === 'string');
+  return status ? status.toLowerCase() : '';
+}

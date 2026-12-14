@@ -20,6 +20,7 @@ export const config = {
   merchantApiKey: (process.env.MERCHANT_API_KEY || process.env.SEKALIPAY_API_KEY || '').trim(),
   merchantSecretKey: (process.env.MERCHANT_SECRET_KEY || process.env.SEKALIPAY_MERCHANT_SECRET_KEY || '').trim(),
   merchantBaseUrl: (process.env.MERCHANT_BASE_URL || 'https://sekalipay.com/api/v1/gateway').replace(/\/+$/, ''),
+  paymentCheckIntervalMs: Math.max(30_000, num(process.env.PAYMENT_CHECK_INTERVAL_MS, 120_000)),
 };
 
 export function isMerchantEnabled() {

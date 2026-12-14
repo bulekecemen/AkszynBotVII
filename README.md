@@ -44,6 +44,7 @@ cp .env.example .env
 | `MERCHANT_API_KEY` | tidak | API key SekaliPay Merchant (payment gateway per order) |
 | `MERCHANT_SECRET_KEY` | tidak | Secret key SekaliPay Merchant untuk verifikasi webhook |
 | `MERCHANT_BASE_URL` | tidak | Default `https://sekalipay.com/api/v1/gateway` |
+| `PAYMENT_CHECK_INTERVAL_MS` | tidak | Interval cek status tagihan pending (default `120000`, minimal `30000`) |
 
 Jangan commit `.env`. File itu sudah ada di `.gitignore`.
 
@@ -176,6 +177,48 @@ Catatan panel:
   ke `http://127.0.0.1:PORT`.
 - Whitelist IP node panel di dashboard SekaliPay, bukan IP lokal Anda.
 - Webhook tanpa secret aktif akan membalas 503. Ini normal sampai secret diisi.
+
+## Pembayaran dengan SekaliPay Merchant
+
+Bila `MERCHANT_API_KEY` dan `MERCHANT_SECRET_KEY` diisi, pembeli membayar per order
+lewat gateway merchant, bukan saldo reseller. Setelah bayar, bot memproses pesanan otomatis.
+
+- Tagihan memakai nominal sebenarnya dari provider. Untuk produk open denom, bot memanggil
+  `GET /v1/item/{id}?quantity=1&provider_qty=N` dan memakai harga dari respons itu.
+- Webhook merchant: `POST /sekalipay/merchant/webhook`, tanda tangan `HMAC-SHA256` dari
+  `MERCHANT_SECRET_KEY`. Daftarkan URL ini di dashboard merchant.
+- Bila status belum berubah beberapa menit setelah bayar, pembeli menekan tombol
+  **🔄 Cek Status Bayar** pada pesan tagihan. Bot memanggil status pembayaran gateway
+  sekali, lalu memproses pesanan bila sudah lunas.
+- Cek status memakai `GET /api/v1/gateway/payment/{merchant_ref_id}` dan membaca field
+  `data.status`. Nilai resminya: `pending`, `paid`, `completed` (sandbox), `canceled`, `failed`.
+- Selain itu, bot memeriksa sendiri tagihan yang belum lunas tiap `PAYMENT_CHECK_INTERVAL_MS`
+  (maksimal 5 tagihan per putaran, jeda minimal 60 detik per tagihan).
+- Pemeriksaan otomatis berhenti 1 jam setelah `expired_at` tagihan. Tagihan lebih lama
+  tidak dicek lagi. `canceled` masih dipantau karena statusnya bisa kembali `paid`;
+  `failed` langsung final.
+
+## Panel admin di bot
+
+Kirim `/admin` ke bot, atau tekan tombol **🛠️ Panel Admin** di menu utama. Panel hanya
+terbuka untuk chat yang cocok dengan `ADMIN_CHAT_ID`. Chat lain tidak melihat tombol itu.
+
+Yang bisa diatur:
+
+- Nama toko, teks banner, pengumuman, kontak bantuan.
+- API key reseller dan secret webhook reseller.
+- API key dan secret merchant.
+- Markup harga, item per halaman, URL publik.
+- Tombol aktif/matikan banner, sync katalog, tes API, dan kembalikan ke `.env`.
+
+Cara kerja:
+
+- Nilai disimpan di `data/settings.json` dan langsung dipakai bot tanpa restart.
+- Secret tidak ditampilkan. API key dan secret hanya ditulis ke file bila Anda
+  mengetiknya di panel; nilai `.env` tidak pernah disalin ke file.
+- Kirim `kosong` pada kolom secret untuk kembali memakai nilai `.env`.
+- Pesan chat yang berisi secret dihapus otomatis setelah disimpan.
+- Setelah markup diubah, bot menyinkronkan ulang katalog supaya harga baru terpakai.
 
 ## Catatan
 

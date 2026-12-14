@@ -12,10 +12,13 @@ import {
 } from '../services/catalog.js';
 import { getSession, resetSession, clearFlow } from '../services/session.js';
 import { bindBot, notifyAdmin } from '../services/notify.js';
+import { checkMerchantPayment } from '../webhook.js';
+import { bannerView } from '../services/settings.js';
 import { newTopupRef, receiptText } from '../services/orders.js';
 import { rupiah, truncate, escapeHtml, minutesLeft } from '../utils/format.js';
 import * as views from './views.js';
 import { handleCekText, handleFlowButton, handleFlowText, startCek, startOrder } from './flow.js';
+import { handleAdminCallback, handleAdminText, showAdminPanel } from './admin.js';
 
 function extraOf(view) {
   return { parse_mode: 'HTML', disable_web_page_preview: true, ...(view.keyboard || {}) };
@@ -55,7 +58,10 @@ async function showMainMenu(ctx) {
       balance = null;
     }
   }
-  return respond(ctx, views.mainMenuView(counts(), { balance }));
+  return respond(
+    ctx,
+    views.mainMenuView(counts(), { balance, banner: bannerView(), admin: isAdmin(ctx.chat?.id) }),
+  );
 }
 
 async function showList(ctx, session, catKey, page = 1) {
@@ -185,6 +191,44 @@ async function showTrxDetail(ctx, ref) {
       keyboard: views.keyboard([[Markup.button.callback('⬅️ Kembali', 'trx:list:1')]]),
     });
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Cek status pembayaran gateway                                       */
+/* ------------------------------------------------------------------ */
+
+const PAID_ORDER_STATUS = new Set(['paid', 'completed', 'success', 'payment_received', 'processing', 'in progress', 'sent']);
+
+function paymentStatusView(refId, result) {
+  const status = String(result?.status || '');
+  const gateway = result?.gatewayStatus ? `\nStatus gateway: ${escapeHtml(result.gatewayStatus)}` : '';
+  let body;
+
+  if (status === 'not_found') {
+    body = '❌ Tagihan tidak ditemukan.';
+  } else if (status === 'payment_failed') {
+    body = '❌ Pembayaran gagal. Silakan buat pesanan baru.';
+  } else if (status === 'payment_canceled') {
+    body = '⌛ Tagihan sudah lewat batas waktu. Bot masih memantau pembayaran; pesanan diproses bila pembayaran masuk terlambat.';
+  } else if (PAID_ORDER_STATUS.has(status)) {
+    body = '✅ Pembayaran diterima. Pesanan sedang diproses.';
+  } else if (result?.gatewayStatus === 'not_found') {
+    body = '⏳ Tagihan belum tercatat di gateway. Coba cek lagi beberapa saat.';
+  } else if (result?.error) {
+    body = `❌ Gagal cek status pembayaran.\n${escapeHtml(result.error)}`;
+  } else {
+    body = '⏳ Pembayaran belum masuk. Bila Anda sudah membayar, tunggu sebentar lalu cek lagi.';
+  }
+
+  const text = `💳 <b>Status Pembayaran</b>\nRef: <code>${escapeHtml(refId)}</code>\n\n${body}${gateway}`;
+
+  return {
+    text,
+    keyboard: views.keyboard([
+      [Markup.button.callback('🔄 Cek Status Lagi', `pay:check:${refId}`)],
+      [Markup.button.callback('🏠 Menu Utama', 'menu:utama')],
+    ]),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -427,6 +471,16 @@ async function handleCallback(ctx) {
     if (parts[1] === 'detail') return showTrxDetail(ctx, parts.slice(2).join(':'));
   }
 
+  if (ns === 'pay') {
+    const refId = parts.slice(2).join(':');
+    if (parts[1] !== 'check' || !refId) return answer(ctx);
+    await answer(ctx, 'Mengecek status pembayaran...');
+    const result = await checkMerchantPayment(botInstance, refId);
+    // Balas pesan baru agar tombol Bayar pada tagihan tetap bisa dipakai.
+    const view = paymentStatusView(refId, result);
+    return ctx.reply(view.text, extraOf(view));
+  }
+
   if (ns === 'saldo') {
     if (parts[1] === 'channels') {
       await answer(ctx);
@@ -441,6 +495,14 @@ async function handleCallback(ctx) {
   if (ns === 'lb') {
     await answer(ctx);
     return showLeaderboard(ctx);
+  }
+
+  if (ns === 'adm') {
+    if (!isAdmin(ctx.chat?.id)) return answer(ctx, 'Panel ini khusus admin toko.', true);
+    await answer(ctx);
+    const result = await handleAdminCallback(ctx, session, parts.slice(1));
+    if (result === 'menu') return showMainMenu(ctx);
+    return result;
   }
 
   return answer(ctx);
@@ -467,6 +529,7 @@ async function handleText(ctx) {
   // Perintah lain ditangani bot.command; jangan dipakai sebagai input form.
   if (text.startsWith('/')) return null;
 
+  if (session.admin?.awaiting) return handleAdminText(ctx, session, text);
   if (session.flow) return handleFlowText(ctx, session, text);
   if (session.cek) return handleCekText(ctx, session, text);
   if (session.search?.awaiting) return runSearch(ctx, session, text);
@@ -581,9 +644,12 @@ async function showWebhookInfo(ctx) {
 /* Bot instance                                                        */
 /* ------------------------------------------------------------------ */
 
+let botInstance = null;
+
 export function createBot() {
   const token = config.botToken || '0:missing-token';
   const bot = new Telegraf(token);
+  botInstance = bot;
   bindBot(bot);
 
   bot.start((ctx) => {
@@ -608,6 +674,7 @@ export function createBot() {
   bot.command('webhookinfo', adminOnly(showWebhookInfo));
   bot.command('setwebhook', adminOnly((ctx) => setWebhookUrl(ctx, (ctx.message.text.split(/\s+/)[1] || '').trim())));
   bot.command('webhooktest', adminOnly(testWebhook));
+  bot.command('admin', adminOnly((ctx) => showAdminPanel(ctx, getSession(ctx))));
 
   bot.on('callback_query', async (ctx) => {
     try {

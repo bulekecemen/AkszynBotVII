@@ -50,6 +50,11 @@ export function updateOrder(refId, patch) {
   return next;
 }
 
+export function ordersWithStatus(status) {
+  const want = String(status);
+  return [...orders.values()].filter((order) => order.status === want);
+}
+
 const processedWebhooks = new Set();
 
 export function isDuplicateWebhook(key) {

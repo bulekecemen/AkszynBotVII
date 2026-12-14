@@ -1,4 +1,5 @@
 import { api, ApiError } from '../api/client.js';
+import { config } from '../config.js';
 import { escapeHtml, formatDate, rupiah, statusLabel, truncate } from '../utils/format.js';
 
 export function isPostpaid(variant) {
@@ -24,6 +25,52 @@ export function quantityOf(variant, data) {
 
 export function estimatedTotal(variant, data) {
   return variant.sellPrice * quantityOf(variant, data);
+}
+
+/** Terapkan markup toko ke harga dasar dari provider. */
+export function markupPrice(base) {
+  const price = Number(base) || 0;
+  if (!config.markupPercent) return Math.round(price);
+  return Math.round(price * (1 + config.markupPercent / 100));
+}
+
+function itemQuery(variant, data) {
+  if (variant.providerMeta.openDenom) {
+    return { quantity: 1, provider_qty: Number(data.provider_qty) };
+  }
+  return { quantity: quantityOf(variant, data) };
+}
+
+/**
+ * Harga dari respons GET /v1/item, sudah termasuk markup toko.
+ * Open denom memakai total yang dihitung provider dari provider_qty.
+ */
+export function priceFromItem(item, variant, data) {
+  const qty = variant.providerMeta.openDenom ? 1 : quantityOf(variant, data);
+  const total = Number(item?.total ?? item?.total_price ?? item?.amount);
+  const unit = Number(item?.price ?? item?.sell_price);
+  let base = null;
+  if (Number.isFinite(total) && total > 0) base = total;
+  else if (Number.isFinite(unit) && unit > 0) base = unit * qty;
+  return base === null ? null : markupPrice(base);
+}
+
+/**
+ * Nominal tagihan yang sebenarnya. Open denom bergantung pada nominal
+ * yang diminta pembeli, jadi harga diambil dari provider. Bila harga
+ * tidak ada di respons, pakai harga katalog supaya tagihan tetap dibuat.
+ */
+export async function orderAmount(variant, data) {
+  if (!variant.providerMeta.openDenom || isPostpaid(variant)) {
+    return estimatedTotal(variant, data);
+  }
+
+  const res = await api.item(variant.id, itemQuery(variant, data));
+  const check = res?.data?.purchase_check;
+  if (check && check.purchasable === false) {
+    throw new ApiError(400, check.code || 'PRODUCT_TEMPORARILY_UNAVAILABLE', check.message || 'Tidak dapat dibeli.');
+  }
+  return priceFromItem(res?.data, variant, data) ?? estimatedTotal(variant, data);
 }
 
 export function buildNote(variant, data) {
@@ -54,15 +101,7 @@ async function purchaseCheck(variant, data) {
   // Pascabayar tidak memakai purchase_check; nominal dicek lewat inquiry.
   if (isPostpaid(variant)) return null;
 
-  const query = {};
-  if (variant.providerMeta.openDenom) {
-    query.quantity = 1;
-    query.provider_qty = Number(data.provider_qty);
-  } else {
-    query.quantity = quantityOf(variant, data);
-  }
-
-  const res = await api.item(variant.id, query);
+  const res = await api.item(variant.id, itemQuery(variant, data));
   const check = res?.data?.purchase_check;
   if (check && check.purchasable === false) {
     throw new ApiError(400, check.code || 'PRODUCT_TEMPORARILY_UNAVAILABLE', check.message || 'Tidak dapat dibeli.');

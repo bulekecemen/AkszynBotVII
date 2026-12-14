@@ -10,6 +10,7 @@ import {
   fieldLabel,
   isPostpaid,
   newOrderRef,
+  orderAmount,
   orderSummary,
   receiptText,
   requiresNote,
@@ -351,9 +352,10 @@ async function handleMerchantCheckout(ctx, session, variant, flow) {
       return ctx.reply('Data pembeli belum lengkap. Ulangi pesanan.');
     }
 
+    // Open denom: nominal tagihan mengikuti harga provider untuk nominal yang diminta.
     const amount = isPostpaid(variant)
-      ? Number(flow.data.inquiry?.total || estimatedTotal(variant, flow.data))
-      : estimatedTotal(variant, flow.data);
+      ? Number(flow.data.inquiry?.total || (await orderAmount(variant, flow.data)))
+      : await orderAmount(variant, flow.data);
 
     flow.refId ||= newOrderRef('TG', ctx.chat.id);
     const refId = flow.refId;
@@ -396,9 +398,12 @@ async function handleMerchantCheckout(ctx, session, variant, flow) {
       status: 'pending_payment',
       invoice: data.invoice,
       amount: total,
+      baseAmount: amount,
+      providerQty: variant.providerMeta.openDenom ? Number(flow.data.provider_qty) : null,
       paymentCode,
-      paymentLink: data.payment_link,
+      paymentLink: data.payment_link || data.payment_url,
       qrLink: data.qr_link,
+      expiredAt: data.expired_at || null,
     });
 
     clearFlow(session);
@@ -412,12 +417,14 @@ async function handleMerchantCheckout(ctx, session, variant, flow) {
       `Total: <b>${rupiah(total)}</b>`,
       '',
       'Silakan bayar melalui tautan berikut. Setelah pembayaran berhasil, pesanan akan diproses otomatis.',
+      'Bila status belum berubah beberapa menit setelah bayar, tekan <b>Cek Status Bayar</b>.',
     ];
 
     const rows = [];
-    if (data.payment_link) rows.push([Markup.button.url('💳 Bayar Sekarang', data.payment_link)]);
+    const payUrl = data.payment_link || data.payment_url;
+    if (payUrl) rows.push([Markup.button.url('💳 Bayar Sekarang', payUrl)]);
     if (data.qr_link) rows.push([Markup.button.url('📷 Lihat QR', data.qr_link)]);
-    rows.push([Markup.button.callback('📄 Detail Pesanan', `trx:detail:${refId}`)]);
+    rows.push([Markup.button.callback('🔄 Cek Status Bayar', `pay:check:${refId}`)]);
     rows.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
 
     const sent = await ctx.reply(truncate(lines.join('\n'), 3900), sendOptions(keyboard(rows)));
@@ -429,9 +436,12 @@ async function handleMerchantCheckout(ctx, session, variant, flow) {
 
     return null;
   } catch (err) {
-    notifyAdmin(`⚠️ <b>Buat tagihan gagal</b>\n${escapeHtml(err?.message || '')}`);
+    const friendly = friendlyError(err);
+    notifyAdmin(
+      `⚠️ <b>Buat tagihan gagal</b>\nKode: ${escapeHtml(friendly.code)}\n${escapeHtml(err?.message || '')}`,
+    );
     return ctx.reply(
-      `❌ ${err?.message || 'Gagal membuat tagihan pembayaran.'}`,
+      `❌ ${friendly.text}`,
       sendOptions(keyboard([[Markup.button.callback('🔁 Coba Lagi', 'flow:confirm')], [Markup.button.callback('❌ Batal', 'flow:cancel')]])),
     );
   } finally {

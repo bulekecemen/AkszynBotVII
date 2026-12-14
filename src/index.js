@@ -3,8 +3,12 @@ dns.setDefaultResultOrder('ipv4first');
 import express from 'express';
 import { config } from './config.js';
 import { createBot } from './bot/index.js';
-import { createWebhookHandler, createMerchantWebhookHandler } from './webhook.js';
+import { createWebhookHandler, createMerchantWebhookHandler, startPaymentWatcher } from './webhook.js';
 import { catalogStatus, counts, startCatalogSync, syncCatalog } from './services/catalog.js';
+import { applySettings } from './services/settings.js';
+
+// Pengaturan dari panel admin bot menimpa nilai .env sebelum bot dibuat.
+applySettings();
 
 const bot = createBot();
 const app = express();
@@ -22,6 +26,7 @@ app.get('/health', (req, res) => {
     },
     apiKeyConfigured: Boolean(config.apiKey),
     webhookSecretConfigured: Boolean(config.webhookSecret),
+    adminChatConfigured: Boolean(config.adminChatId),
   });
 });
 
@@ -79,6 +84,9 @@ if (config.botToken) {
     .launch({ dropPendingUpdates: true })
     .then(() => {
       console.log('[bot] polling aktif');
+      if (startPaymentWatcher(bot)) {
+        console.log(`[payment] cek status tagihan tiap ${Math.round(config.paymentCheckIntervalMs / 1000)} detik`);
+      }
       bot.telegram
         .setMyCommands([
           { command: 'start', description: 'Katalog produk' },

@@ -26,12 +26,14 @@ export function itemEmoji(variant) {
   return cat?.emoji || '🛒';
 }
 
-export function mainMenuView(counts, { balance = null } = {}) {
-  const lines = [
+export function mainMenuView(counts, { balance = null, banner = null, admin = false } = {}) {
+  const lines = [];
+  if (banner?.text) lines.push(`<b>${escapeHtml(banner.text)}</b>`, '');
+  lines.push(
     `🛍️ <b>Katalog Produk ${escapeHtml(config.storeName)}</b>`,
     'Silakan pilih kategori produk:',
     '',
-  ];
+  );
   for (const category of CATEGORIES) {
     lines.push(`${category.title} · ${counts[category.key] || 0} varian`);
   }
@@ -39,6 +41,8 @@ export function mainMenuView(counts, { balance = null } = {}) {
   if (balance !== null) {
     lines.push('', `Saldo toko: <b>${rupiah(balance)}</b>`);
   }
+  if (banner?.announcement) lines.push('', `📢 ${escapeHtml(banner.announcement)}`);
+  if (banner?.supportContact) lines.push(`☎️ Bantuan: ${escapeHtml(banner.supportContact)}`);
 
   const rows = CATEGORIES.map((category) => [
     Markup.button.callback(
@@ -48,6 +52,8 @@ export function mainMenuView(counts, { balance = null } = {}) {
   ]);
   rows.push([Markup.button.callback('➕ Isi Saldo', 'saldo:channels'), Markup.button.callback('📋 Pesanan Saya', 'trx:list:1')]);
   rows.push([Markup.button.callback('🏆 Leaderboard', 'lb:top'), Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+  // Tombol panel hanya muncul untuk chat admin.
+  if (admin) rows.push([Markup.button.callback('🛠️ Panel Admin', 'adm:menu')]);
 
   return { text: lines.join('\n'), keyboard: keyboard(rows) };
 }
