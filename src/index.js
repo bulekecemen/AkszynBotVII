@@ -1,3 +1,5 @@
+import dns from 'node:dns';
+dns.setDefaultResultOrder('ipv4first');
 import express from 'express';
 import { config } from './config.js';
 import { createBot } from './bot/index.js';

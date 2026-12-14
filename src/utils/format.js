@@ -4,16 +4,48 @@ export function rupiah(value) {
 }
 
 export function escapeHtml(value) {
-  return String(value ?? '')
+  return sanitizeText(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }
 
-export function truncate(value, max) {
+// Buang karakter yang tidak valid UTF-8 (surrogate tunggal, control char)
+// agar Telegram tidak menolak payload dengan "must be encoded in UTF-8".
+export function sanitizeText(value) {
   const text = String(value ?? '');
+  let out = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    // Surrogate tinggi tanpa pasangan -> buang.
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += text[i] + text[i + 1];
+        i += 1;
+      }
+      continue;
+    }
+    // Surrogate rendah tanpa pasangan -> buang.
+    if (code >= 0xdc00 && code <= 0xdfff) continue;
+    // Buang control char kecuali tab/newline.
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) continue;
+    // Buang DEL dan control C1.
+    if (code === 0x7f || (code >= 0x80 && code <= 0x9f)) continue;
+    out += text[i];
+  }
+  return out;
+}
+
+export function truncate(value, max) {
+  const text = sanitizeText(value);
   if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
+  // Potong di batas code point agar tidak membelah surrogate pair.
+  let end = Math.max(0, max - 1);
+  while (end > 0 && text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff) {
+    end -= 1;
+  }
+  return `${text.slice(0, end)}…`;
 }
 
 export function truncateButton(value, max = 60) {

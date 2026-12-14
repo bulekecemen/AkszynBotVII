@@ -1,6 +1,6 @@
 import { api } from '../api/client.js';
 import { config } from '../config.js';
-import { slugify } from '../utils/format.js';
+import { slugify, sanitizeText } from '../utils/format.js';
 
 export const CATEGORIES = [
   { key: 'semua', title: '🔎 SEMUA', short: 'Semua', hint: 'Pilih produk', emoji: '🔎' },
@@ -164,8 +164,8 @@ function mapVariant(apiCategory, product, variant) {
   const openDenom = Boolean(meta.open_denom) || requiresField('provider_qty');
   return {
     id: Number(variant.id),
-    sku: variant.sku || null,
-    name: variant.name || '',
+    sku: variant.sku ? sanitizeText(variant.sku) : null,
+    name: sanitizeText(variant.name || ''),
     price: Number(variant.price) || 0,
     sellPrice: sellPrice(variant.price),
     comparePrice:
@@ -187,12 +187,12 @@ function mapVariant(apiCategory, product, variant) {
       requiresZoneId: Boolean(variant.validation?.requires_zone_id) || requiresField('zone_id'),
       fields: Array.isArray(variant.validation?.fields) ? variant.validation.fields : [],
     },
-    description: variant.description || null,
+    description: variant.description ? sanitizeText(variant.description) : null,
     categoryKey,
     apiCategory: apiCategory?.name || '',
     apiCategoryId: apiCategory?.id ?? null,
     productId: product?.id ?? null,
-    productName: product?.name || '',
+    productName: sanitizeText(product?.name || ''),
     region: regionOf(variant.name || ''),
     gameType: gameTypeOf(variant.name || ''),
     smmType: smmTypeOf(`${product?.name || ''} ${variant.name || ''}`),
