@@ -41,6 +41,9 @@ cp .env.example .env
 | `PAGE_SIZE` | tidak | Item per halaman (default `8`, maks `10`) |
 | `PORT` | tidak | Port server (default `3000`) |
 | `CATALOG_SYNC_INTERVAL_MS` | tidak | Interval delta sync katalog (default `600000`) |
+| `MERCHANT_API_KEY` | tidak | API key SekaliPay Merchant (payment gateway per order) |
+| `MERCHANT_SECRET_KEY` | tidak | Secret key SekaliPay Merchant untuk verifikasi webhook |
+| `MERCHANT_BASE_URL` | tidak | Default `https://sekalipay.com/api/v1/gateway` |
 
 Jangan commit `.env`. File itu sudah ada di `.gitignore`.
 

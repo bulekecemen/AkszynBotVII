@@ -1,6 +1,9 @@
 import { Markup } from 'telegraf';
 import { api } from '../api/client.js';
 import { friendlyError } from '../api/errors.js';
+import { config } from '../config.js';
+import { merchant } from '../api/merchant.js';
+import { isMerchantEnabled } from '../config.js';
 import { findVariant } from '../services/catalog.js';
 import {
   checkout,
@@ -11,23 +14,34 @@ import {
   receiptText,
   requiresNote,
 } from '../services/orders.js';
-import { saveOrder } from '../services/store.js';
+import { saveOrder, updateOrder } from '../services/store.js';
 import { notifyAdmin } from '../services/notify.js';
 import { clearFlow } from '../services/session.js';
 import { escapeHtml, rupiah, truncate } from '../utils/format.js';
 import { confirmKeyboard, keyboard, sendOptions } from './views.js';
 
 function stepsFor(variant) {
-  if (isPostpaid(variant)) return ['tagihan_target', 'confirm'];
-  if (variant.providerMeta.openDenom) return ['target', 'provider_qty', 'confirm'];
-  if (variant.orderProcess === 'smm') return ['smm_target', 'confirm'];
+  let steps;
+  if (isPostpaid(variant)) steps = ['tagihan_target', 'confirm'];
+  else if (variant.providerMeta.openDenom) steps = ['target', 'provider_qty', 'confirm'];
+  else if (variant.orderProcess === 'smm') steps = ['smm_target', 'confirm'];
+  else {
+    steps = [];
+    if (variant.orderProcess === 'auto' || variant.orderProcess === 'manual') steps.push('quantity');
+    if (variant.validation.requiresZoneId) steps.push('zone');
+    if (variant.orderProcess === 'manual') steps.push('note_optional');
+    else if (requiresNote(variant)) steps.push('note');
+    steps.push('confirm');
+  }
 
-  const steps = [];
-  if (variant.orderProcess === 'auto' || variant.orderProcess === 'manual') steps.push('quantity');
-  if (variant.validation.requiresZoneId) steps.push('zone');
-  if (variant.orderProcess === 'manual') steps.push('note_optional');
-  else if (requiresNote(variant)) steps.push('note');
-  steps.push('confirm');
+  // Jika payment gateway merchant aktif, kumpulkan data pembeli sebelum konfirmasi.
+  if (isMerchantEnabled()) {
+    const buyerSteps = ['buyer_name', 'buyer_email', 'buyer_phone'];
+    const idx = steps.lastIndexOf('confirm');
+    if (idx >= 0) steps.splice(idx, 0, ...buyerSteps);
+    else steps.push(...buyerSteps, 'confirm');
+  }
+
   return steps;
 }
 
@@ -40,6 +54,9 @@ const TEXT_STEPS = new Set([
   'provider_qty',
   'smm_target',
   'tagihan_target',
+  'buyer_name',
+  'buyer_email',
+  'buyer_phone',
 ]);
 
 function ask(ctx, text, kb) {
@@ -112,6 +129,18 @@ async function promptStep(ctx, session) {
     );
   }
 
+  if (step === 'buyer_name') {
+    return ask(ctx, `${head}\nMasukkan <b>nama pembeli</b>.`);
+  }
+
+  if (step === 'buyer_email') {
+    return ask(ctx, `${head}\nMasukkan <b>email pembeli</b> untuk notifikasi pembayaran.`);
+  }
+
+  if (step === 'buyer_phone') {
+    return ask(ctx, `${head}\nMasukkan <b>nomor HP pembeli</b>.`);
+  }
+
   return promptConfirm(ctx, session);
 }
 
@@ -130,6 +159,11 @@ export async function startOrder(ctx, session, variant) {
   const cek = session.cek;
   const seed = { quantity: 1 };
 
+  if (isMerchantEnabled()) {
+    const name = [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(' ').trim();
+    if (name) seed.buyer_name = name;
+  }
+
   if (cek?.itemId === variant.id && cek.data?.customer_id) {
     seed.note = cek.data.customer_id;
     if (cek.data.zone_id) seed.zone_id = cek.data.zone_id;
@@ -138,6 +172,7 @@ export async function startOrder(ctx, session, variant) {
   const steps = stepsFor(variant).filter((step) => {
     if (step === 'note' && seed.note) return false;
     if (step === 'zone' && seed.zone_id) return false;
+    if (step === 'buyer_name' && seed.buyer_name) return false;
     return true;
   });
 
@@ -231,6 +266,25 @@ export async function handleFlowText(ctx, session, text) {
     return doInquiry(ctx, session, variant);
   }
 
+  if (step === 'buyer_name') {
+    if (value.length < 1 || value.length > 100) return ctx.reply('Nama pembeli tidak valid.');
+    flow.data.buyer_name = value;
+    return advance(ctx, session);
+  }
+
+  if (step === 'buyer_email') {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return ctx.reply('Email tidak valid.');
+    flow.data.buyer_email = value;
+    return advance(ctx, session);
+  }
+
+  if (step === 'buyer_phone') {
+    const phone = value.replace(/[^\d+]/g, '');
+    if (phone.length < 8 || phone.length > 20) return ctx.reply('Nomor HP tidak valid.');
+    flow.data.buyer_phone = phone;
+    return advance(ctx, session);
+  }
+
   return null;
 }
 
@@ -283,6 +337,108 @@ export async function handleFlowButton(ctx, session, action) {
   return ctx.answerCbQuery();
 }
 
+async function handleMerchantCheckout(ctx, session, variant, flow) {
+  if (session.busy) return ctx.reply('Pesanan sedang diproses. Tunggu sebentar.');
+  session.busy = true;
+  try {
+    const buyerName =
+      flow.data.buyer_name ||
+      [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(' ').trim() ||
+      'Pembeli';
+    const buyerEmail = flow.data.buyer_email;
+    const buyerPhone = flow.data.buyer_phone;
+    if (!buyerEmail || !buyerPhone) {
+      return ctx.reply('Data pembeli belum lengkap. Ulangi pesanan.');
+    }
+
+    const amount = isPostpaid(variant)
+      ? Number(flow.data.inquiry?.total || estimatedTotal(variant, flow.data))
+      : estimatedTotal(variant, flow.data);
+
+    flow.refId ||= newOrderRef('TG', ctx.chat.id);
+    const refId = flow.refId;
+
+    // Pilih metode pembayaran yang aktif, prioritaskan QRIS.
+    let paymentCode = 'QRIS';
+    try {
+      const methodsRes = await merchant.paymentMethods();
+      const list = Array.isArray(methodsRes?.data)
+        ? methodsRes.data
+        : Array.isArray(methodsRes?.data?.methods)
+          ? methodsRes.data.methods
+          : [];
+      const qris = list.find((m) => /qris/i.test(String(m.payment_code || m.code || '')));
+      const chosen = qris || list[0];
+      paymentCode = chosen?.payment_code || chosen?.code || paymentCode;
+    } catch {
+      /* pakai default */
+    }
+
+    const paymentRes = await merchant.createPayment({
+      merchant_ref_id: refId,
+      amount,
+      payment_code: paymentCode,
+      customer_name: buyerName,
+      customer_email: buyerEmail,
+      customer_phone: buyerPhone,
+      callback_url: config.publicUrl ? `${config.publicUrl}/sekalipay/merchant/webhook` : undefined,
+      return_url: config.publicUrl || undefined,
+      metadata: { variant_id: variant.id, chat_id: ctx.chat.id },
+    });
+
+    const data = paymentRes?.data || {};
+    const total = Number(data.total || data.amount || amount);
+
+    saveOrder(refId, {
+      chatId: ctx.chat.id,
+      variantId: variant.id,
+      flowData: { ...flow.data },
+      status: 'pending_payment',
+      invoice: data.invoice,
+      amount: total,
+      paymentCode,
+      paymentLink: data.payment_link,
+      qrLink: data.qr_link,
+    });
+
+    clearFlow(session);
+
+    const lines = [
+      '💳 <b>Tagihan Pembayaran</b>',
+      '',
+      `Invoice: <code>${escapeHtml(data.invoice || '-')}</code>`,
+      `Ref: <code>${escapeHtml(refId)}</code>`,
+      `Metode: ${escapeHtml(paymentCode)}`,
+      `Total: <b>${rupiah(total)}</b>`,
+      '',
+      'Silakan bayar melalui tautan berikut. Setelah pembayaran berhasil, pesanan akan diproses otomatis.',
+    ];
+
+    const rows = [];
+    if (data.payment_link) rows.push([Markup.button.url('💳 Bayar Sekarang', data.payment_link)]);
+    if (data.qr_link) rows.push([Markup.button.url('📷 Lihat QR', data.qr_link)]);
+    rows.push([Markup.button.callback('📄 Detail Pesanan', `trx:detail:${refId}`)]);
+    rows.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+
+    const sent = await ctx.reply(truncate(lines.join('\n'), 3900), sendOptions(keyboard(rows)));
+    if (sent?.message_id) updateOrder(refId, { messageId: sent.message_id });
+
+    notifyAdmin(
+      `🧾 <b>Tagihan dibuat</b>\nRef: <code>${escapeHtml(refId)}</code>\nTotal: ${rupiah(total)}\nMetode: ${escapeHtml(paymentCode)}`,
+    );
+
+    return null;
+  } catch (err) {
+    notifyAdmin(`⚠️ <b>Buat tagihan gagal</b>\n${escapeHtml(err?.message || '')}`);
+    return ctx.reply(
+      `❌ ${err?.message || 'Gagal membuat tagihan pembayaran.'}`,
+      sendOptions(keyboard([[Markup.button.callback('🔁 Coba Lagi', 'flow:confirm')], [Markup.button.callback('❌ Batal', 'flow:cancel')]])),
+    );
+  } finally {
+    session.busy = false;
+  }
+}
+
 export async function confirmOrder(ctx, session) {
   const flow = session.flow;
   if (!flow) return null;
@@ -294,6 +450,11 @@ export async function confirmOrder(ctx, session) {
   if (!variant) {
     clearFlow(session);
     return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+  }
+
+  // Payment gateway merchant: buat tagihan, fulfillment dilakukan setelah webhook paid.
+  if (isMerchantEnabled()) {
+    return handleMerchantCheckout(ctx, session, variant, flow);
   }
 
   session.busy = true;

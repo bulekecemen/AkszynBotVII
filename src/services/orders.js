@@ -133,6 +133,9 @@ export function orderSummary(variant, data) {
   if (data.note) lines.push(`Tujuan: <code>${escapeHtml(data.note)}</code>`);
   if (data.target) lines.push(`Target: <code>${escapeHtml(data.target)}</code>`);
   if (data.zone_id) lines.push(`Server ID: <code>${escapeHtml(data.zone_id)}</code>`);
+  if (data.buyer_name) lines.push(`Pembeli: ${escapeHtml(data.buyer_name)}`);
+  if (data.buyer_email) lines.push(`Email: ${escapeHtml(data.buyer_email)}`);
+  if (data.buyer_phone) lines.push(`HP: ${escapeHtml(data.buyer_phone)}`);
 
   if (data.inquiry) {
     const bill = data.inquiry;

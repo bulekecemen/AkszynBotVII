@@ -3,7 +3,7 @@ dns.setDefaultResultOrder('ipv4first');
 import express from 'express';
 import { config } from './config.js';
 import { createBot } from './bot/index.js';
-import { createWebhookHandler } from './webhook.js';
+import { createWebhookHandler, createMerchantWebhookHandler } from './webhook.js';
 import { catalogStatus, counts, startCatalogSync, syncCatalog } from './services/catalog.js';
 
 const bot = createBot();
@@ -44,6 +44,11 @@ app.get('/', (req, res) => {
 });
 
 app.post('/sekalipay/webhook', express.json({ limit: '1mb' }), createWebhookHandler(bot));
+app.post(
+  '/sekalipay/merchant/webhook',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  createMerchantWebhookHandler(bot),
+);
 
 app.use((req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
 

@@ -150,6 +150,36 @@
       "field_type": "text"
     },
     {
+      "name": "API Key Merchant (opsional)",
+      "description": "API key SekaliPay Merchant untuk payment gateway per order. Kosongkan jika tidak memakai payment gateway.",
+      "env_variable": "MERCHANT_API_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Secret Key Merchant (opsional)",
+      "description": "Secret key SekaliPay Merchant untuk verifikasi webhook payment gateway.",
+      "env_variable": "MERCHANT_SECRET_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Base URL Merchant",
+      "description": "Default https://sekalipay.com/api/v1/gateway.",
+      "env_variable": "MERCHANT_BASE_URL",
+      "default_value": "https://sekalipay.com/api/v1/gateway",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
       "name": "Auto Update",
       "description": "1 = git pull setiap server start.",
       "env_variable": "AUTO_UPDATE",

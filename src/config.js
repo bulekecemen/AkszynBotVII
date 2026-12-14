@@ -17,7 +17,14 @@ export const config = {
   markupPercent: num(process.env.MARKUP_PERCENT, 0),
   pageSize: Math.max(1, Math.min(10, num(process.env.PAGE_SIZE, 8))),
   syncIntervalMs: Math.max(60_000, num(process.env.CATALOG_SYNC_INTERVAL_MS, 600_000)),
+  merchantApiKey: (process.env.MERCHANT_API_KEY || process.env.SEKALIPAY_API_KEY || '').trim(),
+  merchantSecretKey: (process.env.MERCHANT_SECRET_KEY || process.env.SEKALIPAY_MERCHANT_SECRET_KEY || '').trim(),
+  merchantBaseUrl: (process.env.MERCHANT_BASE_URL || 'https://sekalipay.com/api/v1/gateway').replace(/\/+$/, ''),
 };
+
+export function isMerchantEnabled() {
+  return Boolean(config.merchantApiKey && config.merchantSecretKey);
+}
 
 export function isAdmin(chatId) {
   return Boolean(config.adminChatId) && String(chatId) === config.adminChatId;
