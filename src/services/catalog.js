@@ -156,8 +156,12 @@ function sellPrice(base) {
 function mapVariant(apiCategory, product, variant) {
   const categoryKey = detectCategory(apiCategory?.name, variant);
   const meta = variant.provider_meta || {};
-  // Item di kategori SMM selalu memakai alur SMM (note JSON), walau order_process API h2h.
-  const orderProcess = categoryKey === 'smm' ? 'smm' : variant.order_process || 'auto';
+  const requiredFields = Array.isArray(variant.required_fields) ? variant.required_fields : [];
+  const requiresField = (key) => requiredFields.some((field) => field.key === key && field.required !== false);
+  // Item SMM memakai note JSON, walau order_process di API kadang tertulis h2h.
+  const isSmm = Boolean(variant.is_smm) || variant.order_process === 'smm' || categoryKey === 'smm';
+  const orderProcess = isSmm ? 'smm' : variant.order_process || 'auto';
+  const openDenom = Boolean(meta.open_denom) || requiresField('provider_qty');
   return {
     id: Number(variant.id),
     sku: variant.sku || null,
@@ -168,18 +172,19 @@ function mapVariant(apiCategory, product, variant) {
       Number(variant.compare_price || variant.original_price || variant.price_normal || variant.price_before) || null,
     stock: variant.stock === null || variant.stock === undefined ? null : Number(variant.stock),
     orderProcess,
+    isSmm,
     h2hProvider: variant.h2h_provider || null,
     providerMeta: {
-      openDenom: Boolean(meta.open_denom),
+      openDenom,
       minQty: meta.min_qty ?? null,
       maxQty: meta.max_qty ?? null,
       stepQty: meta.step_qty ?? null,
       qtyLabel: meta.qty_label || null,
     },
-    requiredFields: Array.isArray(variant.required_fields) ? variant.required_fields : [],
+    requiredFields,
     validation: {
       available: Boolean(variant.validation?.available),
-      requiresZoneId: Boolean(variant.validation?.requires_zone_id),
+      requiresZoneId: Boolean(variant.validation?.requires_zone_id) || requiresField('zone_id'),
       fields: Array.isArray(variant.validation?.fields) ? variant.validation.fields : [],
     },
     description: variant.description || null,
@@ -223,8 +228,8 @@ export async function syncCatalog({ delta = false } = {}) {
   state.syncing = (async () => {
     const query = { per_page: 'all' };
     if (delta && state.serverTime) {
-      // Nilai dimundurkan 10 menit seperti anjuran dokumentasi (upsert berdasarkan id).
-      query.updated_since = new Date(new Date(state.serverTime).getTime() - 10 * 60_000).toISOString();
+      // server_time dari API sudah dimundurkan ±10 menit; upsert tetap berdasarkan id.
+      query.updated_since = new Date(state.serverTime).toISOString();
     }
 
     const res = await api.items(query);

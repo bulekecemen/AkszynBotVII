@@ -45,15 +45,14 @@ export function buildNote(variant, data) {
   return null;
 }
 
-function newRef(prefix, chatId) {
+export function newOrderRef(prefix, chatId) {
   const random = Math.random().toString(36).slice(2, 6).toUpperCase();
   return `${prefix}-${chatId || '0'}-${Date.now().toString(36).toUpperCase()}${random}`.slice(0, 50);
 }
 
 async function purchaseCheck(variant, data) {
-  if (variant.stock !== null && variant.stock <= 0) {
-    throw new ApiError(400, 'OUT_OF_STOCK', 'Stok habis.');
-  }
+  // Pascabayar tidak memakai purchase_check; nominal dicek lewat inquiry.
+  if (isPostpaid(variant)) return null;
 
   const query = {};
   if (variant.providerMeta.openDenom) {
@@ -75,7 +74,7 @@ async function purchaseCheck(variant, data) {
  * Buat pesanan: purchase_check -> lock stok (auto) -> POST /v1/trx.
  * Error lock dilepas otomatis supaya stok tidak tertahan.
  */
-export async function checkout(variant, data, { chatId, prefix = 'TG' } = {}) {
+export async function checkout(variant, data, { chatId, prefix = 'TG', refId = null } = {}) {
   await purchaseCheck(variant, data);
 
   let lockToken = null;
@@ -97,7 +96,7 @@ export async function checkout(variant, data, { chatId, prefix = 'TG' } = {}) {
   if (variant.providerMeta.openDenom) cart.provider_qty = Number(data.provider_qty);
   if (data.inquiry_token) cart.inquiry_token = data.inquiry_token;
 
-  const body = { ref_id: newRef(prefix, chatId), carts: [cart] };
+  const body = { ref_id: refId || newOrderRef(prefix, chatId), carts: [cart] };
   if (lockToken) body.lock_token = lockToken;
 
   try {
@@ -208,6 +207,6 @@ export function receiptText(json, fallbackRef = null) {
 }
 
 export function newTopupRef(chatId) {
-  return newRef('TP', chatId);
+  return newOrderRef('TP', chatId);
 }
 

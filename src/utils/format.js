@@ -62,6 +62,8 @@ export const STATUS = {
   paid: { label: 'Dibayar / diproses', mark: '💳' },
   completed: { label: 'Selesai', mark: '✅' },
   sent: { label: 'Item terkirim', mark: '📦' },
+  processing: { label: 'Sedang diproses', mark: '⏳' },
+  'in progress': { label: 'Sedang diproses', mark: '⏳' },
   failed: { label: 'Gagal', mark: '❌' },
   canceled: { label: 'Dibatalkan', mark: '🚫' },
   refunded: { label: 'Dana dikembalikan', mark: '↩️' },

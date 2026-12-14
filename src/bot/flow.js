@@ -6,6 +6,7 @@ import {
   checkout,
   fieldLabel,
   isPostpaid,
+  newOrderRef,
   orderSummary,
   receiptText,
   requiresNote,
@@ -174,6 +175,9 @@ export async function handleFlowText(ctx, session, text) {
     if (!qty || qty < 1 || qty > 100000) {
       return ctx.reply('Jumlah tidak valid. Masukkan angka 1 – 100.000.');
     }
+    if (variant.orderProcess === 'manual' && qty > 100) {
+      return ctx.reply('Maksimal 100 item per pesanan untuk produk manual.');
+    }
     flow.data.quantity = qty;
     return advance(ctx, session);
   }
@@ -204,7 +208,8 @@ export async function handleFlowText(ctx, session, text) {
   }
 
   if (step === 'note_optional') {
-    flow.data.note = value.slice(0, 200);
+    if (value.length > 50) return ctx.reply('Catatan maksimal 50 karakter.');
+    flow.data.note = value;
     return advance(ctx, session);
   }
 
@@ -293,7 +298,9 @@ export async function confirmOrder(ctx, session) {
 
   session.busy = true;
   try {
-    const { res, refId } = await checkout(variant, flow.data, { chatId: ctx.chat.id });
+    // ref_id yang sama dipakai ulang saat pembeli menekan Coba Lagi (idempoten).
+    flow.refId ||= newOrderRef('TG', ctx.chat.id);
+    const { res, refId } = await checkout(variant, flow.data, { chatId: ctx.chat.id, refId: flow.refId });
     const trx = res?.data || {};
     const status = trx.status || 'pending';
 
@@ -342,6 +349,27 @@ export async function confirmOrder(ctx, session) {
 
     return null;
   } catch (err) {
+    // ref_id bentrok: transaksi lama sudah ada. Tampilkan hasilnya, jangan buat baru.
+    if (err.code === 'REF_ID_ALREADY_EXIST' && flow.refId) {
+      try {
+        const detail = await api.trxDetail(flow.refId);
+        const refId = flow.refId;
+        saveOrder(refId, {
+          chatId: ctx.chat.id,
+          status: detail?.data?.status,
+          invoice: detail?.data?.invoice,
+          variantId: variant.id,
+        });
+        clearFlow(session);
+        return ctx.reply(
+          receiptText(detail, refId),
+          sendOptions(keyboard([[Markup.button.callback('📄 Detail Pesanan', `trx:detail:${refId}`)]])),
+        );
+      } catch {
+        /* lanjut ke pesan error */
+      }
+    }
+
     const friendly = friendlyError(err);
     notifyAdmin(
       `⚠️ <b>Order gagal</b>\nItem: ${variant.id}\nKode: ${escapeHtml(friendly.code)}\nPesan: ${escapeHtml(err.message || '')}`,

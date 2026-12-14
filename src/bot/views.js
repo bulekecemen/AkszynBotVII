@@ -1,7 +1,7 @@
 import { Markup } from 'telegraf';
 import { CATEGORIES, CATEGORY_MAP, activeFiltersText } from '../services/catalog.js';
 import { config } from '../config.js';
-import { chunk, escapeHtml, rupiah, statusLabel, truncate, truncateButton } from '../utils/format.js';
+import { chunk, escapeHtml, formatDate, rupiah, statusLabel, truncate, truncateButton } from '../utils/format.js';
 
 export function keyboard(rows) {
   return Markup.inlineKeyboard(rows.filter((row) => row && row.length));
@@ -147,7 +147,8 @@ export function detailView(variant) {
 
   const rows = [];
   if (variant.validation.available) rows.push([Markup.button.callback('🛡️ Cek Akun', `cek:${variant.id}`)]);
-  rows.push([Markup.button.callback(available ? '✅ Beli Sekarang' : '⛔ Stok Habis', available ? `order:${variant.id}` : 'noop:stock')]);
+  // Tombol tetap aktif; purchase_check saat checkout yang menentukan bisa dibeli atau tidak.
+  rows.push([Markup.button.callback('✅ Beli Sekarang', `order:${variant.id}`)]);
   rows.push([Markup.button.callback('⬅️ Kembali', 'nav:back'), Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
 
   return { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) };
@@ -231,10 +232,11 @@ export function saldoPendingView(data) {
     `Total bayar: <b>${rupiah(data.amount)}</b>`,
     `Status: ${statusLabel(data.status)}`,
   ];
-  if (data.expired_at) lines.push(`Kedaluwarsa: ${escapeHtml(data.expired_at)}`);
-  if (data.payment_link) lines.push('', `Bayar: ${escapeHtml(data.payment_link)}`);
+  if (data.expired_at) lines.push(`Kedaluwarsa: ${formatDate(data.expired_at)}`);
+  const payUrl = data.payment_link || data.payment_url;
+  if (payUrl) lines.push('', `Bayar: ${escapeHtml(payUrl)}`);
   if (data.qr_link) lines.push(`QR: ${escapeHtml(data.qr_link)}`);
-  if (!data.payment_link && !data.qr_link) {
+  if (!payUrl && !data.qr_link) {
     lines.push('', 'Link pembayaran belum tersedia. Tagihan tetap pending — cek lagi beberapa saat.');
   }
 

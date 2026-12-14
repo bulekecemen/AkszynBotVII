@@ -81,12 +81,18 @@ export function friendlyError(err) {
   }
 
   const code = String(err.code || 'UNKNOWN');
-  const text =
+  let text =
     MESSAGES[code] ||
     prefixMessage(code) ||
     (err.code === 'NETWORK_ERROR'
       ? MESSAGES.NETWORK_ERROR
       : 'Pesanan gagal diproses. Coba lagi atau hubungi admin.');
+
+  // API mengirim penjelasan manusia di field error untuk REQUIRED_FIELD_MISSING.
+  if (code === 'REQUIRED_FIELD_MISSING' && err.payload?.error) {
+    const detail = String(err.payload.error).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    text = `Data pesanan belum lengkap: ${detail}`;
+  }
 
   return { code, text, detail: err.message, status: err.status };
 }

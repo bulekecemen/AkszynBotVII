@@ -179,7 +179,7 @@ export function createWebhookHandler(bot) {
       event,
       payload?.data?.ref_id || '',
       payload?.data?.invoice || '',
-      payload?.data?.item?.variant_id || '',
+      payload?.data?.item?.order_item_id || payload?.data?.item?.variant_id || '',
       payload?.data?.status || payload?.data?.item?.status || '',
     ].join(':');
 

@@ -251,10 +251,13 @@ async function createTopup(ctx, session, amount) {
   if (topup.minimum && value < topup.minimum) return ctx.reply(`Minimal ${rupiah(topup.minimum)}.`);
   if (topup.maximum && value > topup.maximum) return ctx.reply(`Maksimal ${rupiah(topup.maximum)}.`);
 
+  // ref_id tetap sama saat pembeli mengulang nominal yang sama (idempoten).
+  topup.refId ||= newTopupRef(ctx.chat.id);
+
   await ctx.reply('⏳ Membuat tagihan...');
   try {
     const res = await api.topup({
-      ref_id: newTopupRef(ctx.chat.id),
+      ref_id: topup.refId,
       code: topup.service,
       amount: value,
     });
@@ -266,6 +269,21 @@ async function createTopup(ctx, session, amount) {
     }
     return ctx.reply(view.text, extraOf(view));
   } catch (err) {
+    if (err.code === 'REF_ID_ALREADY_EXIST' && topup.refId) {
+      try {
+        const detail = await api.trxDetail(topup.refId);
+        const refId = topup.refId;
+        session.topup = null;
+        return ctx.reply(
+          receiptText(detail, refId),
+          extraOf({
+            keyboard: views.keyboard([[Markup.button.callback('📄 Detail Pesanan', `trx:detail:${refId}`)]]),
+          }),
+        );
+      } catch {
+        /* lanjut ke pesan error */
+      }
+    }
     const friendly = friendlyError(err);
     notifyAdmin(`⚠️ <b>Top up gagal</b>\nChannel: ${escapeHtml(topup.service)}\nKode: ${escapeHtml(friendly.code)}`);
     return ctx.reply(`❌ ${friendly.text}`, extraOf(views.saldoChannelsView(session.channels || [])));
@@ -377,9 +395,7 @@ async function handleCallback(ctx) {
       await answer(ctx, 'Produk tidak ditemukan.', true);
       return ctx.reply('Produk tidak ditemukan. Buka katalog lagi.');
     }
-    if (variant.stock !== null && variant.stock <= 0) {
-      return answer(ctx, 'Stok habis.', true);
-    }
+    // Keputusan bisa dibeli diambil dari purchase_check, bukan angka stok katalog.
     await answer(ctx);
     return startOrder(ctx, session, variant);
   }
