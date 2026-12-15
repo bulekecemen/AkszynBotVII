@@ -29,6 +29,7 @@ export const SECRET_KEYS = ['apiKey', 'webhookSecret', 'merchantApiKey', 'mercha
 const ui = {
   bannerEnabled: true,
   bannerText: '',
+  bannerPhoto: '',
   announcement: '',
   supportContact: '',
 };
@@ -78,6 +79,7 @@ function applyToConfig(data) {
 
   if (typeof data.bannerEnabled === 'boolean') ui.bannerEnabled = data.bannerEnabled;
   if (typeof data.bannerText === 'string') ui.bannerText = data.bannerText;
+  if (typeof data.bannerPhoto === 'string') ui.bannerPhoto = data.bannerPhoto;
   if (typeof data.announcement === 'string') ui.announcement = data.announcement;
   if (typeof data.supportContact === 'string') ui.supportContact = data.supportContact;
 }
@@ -127,6 +129,7 @@ export function saveSettings(input = {}) {
     pageSize: Math.round(clampNumber(input.pageSize, prev.pageSize, 1, 10)),
     bannerEnabled: Boolean(input.bannerEnabled),
     bannerText: plain('bannerText').slice(0, 300),
+    bannerPhoto: plain('bannerPhoto').slice(0, 500),
     announcement: plain('announcement').slice(0, 300),
     supportContact: plain('supportContact').slice(0, 100),
   };
@@ -162,6 +165,7 @@ export function updateSetting(key, value) {
     pageSize: s.pageSize,
     bannerEnabled: s.bannerEnabled,
     bannerText: s.bannerText,
+    bannerPhoto: s.bannerPhoto,
     announcement: s.announcement,
     supportContact: s.supportContact,
   };
@@ -193,6 +197,7 @@ export function resetSettings() {
   Object.assign(config, ENV_DEFAULTS);
   ui.bannerEnabled = true;
   ui.bannerText = '';
+  ui.bannerPhoto = '';
   ui.announcement = '';
   ui.supportContact = '';
   return currentSettings();
@@ -202,10 +207,11 @@ export function resetSettings() {
 export function bannerView() {
   if (!ui.bannerEnabled) return null;
   const text = String(ui.bannerText || '').trim();
+  const photo = String(ui.bannerPhoto || '').trim();
   const announcement = String(ui.announcement || '').trim();
   const supportContact = String(ui.supportContact || '').trim();
-  if (!text && !announcement && !supportContact) return null;
-  return { text, announcement, supportContact };
+  if (!text && !photo && !announcement && !supportContact) return null;
+  return { text, photo, announcement, supportContact };
 }
 
 export function maskValue(value) {

@@ -20,13 +20,13 @@ import { memberCount, memberOf, touchMember } from '../services/members.js';
 import { rupiah, truncate, escapeHtml, minutesLeft } from '../utils/format.js';
 import * as views from './views.js';
 import { handleCekText, handleFlowButton, handleFlowText, startCek, startOrder } from './flow.js';
-import { handleAdminCallback, handleAdminText, showAdminPanel } from './admin.js';
+import { handleAdminCallback, handleAdminPhoto, handleAdminText, showAdminPanel } from './admin.js';
 
 function extraOf(view) {
   return { parse_mode: 'HTML', disable_web_page_preview: true, ...(view.keyboard || {}) };
 }
 
-async function respond(ctx, view) {
+async function respondText(ctx, view) {
   if (ctx.callbackQuery) {
     try {
       await ctx.editMessageText(view.text, extraOf(view));
@@ -36,6 +36,42 @@ async function respond(ctx, view) {
     }
   }
   await ctx.reply(view.text, extraOf(view));
+}
+
+async function respond(ctx, view) {
+  if (!view.photo) return respondText(ctx, view);
+
+  // Caption foto dibatasi 1024 karakter oleh Telegram. Bila teks menu lebih
+  // panjang, foto dikirim terpisah lalu teks menu menyusul.
+  const kb = view.keyboard || {};
+  if (view.text.length > 1024) {
+    if (ctx.callbackQuery) await ctx.deleteMessage().catch(() => {});
+    await ctx.replyWithPhoto(view.photo).catch(() => {});
+    return respondText(ctx, view);
+  }
+
+  if (ctx.callbackQuery) {
+    try {
+      await ctx.editMessageMedia(
+        {
+          type: 'photo',
+          media: view.photo,
+          caption: view.text,
+          parse_mode: 'HTML',
+        },
+        kb,
+      );
+      return;
+    } catch (err) {
+      if (/message is not modified/i.test(err?.description || '')) return;
+      await ctx.deleteMessage().catch(() => {});
+    }
+  }
+  await ctx.replyWithPhoto(view.photo, {
+    caption: view.text,
+    parse_mode: 'HTML',
+    ...kb,
+  });
 }
 
 async function answer(ctx, text, alert = false) {
@@ -735,6 +771,17 @@ export function createBot() {
       console.error('[bot] text error:', err);
       await notifyAdmin(`⚠️ <b>Error</b>\n${escapeHtml(err.message || '')}`);
       return ctx.reply('Terjadi kesalahan. Ketik /start untuk memulai lagi.');
+    }
+  });
+
+  bot.on('photo', async (ctx) => {
+    try {
+      if (!isAdmin(ctx.chat?.id)) return;
+      return await handleAdminPhoto(ctx, getSession(ctx));
+    } catch (err) {
+      console.error('[bot] photo error:', err);
+      await notifyAdmin(`⚠️ <b>Error</b>\n${escapeHtml(err.message || '')}`);
+      return ctx.reply('Terjadi kesalahan. Coba lagi.');
     }
   });
 

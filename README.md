@@ -212,6 +212,10 @@ Yang bisa diatur:
 - API key reseller dan secret webhook reseller.
 - API key dan secret merchant.
 - Markup harga, item per halaman, URL publik.
+- Foto menu: tombol **🖼️ Tambah Foto Menu** / **🖼️ Ganti Foto Menu**, lalu kirim satu foto
+dari chat. Tombol **🗑️ Hapus Foto Menu** (atau ketik `kosong`) menghapus foto. Foto
+hanya tampil di menu utama selama banner aktif. Telegram menyimpan foto lewat `file_id`,
+jadi file foto tidak disimpan di server.
 - Tombol aktif/matikan banner, sync katalog, tes API, dan kembalikan ke `.env`.
 - Tombol **🔍 SMM Habis**: daftar item SMM yang sedang disembunyikan beserta status
   dan stok mentah dari API, plus alasan item disembunyikan (status atau stok).

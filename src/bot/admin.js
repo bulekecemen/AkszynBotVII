@@ -133,6 +133,7 @@ async function panelText() {
     `Saldo toko: <b>${balance === null ? '-' : rupiah(balance)}</b>`,
     `Markup: ${s.markupPercent}% · ${s.pageSize} item/halaman`,
     `Banner: ${s.bannerEnabled ? 'aktif' : 'nonaktif'}`,
+    `Foto menu: ${s.bannerPhoto ? 'terpasang' : 'belum ada'}`,
     '',
     '<b>API &amp; secret</b>',
     `API key reseller: ${escapeHtml(secretLine('apiKey'))}`,
@@ -162,6 +163,13 @@ async function panelText() {
     ],
     [
       Markup.button.callback(s.bannerEnabled ? '📢 Matikan Banner' : '📢 Aktifkan Banner', 'adm:banner'),
+    ],
+    [
+      Markup.button.callback(
+        s.bannerPhoto ? '🖼️ Ganti Foto Menu' : '🖼️ Tambah Foto Menu',
+        'adm:photo',
+      ),
+      ...(s.bannerPhoto ? [Markup.button.callback('🗑️ Hapus Foto Menu', 'adm:photo:del')] : []),
     ],
     [
       Markup.button.callback('🔄 Sync Katalog', 'adm:sync'),
@@ -204,6 +212,23 @@ function fieldPrompt(ctx, key, session) {
     text: lines.filter((line) => line !== undefined && line !== null).join('\n'),
     keyboard: keyboard([[Markup.button.callback('❌ Batal', 'adm:menu')]]),
   });
+}
+
+function photoPrompt(ctx, session) {
+  session.admin = { key: 'bannerPhoto', awaiting: true };
+  return send(ctx, {
+    text:
+      '🖼️ <b>Foto Menu</b>\n\n' +
+      'Kirim satu foto untuk ditampilkan di menu utama.\n' +
+      'Ketik <b>kosong</b> untuk menghapus foto.',
+    keyboard: keyboard([[Markup.button.callback('❌ Batal', 'adm:menu')]]),
+  });
+}
+
+async function removePhoto(ctx) {
+  updateSetting('bannerPhoto', '');
+  const s = await panelText();
+  return send(ctx, { ...s, text: `✅ Foto menu dihapus.\n\n${s.text}` });
 }
 
 /* ------------------------------------------------------------------ */
@@ -323,6 +348,10 @@ export async function handleAdminCallback(ctx, session, action) {
     return fieldPrompt(ctx, key, session);
   }
   if (verb === 'banner') return toggleBanner(ctx, session);
+  if (verb === 'photo') {
+    if (rest[0] === 'del') return removePhoto(ctx);
+    return photoPrompt(ctx, session);
+  }
   if (verb === 'hidden') return showHiddenSmm(ctx);
   if (verb === 'sync') return runSync(ctx);
   if (verb === 'test') return testApi(ctx);
@@ -369,6 +398,20 @@ function validate(key, raw) {
   return { value: raw };
 }
 
+export async function handleAdminPhoto(ctx, session) {
+  const pending = session.admin;
+  if (!pending?.awaiting || pending.key !== 'bannerPhoto') return null;
+
+  const photos = ctx.message?.photo || [];
+  const largest = photos[photos.length - 1];
+  if (!largest?.file_id) return null;
+
+  session.admin = null;
+  updateSetting('bannerPhoto', largest.file_id);
+  const s = await panelText();
+  return send(ctx, { ...s, text: `✅ Foto menu tersimpan.\n\n${s.text}` });
+}
+
 export async function handleAdminText(ctx, session, text) {
   const pending = session.admin;
   if (!pending?.awaiting) return null;
@@ -381,6 +424,20 @@ export async function handleAdminText(ctx, session, text) {
   }
 
   const raw = String(text).trim();
+
+  if (key === 'bannerPhoto') {
+    if (!CLEAR_WORDS.has(raw.toLowerCase())) {
+      return ctx.reply('❌ Kirim foto, bukan teks. Atau ketik kosong untuk menghapus foto.', {
+        parse_mode: 'HTML',
+        ...keyboard([[Markup.button.callback('❌ Batal', 'adm:menu')]]),
+      });
+    }
+    session.admin = null;
+    updateSetting('bannerPhoto', '');
+    const s = await panelText();
+    return send(ctx, { ...s, text: `✅ Foto menu dihapus.\n\n${s.text}` });
+  }
+
   const check = validate(key, raw);
 
   if (check.error) {

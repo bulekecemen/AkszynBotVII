@@ -99,7 +99,7 @@ export function mainMenuView(counts, { balance = null, banner = null, admin = fa
   // Tombol panel hanya muncul untuk chat admin.
   if (admin) rows.push([Markup.button.callback('🛠️ Panel Admin', 'adm:menu')]);
 
-  return { text: lines.join('\n'), keyboard: keyboard(rows) };
+  return { text: lines.join('\n'), keyboard: keyboard(rows), photo: banner?.photo || null };
 }
 
 export function chipsKeyboard(catKey, defs, filters, page) {
