@@ -225,6 +225,13 @@ Cara kerja:
 - Pesan chat yang berisi secret dihapus otomatis setelah disimpan.
 - Setelah markup diubah, bot menyinkronkan ulang katalog supaya harga baru terpakai.
 
+## Info member
+
+Menu utama menampilkan blok **📊 Info Member** dalam tabel. Blok ini bisa dibuka-tutup
+dengan menekannya. Isinya: nama/username, User ID, total pesanan, total transaksi,
+tanggal bergabung, total member, dan runtime bot. Admin toko juga melihat total
+pendapatan bot. Data member disimpan di `data/users.json`.
+
 ## Catatan
 
 - Warna tombol berganti otomatis: biru, hijau, lalu merah, berulang tiap bot membuat tombol baru.

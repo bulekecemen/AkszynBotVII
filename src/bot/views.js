@@ -1,7 +1,17 @@
 import { Markup } from 'telegraf';
 import { CATEGORIES, CATEGORY_MAP, activeFiltersText } from '../services/catalog.js';
 import { config } from '../config.js';
-import { chunk, escapeHtml, formatDate, rupiah, statusLabel, truncate, truncateButton } from '../utils/format.js';
+import {
+  chunk,
+  escapeHtml,
+  formatDate,
+  formatDateShort,
+  formatUptime,
+  rupiah,
+  statusLabel,
+  truncate,
+  truncateButton,
+} from '../utils/format.js';
 
 // Telegram hanya mendukung tiga warna tombol: biru, hijau, dan merah.
 // Warna berganti otomatis tiap kali bot membuat tombol baru.
@@ -37,9 +47,43 @@ export function itemEmoji(variant) {
   return cat?.emoji || '🛒';
 }
 
-export function mainMenuView(counts, { balance = null, banner = null, admin = false } = {}) {
+function asciiTable(rows) {
+  const labelWidth = Math.max(...rows.map(([label]) => label.length));
+  const valueWidth = Math.max(...rows.map(([, value]) => value.length));
+  const line = (left, mid, right) =>
+    `${left}─${'─'.repeat(labelWidth)}─${mid}─${'─'.repeat(valueWidth)}─${right}`;
+  const row = ([label, value]) => `│ ${label.padEnd(labelWidth)} │ ${value.padEnd(valueWidth)} │`;
+  return [
+    line('┌', '┬', '┐'),
+    ...rows.flatMap((item, index) => (index ? [line('├', '┼', '┤'), row(item)] : [row(item)])),
+    line('└', '┴', '┘'),
+  ].join('\n');
+}
+
+export function memberBlock(member) {
+  const rows = [
+    ['Member', truncate(member.name || '-', 24)],
+    ['User ID', String(member.userId ?? '-')],
+    ['Total Pesanan', String(member.orderCount ?? 0)],
+    ['Total Transaksi', rupiah(member.totalSpend)],
+    ['Bergabung', formatDateShort(member.joinedAt)],
+  ];
+  if (member.botRevenue !== null && member.botRevenue !== undefined) {
+    rows.push(['Pendapatan Bot', rupiah(member.botRevenue)]);
+  }
+  rows.push(['Total Member', String(member.totalMembers ?? 0)]);
+  rows.push(['Runtime', formatUptime(member.uptime)]);
+
+  return [
+    '📊 <b>Info Member</b> <i>(tap buat detail)</i>',
+    '<blockquote expandable><pre>' + escapeHtml(asciiTable(rows)) + '</pre></blockquote>',
+  ].join('\n');
+}
+
+export function mainMenuView(counts, { balance = null, banner = null, admin = false, member = null } = {}) {
   const lines = [];
   if (banner?.text) lines.push(`<b>${escapeHtml(banner.text)}</b>`, '');
+  if (member) lines.push(memberBlock(member), '');
   lines.push(
     `🛍️ <b>Katalog Produk ${escapeHtml(config.storeName)}</b>`,
     'Silakan pilih kategori produk:',

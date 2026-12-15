@@ -15,6 +15,8 @@ import { bindBot, notifyAdmin } from '../services/notify.js';
 import { checkMerchantPayment } from '../webhook.js';
 import { bannerView } from '../services/settings.js';
 import { newTopupRef, receiptText } from '../services/orders.js';
+import { allOrders } from '../services/store.js';
+import { memberCount, memberOf, touchMember } from '../services/members.js';
 import { rupiah, truncate, escapeHtml, minutesLeft } from '../utils/format.js';
 import * as views from './views.js';
 import { handleCekText, handleFlowButton, handleFlowText, startCek, startOrder } from './flow.js';
@@ -48,9 +50,35 @@ async function answer(ctx, text, alert = false) {
 /* Menu & katalog                                                      */
 /* ------------------------------------------------------------------ */
 
+function orderAmountOf(order) {
+  return Number(order?.amount ?? order?.total ?? order?.price ?? 0) || 0;
+}
+
+function memberInfo(ctx, admin) {
+  const entry = memberOf(ctx.from?.id);
+  const chatKey = String(ctx.chat?.id ?? ctx.from?.id ?? '');
+  const orders = allOrders();
+  const mine = orders.filter((order) => String(order.chatId) === chatKey);
+  const name = entry?.username
+    ? `@${entry.username}`
+    : entry?.firstName || ctx.from?.first_name || '-';
+
+  return {
+    name,
+    userId: ctx.from?.id ?? '-',
+    orderCount: mine.length,
+    totalSpend: mine.reduce((sum, order) => sum + orderAmountOf(order), 0),
+    joinedAt: entry?.firstSeen || null,
+    totalMembers: memberCount(),
+    uptime: process.uptime(),
+    botRevenue: admin ? orders.reduce((sum, order) => sum + orderAmountOf(order), 0) : null,
+  };
+}
+
 async function showMainMenu(ctx) {
+  const admin = isAdmin(ctx.chat?.id);
   let balance = null;
-  if (isAdmin(ctx.chat?.id)) {
+  if (admin) {
     try {
       const res = await api.balance();
       balance = res?.data?.balance ?? null;
@@ -60,7 +88,12 @@ async function showMainMenu(ctx) {
   }
   return respond(
     ctx,
-    views.mainMenuView(counts(), { balance, banner: bannerView(), admin: isAdmin(ctx.chat?.id) }),
+    views.mainMenuView(counts(), {
+      balance,
+      banner: bannerView(),
+      admin,
+      member: memberInfo(ctx, admin),
+    }),
   );
 }
 
@@ -654,6 +687,12 @@ export function createBot() {
   const bot = new Telegraf(token);
   botInstance = bot;
   bindBot(bot);
+
+  // Catat setiap pengguna agar tanggal bergabung dan jumlah member akurat.
+  bot.use((ctx, next) => {
+    touchMember(ctx.from);
+    return next();
+  });
 
   bot.start((ctx) => {
     resetSession(ctx);

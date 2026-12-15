@@ -50,6 +50,10 @@ export function updateOrder(refId, patch) {
   return next;
 }
 
+export function allOrders() {
+  return [...orders.values()];
+}
+
 export function ordersWithStatus(status) {
   const want = String(status);
   return [...orders.values()].filter((order) => order.status === want);
