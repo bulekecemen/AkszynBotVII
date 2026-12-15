@@ -15,6 +15,7 @@ import { bindBot, notifyAdmin } from '../services/notify.js';
 import { checkMerchantPayment } from '../webhook.js';
 import { bannerView, storeDescription } from '../services/settings.js';
 import { newTopupRef, receiptText } from '../services/orders.js';
+import { resolveQrImage } from '../services/qris.js';
 import { allOrders } from '../services/store.js';
 import { memberCount, memberOf, touchMember } from '../services/members.js';
 import { rupiah, truncate, escapeHtml, minutesLeft } from '../utils/format.js';
@@ -396,6 +397,60 @@ async function pickChannel(ctx, session, service) {
   });
 }
 
+// Kirim tagihan isi saldo. Bila API memberi gambar QRIS, gambar dikirim
+// langsung di chat supaya pembayaran bisa di-scan tanpa membuka website.
+async function sendTopupInvoice(ctx, data, refId) {
+  const rows = [];
+  if (refId) rows.push([Markup.button.callback('🔄 Cek Status Bayar', `saldo:check:${refId}`)]);
+  const payUrl = data.payment_link || data.payment_url;
+  if (payUrl) rows.push([Markup.button.url('💳 Buka Halaman Bayar', payUrl)]);
+  rows.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+  const kb = views.keyboard(rows);
+
+  const left = data.expired_at ? minutesLeft(data.expired_at) : null;
+  const qrImage = await resolveQrImage(data);
+  if (qrImage) {
+    try {
+      await ctx.replyWithPhoto(qrImage, {
+        caption: views.saldoQrCaption(data, left),
+        parse_mode: 'HTML',
+        ...kb,
+      });
+      return;
+    } catch {
+      /* foto gagal dikirim: pakai teks biasa */
+    }
+  }
+
+  const view = views.saldoPendingView(data);
+  if (left !== null) view.text += `\nSisa waktu: ± ${left} menit`;
+  return ctx.reply(view.text, extraOf({ keyboard: kb }));
+}
+
+async function checkTopupStatus(ctx, refId) {
+  const rowRetry = [Markup.button.callback('🔄 Cek Status Lagi', `saldo:check:${refId}`)];
+  const rowHome = [Markup.button.callback('🏠 Menu Utama', 'menu:utama')];
+  try {
+    const res = await api.trxDetail(refId);
+    const data = res?.data || {};
+    const view = views.saldoPendingView(data);
+    const status = String(data.status || '').toLowerCase();
+    let note = '⏳ Pembayaran belum masuk. Selesaikan pembayaran lalu cek lagi.';
+    if (['paid', 'completed', 'success', 'settled'].includes(status)) {
+      note = '✅ Saldo sudah masuk. Silakan lanjutkan pesanan.';
+    } else if (['failed', 'canceled', 'expired'].includes(status)) {
+      note = '❌ Tagihan sudah tidak aktif. Buat tagihan baru lewat menu Isi Saldo.';
+    }
+    return ctx.reply(`${view.text}\n\n${note}`, extraOf({ keyboard: views.keyboard([rowRetry, rowHome]) }));
+  } catch (err) {
+    const friendly = friendlyError(err);
+    return ctx.reply(
+      `❌ ${friendly.text}`,
+      extraOf({ keyboard: views.keyboard([rowRetry, rowHome]) }),
+    );
+  }
+}
+
 async function createTopup(ctx, session, amount) {
   const topup = session.topup;
   const value = Number(String(amount).replace(/[^\d]/g, ''));
@@ -415,12 +470,8 @@ async function createTopup(ctx, session, amount) {
       amount: value,
     });
     session.topup = null;
-    const view = views.saldoPendingView(res?.data || {});
-    if (res?.data?.expired_at) {
-      const left = minutesLeft(res.data.expired_at);
-      if (left !== null) view.text += `\nSisa waktu: ± ${left} menit`;
-    }
-    return ctx.reply(view.text, extraOf(view));
+    const data = res?.data || {};
+    return sendTopupInvoice(ctx, data, data.ref_id || topup.refId);
   } catch (err) {
     if (err.code === 'REF_ID_ALREADY_EXIST' && topup.refId) {
       try {
@@ -598,6 +649,12 @@ async function handleCallback(ctx) {
     if (parts[1] === 'ch') {
       await answer(ctx);
       return pickChannel(ctx, session, parts.slice(2).join(':'));
+    }
+    if (parts[1] === 'check') {
+      const refId = parts.slice(2).join(':');
+      if (!refId) return answer(ctx);
+      await answer(ctx, 'Mengecek status pembayaran...');
+      return checkTopupStatus(ctx, refId);
     }
   }
 

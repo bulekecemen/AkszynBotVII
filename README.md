@@ -201,6 +201,18 @@ lewat gateway merchant, bukan saldo reseller. Setelah bayar, bot memproses pesan
   tidak dicek lagi. `canceled` masih dipantau karena statusnya bisa kembali `paid`;
   `failed` langsung final.
 
+## Isi saldo lewat QRIS di bot
+
+Menu **💰 Isi Saldo** memakai `POST /v1/balance`. Setelah nominal diketik, bot memanggil
+API top up lalu mengirim **gambar QRIS** (dari `qr_link`) di chat beserta total bayar dan
+masa berlaku. Pembayaran lewat QRIS itu menambah saldo reseller otomatis, jadi saldo
+tidak perlu ditambah manual di website SekaliPay. Tombol **🔄 Cek Status Bayar**
+memeriksa status tagihan isi saldo. Bila API belum mengirim gambar QR, bot mengirim
+teks tagihan biasa beserta tautan pembayaran.
+
+Bila pesanan gagal karena `BALANCE_IS_INSUFFICIENT`, pesan error menampilkan tombol
+**💰 Isi Saldo** untuk langsung membuka menu top up.
+
 ## Panel admin di bot
 
 Kirim `/admin` ke bot, atau tekan tombol **🛠️ Panel Admin** di menu utama. Panel hanya

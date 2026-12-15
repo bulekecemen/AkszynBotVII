@@ -381,3 +381,21 @@ export function saldoPendingView(data) {
     keyboard: keyboard([[Markup.button.callback('🏠 Menu Utama', 'menu:utama')]]),
   };
 }
+
+// Keterangan singkat di bawah gambar QRIS (batas caption Telegram 1024).
+export function saldoQrCaption(data, minutes = null) {
+  const lines = [
+    '🧾 <b>Tagihan Isi Saldo</b>',
+    '',
+    `Invoice: <code>${escapeHtml(data.invoice || '-')}</code>`,
+    `Ref: <code>${escapeHtml(data.ref_id || '-')}</code>`,
+    `Masuk saldo: ${rupiah(data.price)}`,
+    `Biaya: ${rupiah(data.fees)}`,
+    `Total bayar: <b>${rupiah(data.amount)}</b>`,
+    `Status: ${statusLabel(data.status)}`,
+  ];
+  if (data.expired_at) lines.push(`Kedaluwarsa: ${formatDate(data.expired_at)}`);
+  if (minutes !== null && minutes !== undefined) lines.push(`Sisa waktu: ± ${minutes} menit`);
+  lines.push('', 'Scan QRIS di atas untuk membayar. Saldo masuk otomatis setelah pembayaran berhasil.');
+  return truncate(lines.join('\n'), 1024);
+}

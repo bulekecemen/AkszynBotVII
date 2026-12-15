@@ -16,6 +16,7 @@ import {
   requiresNote,
 } from '../services/orders.js';
 import { saveOrder, updateOrder } from '../services/store.js';
+import { resolveQrImage } from '../services/qris.js';
 import { notifyAdmin } from '../services/notify.js';
 import { clearFlow } from '../services/session.js';
 import { escapeHtml, rupiah, truncate } from '../utils/format.js';
@@ -433,7 +434,18 @@ async function handleMerchantCheckout(ctx, session, variant, flow) {
     rows.push([Markup.button.callback('🔄 Cek Status Bayar', `pay:check:${refId}`)]);
     rows.push([Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
 
-    const sent = await ctx.reply(truncate(lines.join('\n'), 3900), sendOptions(keyboard(rows)));
+    const text = truncate(lines.join('\n'), 3900);
+    const kb = keyboard(rows);
+    let sent = null;
+    const qrImage = await resolveQrImage(data);
+    if (qrImage && text.length <= 1024) {
+      try {
+        sent = await ctx.replyWithPhoto(qrImage, { caption: text, ...sendOptions(kb) });
+      } catch {
+        sent = null;
+      }
+    }
+    if (!sent) sent = await ctx.reply(text, sendOptions(kb));
     if (sent?.message_id) updateOrder(refId, { messageId: sent.message_id });
 
     notifyAdmin(
@@ -446,10 +458,12 @@ async function handleMerchantCheckout(ctx, session, variant, flow) {
     notifyAdmin(
       `⚠️ <b>Buat tagihan gagal</b>\nKode: ${escapeHtml(friendly.code)}\n${escapeHtml(err?.message || '')}`,
     );
-    return ctx.reply(
-      `❌ ${friendly.text}`,
-      sendOptions(keyboard([[Markup.button.callback('🔁 Coba Lagi', 'flow:confirm')], [Markup.button.callback('❌ Batal', 'flow:cancel')]])),
-    );
+    const retryRows = [[Markup.button.callback('🔁 Coba Lagi', 'flow:confirm')]];
+    if (err?.code === 'BALANCE_IS_INSUFFICIENT') {
+      retryRows.push([Markup.button.callback('💰 Isi Saldo', 'saldo:channels')]);
+    }
+    retryRows.push([Markup.button.callback('❌ Batal', 'flow:cancel')]);
+    return ctx.reply(`❌ ${friendly.text}`, sendOptions(keyboard(retryRows)));
   } finally {
     session.busy = false;
   }
@@ -551,10 +565,12 @@ export async function confirmOrder(ctx, session) {
     notifyAdmin(
       `⚠️ <b>Order gagal</b>\nItem: ${variant.id}\nKode: ${escapeHtml(friendly.code)}\nPesan: ${escapeHtml(err.message || '')}`,
     );
-    return ctx.reply(
-      `❌ ${friendly.text}`,
-      sendOptions(keyboard([[Markup.button.callback('🔁 Coba Lagi', 'flow:confirm')], [Markup.button.callback('❌ Batal', 'flow:cancel')]])),
-    );
+    const retryRows = [[Markup.button.callback('🔁 Coba Lagi', 'flow:confirm')]];
+    if (err?.code === 'BALANCE_IS_INSUFFICIENT') {
+      retryRows.push([Markup.button.callback('💰 Isi Saldo', 'saldo:channels')]);
+    }
+    retryRows.push([Markup.button.callback('❌ Batal', 'flow:cancel')]);
+    return ctx.reply(`❌ ${friendly.text}`, sendOptions(keyboard(retryRows)));
   } finally {
     session.busy = false;
   }
