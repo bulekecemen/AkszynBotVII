@@ -1,7 +1,7 @@
 import { Markup } from 'telegraf';
 import { api } from '../api/client.js';
 import { friendlyError } from '../api/errors.js';
-import { catalogStatus, syncCatalog } from '../services/catalog.js';
+import { catalogStatus, hiddenSmmItems, syncCatalog } from '../services/catalog.js';
 import {
   currentSettings,
   maskValue,
@@ -158,6 +158,9 @@ async function panelText() {
     [fieldRow('merchantApiKey'), fieldRow('merchantSecretKey')],
     [fieldRow('publicUrl')],
     [
+      Markup.button.callback(`🔍 SMM Habis (${hiddenSmmItems().length})`, 'adm:hidden'),
+    ],
+    [
       Markup.button.callback(s.bannerEnabled ? '📢 Matikan Banner' : '📢 Aktifkan Banner', 'adm:banner'),
     ],
     [
@@ -248,6 +251,43 @@ async function testApi(ctx) {
   }
 }
 
+function raw(value) {
+  if (value === null || value === undefined) return 'null';
+  return typeof value === 'string' ? `"${value}"` : String(value);
+}
+
+async function showHiddenSmm(ctx) {
+  const rows = hiddenSmmItems();
+  const synced = catalogStatus().syncedAt;
+  const lines = ['🔍 <b>SMM yang Disembunyikan</b>', ''];
+
+  lines.push(`Total: <b>${rows.length}</b> item`);
+  if (synced) lines.push(`Sync terakhir: ${escapeHtml(new Date(synced).toLocaleString('id-ID'))}`);
+  lines.push('');
+
+  if (!rows.length) {
+    lines.push('Tidak ada item SMM yang sedang disembunyikan.');
+  } else {
+    rows.slice(0, 20).forEach((v) => {
+      lines.push(`<b>${escapeHtml(v.productName || v.name)}</b> — ${escapeHtml(v.name)}`);
+      lines.push(`ID: <code>${v.id}</code> · SKU: <code>${escapeHtml(v.sku || '-')}</code>`);
+      lines.push(`Status API: <code>${escapeHtml(raw(v.rawStatus))}</code>`);
+      lines.push(`Stok API: <code>${escapeHtml(raw(v.rawStock))}</code>`);
+      lines.push(`Disembunyikan karena: ${escapeHtml(v.hiddenReason || '-')}`);
+      if (v.updatedAt) lines.push(`Update API: ${escapeHtml(v.updatedAt)}`);
+      lines.push('');
+    });
+    if (rows.length > 20) lines.push(`… dan ${rows.length - 20} item lain.`);
+  }
+
+  lines.push('Item muncul lagi otomatis saat sync membawa status siap dan stok lebih dari 0.');
+
+  return send(ctx, {
+    text: truncate(lines.join('\n'), 3900),
+    keyboard: keyboard([[Markup.button.callback('⬅️ Kembali', 'adm:menu')]]),
+  });
+}
+
 async function confirmReset(ctx) {
   return send(ctx, {
     text:
@@ -283,6 +323,7 @@ export async function handleAdminCallback(ctx, session, action) {
     return fieldPrompt(ctx, key, session);
   }
   if (verb === 'banner') return toggleBanner(ctx, session);
+  if (verb === 'hidden') return showHiddenSmm(ctx);
   if (verb === 'sync') return runSync(ctx);
   if (verb === 'test') return testApi(ctx);
   if (verb === 'reset') {

@@ -165,12 +165,15 @@ function mapVariant(apiCategory, product, variant) {
   const isSmm = Boolean(variant.is_smm) || variant.order_process === 'smm' || categoryKey === 'smm';
   const orderProcess = isSmm ? 'smm' : variant.order_process || 'auto';
   const openDenom = Boolean(meta.open_denom) || requiresField('provider_qty');
-  const status = variant.status ? String(variant.status).trim().toLowerCase() : null;
-  const stock = variant.stock === null || variant.stock === undefined ? null : Number(variant.stock);
+  const rawStatus = variant.status === undefined ? null : variant.status;
+  const rawStock = variant.stock === undefined ? null : variant.stock;
+  const status = rawStatus === null ? null : String(rawStatus).trim().toLowerCase();
+  const stock = rawStock === null ? null : Number(rawStock);
+  const statusOff = UNAVAILABLE_STATUS.test(status || '');
+  const stockEmpty = stock !== null && stock <= 0;
   // Item SMM yang habis/belum siap tidak ditampilkan. Nilainya ikut sync katalog,
   // jadi item muncul lagi otomatis saat status provider kembali siap.
-  const listed =
-    !isSmm || !(UNAVAILABLE_STATUS.test(status || '') || (stock !== null && stock <= 0));
+  const listed = !isSmm || !(statusOff || stockEmpty);
   return {
     id: Number(variant.id),
     sku: variant.sku ? sanitizeText(variant.sku) : null,
@@ -181,7 +184,13 @@ function mapVariant(apiCategory, product, variant) {
       Number(variant.compare_price || variant.original_price || variant.price_normal || variant.price_before) || null,
     stock,
     status,
+    rawStatus,
+    rawStock,
     listed,
+    // Alasan item disembunyikan, untuk panel admin.
+    hiddenReason: listed
+      ? null
+      : [statusOff ? 'status' : null, stockEmpty ? 'stok' : null].filter(Boolean).join(' + '),
     orderProcess,
     isSmm,
     h2hProvider: variant.h2h_provider || null,
@@ -321,6 +330,11 @@ export function counts() {
 
 export function findVariant(id) {
   return state.byId.get(Number(id)) || null;
+}
+
+/** Item SMM yang sedang disembunyikan dari katalog, untuk cek di panel admin. */
+export function hiddenSmmItems() {
+  return state.variants.filter((row) => row.listed === false);
 }
 
 /* ------------------------------------------------------------------ */

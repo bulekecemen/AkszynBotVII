@@ -213,6 +213,8 @@ Yang bisa diatur:
 - API key dan secret merchant.
 - Markup harga, item per halaman, URL publik.
 - Tombol aktif/matikan banner, sync katalog, tes API, dan kembalikan ke `.env`.
+- Tombol **🔍 SMM Habis**: daftar item SMM yang sedang disembunyikan beserta status
+  dan stok mentah dari API, plus alasan item disembunyikan (status atau stok).
 
 Cara kerja:
 
