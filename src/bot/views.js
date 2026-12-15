@@ -1,10 +1,19 @@
 import { Markup } from 'telegraf';
 import { CATEGORIES, CATEGORY_MAP, activeFiltersText } from '../services/catalog.js';
 import { config } from '../config.js';
+import { buttonStyle } from '../services/settings.js';
 import { chunk, escapeHtml, formatDate, rupiah, statusLabel, truncate, truncateButton } from '../utils/format.js';
 
 export function keyboard(rows) {
-  return Markup.inlineKeyboard(rows.filter((row) => row && row.length));
+  const markup = Markup.inlineKeyboard(rows.filter((row) => row && row.length));
+  // Semua tombol inline memakai warna yang dipilih di panel admin.
+  const style = buttonStyle();
+  if (style) {
+    for (const row of markup.reply_markup.inline_keyboard) {
+      for (const btn of row) btn.style = style;
+    }
+  }
+  return markup;
 }
 
 export function sendOptions(kb) {

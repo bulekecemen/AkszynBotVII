@@ -215,6 +215,9 @@ Yang bisa diatur:
 - Tombol aktif/matikan banner, sync katalog, tes API, dan kembalikan ke `.env`.
 - Tombol **🔍 SMM Habis**: daftar item SMM yang sedang disembunyikan beserta status
   dan stok mentah dari API, plus alasan item disembunyikan (status atau stok).
+- Tombol **🎨 Warna tombol**: pilih warna biru, hijau, atau merah untuk semua tombol.
+  Telegram tidak mendukung warna hitam dan oranye pada tombol bot, jadi keduanya
+  tidak tersedia. Pilihan "Bawaan" memakai warna dari aplikasi Telegram.
 
 Cara kerja:
 
