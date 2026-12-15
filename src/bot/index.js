@@ -71,7 +71,7 @@ function memberInfo(ctx, admin) {
     joinedAt: entry?.firstSeen || null,
     totalMembers: memberCount(),
     uptime: process.uptime(),
-    botRevenue: orders.reduce((sum, order) => sum + orderAmountOf(order), 0),
+    botRevenue: admin ? orders.reduce((sum, order) => sum + orderAmountOf(order), 0) : null,
   };
 }
 

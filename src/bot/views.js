@@ -54,10 +54,14 @@ export function memberBlock(member) {
     `🧾 Total Pesanan: ${member.orderCount ?? 0}`,
     `💸 Total Transaksi: ${rupiah(member.totalSpend)}`,
     `📅 Bergabung: ${formatDateShort(member.joinedAt)}`,
-    `💰 Total Pendapatan Bot: ${rupiah(member.botRevenue ?? 0)}`,
+  ];
+  if (member.botRevenue !== null && member.botRevenue !== undefined) {
+    lines.push(`💰 Total Pendapatan Bot: ${rupiah(member.botRevenue)}`);
+  }
+  lines.push(
     `👥 Total Member: ${member.totalMembers ?? 0}`,
     `⌛ Runtime: ${formatUptime(member.uptime)}`,
-  ];
+  );
 
   return [
     '📊 <b>Info Member (tap buat detail)</b>',
