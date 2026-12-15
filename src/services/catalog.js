@@ -369,22 +369,50 @@ function variantsOf(catKey) {
   return rows.filter((v) => v.listed !== false);
 }
 
+function gameNameOf(variant) {
+  return (variant.productName || variant.name || '').trim();
+}
+
+function gameOptions(variants) {
+  const counts = new Map();
+  for (const v of variants) {
+    const label = gameNameOf(v);
+    if (!label) continue;
+    const key = slugify(label);
+    const entry = counts.get(key) || { key, label, count: 0 };
+    entry.count += 1;
+    counts.set(key, entry);
+  }
+  const options = [option('all', 'Semua', null)];
+  const games = [...counts.values()]
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'id'))
+    .slice(0, 12);
+  for (const game of games) {
+    options.push(option(game.key, game.label, (v) => slugify(gameNameOf(v)) === game.key));
+  }
+  return options;
+}
+
+function gameSubFilters(variants) {
+  return [
+    {
+      key: 'region',
+      label: 'Negara',
+      options: presentOptions(variants, 'region', REGION_LABELS, { allLabel: 'Semua' }),
+    },
+    {
+      key: 'jenis',
+      label: 'Jenis',
+      options: presentOptions(variants, 'gameType', { diamond: 'Diamond', membership: 'Membership' }),
+    },
+  ];
+}
+
 export function filtersFor(catKey, variants = variantsOf(catKey)) {
   if (!variants.length) return [];
 
   if (catKey === 'game') {
-    return [
-      {
-        key: 'region',
-        label: 'Region',
-        options: presentOptions(variants, 'region', REGION_LABELS, { allLabel: 'Semua' }),
-      },
-      {
-        key: 'jenis',
-        label: 'Jenis',
-        options: presentOptions(variants, 'gameType', { diamond: 'Diamond', membership: 'Membership' }),
-      },
-    ];
+    return [{ key: 'game', label: 'Game', options: gameOptions(variants) }, ...gameSubFilters(variants)];
   }
 
   if (catKey === 'digital') {
@@ -488,11 +516,7 @@ export function defaultFilters(catKey, filters = {}) {
     const current = out[def.key];
     const valid = current && current !== 'semua' && def.options.some((o) => o.value === current);
     if (valid) continue;
-    if (catKey === 'game' && def.key === 'region' && def.options.some((o) => o.value === 'indonesia')) {
-      out[def.key] = 'indonesia';
-    } else {
-      out[def.key] = 'all';
-    }
+    out[def.key] = 'all';
   }
   return out;
 }
@@ -505,7 +529,23 @@ export function listVariants(catKey, filters = {}, search = '') {
   let rows = variantsOf(catKey);
   let defs;
 
-  if (catKey === 'digital') {
+  if (catKey === 'game') {
+    // Pilih game dulu, lalu negara dan jenis mengikuti game yang dipilih.
+    const gameDef = { key: 'game', label: 'Game', options: gameOptions(rows) };
+    const game = filters.game;
+    if (game && game !== 'all' && game !== 'semua') {
+      const opt = gameDef.options.find((o) => o.value === game);
+      if (opt?.match) rows = rows.filter(opt.match);
+    }
+    const subDefs = gameSubFilters(rows);
+    defs = [gameDef, ...subDefs];
+    for (const def of subDefs) {
+      const value = filters[def.key];
+      if (!value || value === 'all' || value === 'semua') continue;
+      const opt = def.options.find((o) => o.value === value);
+      if (opt?.match) rows = rows.filter(opt.match);
+    }
+  } else if (catKey === 'digital') {
     // Filter jenis dulu, lalu pilihan layanan mengikuti jenis yang dipilih.
     const jenisDef = digitalJenisDef(rows);
     const jenis = filters.jenis;

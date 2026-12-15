@@ -170,6 +170,11 @@ function listFiltersFromCallback(session, catKey, key, value) {
   const next = { ...(session.filters[catKey] || {}), [key]: value };
   // Jenis top up digital berubah: pilihan layanan ikut kembali ke Semua.
   if (catKey === 'digital' && key === 'jenis') next.tipe = 'all';
+  // Game berubah: negara dan jenis ikut kembali ke Semua.
+  if (catKey === 'game' && key === 'game') {
+    next.region = 'all';
+    next.jenis = 'all';
+  }
   session.filters[catKey] = next;
 }
 
