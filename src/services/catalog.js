@@ -108,8 +108,16 @@ function smmTypeOf(name) {
   return null;
 }
 
+// Jenis layanan top up digital: paket data tampil sebagai Data, isi pulsa sebagai Pulsa saja.
+export function digitalKindOf(variant) {
+  const text = `${variant.productName || ''} ${variant.name || ''}`;
+  if (/\bsms\b|telepon|voice|nelpon/i.test(text)) return 'sms';
+  if (/paket data|kuota|\bdata\b|internet|\bomb\b|\bmb\b|\bgb\b/i.test(text)) return 'data';
+  return 'pulsa';
+}
+
 function digitalTypeOf(variant) {
-  if (/\bsms\b|telepon|voice|nelpon/i.test(`${variant.productName} ${variant.name}`)) return 'sms';
+  if (digitalKindOf(variant) === 'sms') return 'sms';
   return `prod_${slugify(variant.productName)}`;
 }
 
@@ -216,6 +224,7 @@ function mapVariant(apiCategory, product, variant) {
     region: regionOf(variant.name || ''),
     gameType: gameTypeOf(variant.name || ''),
     smmType: smmTypeOf(`${product?.name || ''} ${variant.name || ''}`),
+    digitalKind: digitalKindOf({ productName: product?.name || '', name: variant.name || '' }),
     digitalType: digitalTypeOf({ productName: product?.name || '', name: variant.name || '' }),
     aplikasiGroup: aplikasiGroupOf({ productName: product?.name || '', name: variant.name || '' }),
     voucherGroup: voucherGroupOf({ productName: product?.name || '', name: variant.name || '' }),
@@ -379,24 +388,10 @@ export function filtersFor(catKey, variants = variantsOf(catKey)) {
   }
 
   if (catKey === 'digital') {
-    const smsCount = variants.filter((v) => v.digitalType === 'sms').length;
-    const productCount = new Map();
-    for (const v of variants) {
-      if (v.digitalType === 'sms') continue;
-      const key = v.digitalType;
-      const entry = productCount.get(key) || { label: v.productName, count: 0 };
-      entry.count += 1;
-      productCount.set(key, entry);
-    }
-    const options = [option('all', 'Semua', null)];
-    if (smsCount) options.push(option('sms', '📞 SMS & Telepon', (v) => v.digitalType === 'sms'));
-    const products = [...productCount.entries()]
-      .sort((a, b) => b[1].count - a[1].count || a[1].label.localeCompare(b[1].label, 'id'))
-      .slice(0, 10);
-    for (const [key, entry] of products) {
-      options.push(option(key, entry.label, (v) => v.digitalType === key));
-    }
-    return [{ key: 'tipe', label: 'Layanan', options }];
+    const defs = [digitalJenisDef(variants)];
+    const tipe = digitalTipeDef(variants);
+    if (tipe) defs.push(tipe);
+    return defs;
   }
 
   if (catKey === 'smm') {
@@ -453,6 +448,39 @@ export function filtersFor(catKey, variants = variantsOf(catKey)) {
   return [];
 }
 
+function digitalJenisDef(variants) {
+  const options = [option('all', 'Semua', null)];
+  if (variants.some((v) => v.digitalKind === 'pulsa')) {
+    options.push(option('pulsa', '📱 Pulsa', (v) => v.digitalKind === 'pulsa'));
+  }
+  if (variants.some((v) => v.digitalKind === 'data')) {
+    options.push(option('data', '🌐 Data', (v) => v.digitalKind === 'data'));
+  }
+  if (variants.some((v) => v.digitalKind === 'sms')) {
+    options.push(option('sms', '📞 SMS & Telepon', (v) => v.digitalKind === 'sms'));
+  }
+  return { key: 'jenis', label: 'Jenis', options };
+}
+
+function digitalTipeDef(variants) {
+  const productCount = new Map();
+  for (const v of variants) {
+    if (v.digitalKind === 'sms') continue;
+    const key = v.digitalType;
+    const entry = productCount.get(key) || { label: v.productName || 'Lainnya', count: 0 };
+    entry.count += 1;
+    productCount.set(key, entry);
+  }
+  const options = [option('all', 'Semua', null)];
+  const products = [...productCount.entries()]
+    .sort((a, b) => b[1].count - a[1].count || a[1].label.localeCompare(b[1].label, 'id'))
+    .slice(0, 10);
+  for (const [key, entry] of products) {
+    options.push(option(key, entry.label, (v) => v.digitalType === key));
+  }
+  return options.length > 1 ? { key: 'tipe', label: 'Layanan', options } : null;
+}
+
 export function defaultFilters(catKey, filters = {}) {
   const defs = filtersFor(catKey);
   const out = { ...filters };
@@ -475,13 +503,34 @@ export function defaultFilters(catKey, filters = {}) {
 
 export function listVariants(catKey, filters = {}, search = '') {
   let rows = variantsOf(catKey);
-  const defs = filtersFor(catKey, rows);
+  let defs;
 
-  for (const def of defs) {
-    const value = filters[def.key];
-    if (!value || value === 'all' || value === 'semua') continue;
-    const opt = def.options.find((o) => o.value === value);
-    if (opt?.match) rows = rows.filter(opt.match);
+  if (catKey === 'digital') {
+    // Filter jenis dulu, lalu pilihan layanan mengikuti jenis yang dipilih.
+    const jenisDef = digitalJenisDef(rows);
+    const jenis = filters.jenis;
+    if (jenis && jenis !== 'all' && jenis !== 'semua') {
+      const opt = jenisDef.options.find((o) => o.value === jenis);
+      if (opt?.match) rows = rows.filter(opt.match);
+    }
+    defs = [jenisDef];
+    const tipe = digitalTipeDef(rows);
+    if (tipe) {
+      defs.push(tipe);
+      const value = filters.tipe;
+      if (value && value !== 'all' && value !== 'semua') {
+        const opt = tipe.options.find((o) => o.value === value);
+        if (opt?.match) rows = rows.filter(opt.match);
+      }
+    }
+  } else {
+    defs = filtersFor(catKey, rows);
+    for (const def of defs) {
+      const value = filters[def.key];
+      if (!value || value === 'all' || value === 'semua') continue;
+      const opt = def.options.find((o) => o.value === value);
+      if (opt?.match) rows = rows.filter(opt.match);
+    }
   }
 
   if (search) {

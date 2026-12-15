@@ -167,7 +167,10 @@ async function showDetail(ctx, variant) {
 }
 
 function listFiltersFromCallback(session, catKey, key, value) {
-  session.filters[catKey] = { ...(session.filters[catKey] || {}), [key]: value };
+  const next = { ...(session.filters[catKey] || {}), [key]: value };
+  // Jenis top up digital berubah: pilihan layanan ikut kembali ke Semua.
+  if (catKey === 'digital' && key === 'jenis') next.tipe = 'all';
+  session.filters[catKey] = next;
 }
 
 /* ------------------------------------------------------------------ */

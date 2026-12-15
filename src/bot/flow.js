@@ -102,7 +102,13 @@ async function promptStep(ctx, session) {
   }
 
   if (step === 'target') {
-    return ask(ctx, `${head}\nMasukkan <b>nomor tujuan</b> (nomor HP / ID pelanggan).`);
+    let prompt = 'Masukkan <b>nomor tujuan</b> (nomor HP / ID pelanggan).';
+    if (variant.categoryKey === 'digital' && variant.digitalKind === 'data') {
+      prompt = 'Masukkan <b>nomor HP tujuan</b> untuk paket data.';
+    } else if (variant.categoryKey === 'digital' && variant.digitalKind === 'pulsa') {
+      prompt = 'Masukkan <b>nomor HP tujuan</b> untuk isi pulsa.';
+    }
+    return ask(ctx, `${head}\n${prompt}`);
   }
 
   if (step === 'provider_qty') {
