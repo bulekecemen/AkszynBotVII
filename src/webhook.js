@@ -37,7 +37,7 @@ function verifySignature(payload, received) {
 
 function detailKeyboard(refId) {
   return {
-    inline_keyboard: [[{ text: '📄 Detail Pesanan', callback_data: `trx:detail:${refId}` }]],
+    inline_keyboard: [[{ text: '📄 Detail Pesanan', callback_data: `trx:detail:${refId}`, style: 'success' }]],
   };
 }
 
@@ -262,7 +262,7 @@ async function fulfillMerchantOrder(bot, refId) {
         const detail = await api.trxDetail(r);
         const text = receiptText(detail, r);
         if (stored.chatId) {
-          const markup = { inline_keyboard: [[{ text: '📄 Detail Pesanan', callback_data: `trx:detail:${r}` }]] };
+          const markup = { inline_keyboard: [[{ text: '📄 Detail Pesanan', callback_data: `trx:detail:${r}`, style: 'success' }]] };
           if (stored.messageId) {
             await bot.telegram.editMessageText(stored.chatId, stored.messageId, undefined, truncate(text, 3900), {
               parse_mode: 'HTML',

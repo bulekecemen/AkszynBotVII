@@ -13,17 +13,18 @@ import {
   truncateButton,
 } from '../utils/format.js';
 
-// Telegram hanya mendukung tiga warna tombol: biru, hijau, dan merah.
-// Warna berganti otomatis tiap kali bot membuat tombol baru.
-const BUTTON_STYLES = ['primary', 'success', 'danger'];
-let styleIndex = 0;
+// Telegram hanya mendukung tiga warna tombol: merah, biru, dan hijau.
+// Warna berganti otomatis per tombol: merah -> biru -> hijau.
+const BUTTON_STYLES = ['danger', 'primary', 'success'];
 
 export function keyboard(rows) {
   const markup = Markup.inlineKeyboard(rows.filter((row) => row && row.length));
-  const style = BUTTON_STYLES[styleIndex % BUTTON_STYLES.length];
-  styleIndex += 1;
+  let index = 0;
   for (const row of markup.reply_markup.inline_keyboard) {
-    for (const btn of row) btn.style = style;
+    for (const btn of row) {
+      btn.style = BUTTON_STYLES[index % BUTTON_STYLES.length];
+      index += 1;
+    }
   }
   return markup;
 }
@@ -69,37 +70,108 @@ export function memberBlock(member) {
   ].join('\n');
 }
 
-export function mainMenuView(counts, { balance = null, banner = null, admin = false, member = null } = {}) {
-  const lines = [];
-  if (banner?.text) lines.push(`<b>${escapeHtml(banner.text)}</b>`, '');
-  if (member) lines.push(memberBlock(member), '');
-  lines.push(
-    `🛍️ <b>Katalog Produk ${escapeHtml(config.storeName)}</b>`,
-    'Silakan pilih kategori produk:',
-    '',
+function memberTableHtml(member) {
+  const rows = [
+    ['👥 Member', member.name || '-'],
+    ['🆔 User ID', member.userId ?? '-'],
+    ['🧾 Total Pesanan', member.orderCount ?? 0],
+    ['💸 Total Transaksi', rupiah(member.totalSpend)],
+    ['📅 Bergabung', formatDateShort(member.joinedAt)],
+  ];
+  if (member.botRevenue !== null && member.botRevenue !== undefined) {
+    rows.push(['💰 Total Pendapatan Bot', rupiah(member.botRevenue)]);
+  }
+  rows.push(
+    ['👥 Total Member', member.totalMembers ?? 0],
+    ['⌛ Runtime', formatUptime(member.uptime)],
   );
-  for (const category of CATEGORIES) {
-    lines.push(`${category.title} · ${counts[category.key] || 0} varian`);
-  }
+  const body = rows
+    .map(([label, value]) => `<tr><td>${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>`)
+    .join('');
+  return (
+    '<table bordered striped>' +
+    '<tr><th align="center">Info</th><th align="center">Detail</th></tr>' +
+    body +
+    '</table>'
+  );
+}
 
-  if (balance !== null) {
-    lines.push('', `Saldo toko: <b>${rupiah(balance)}</b>`);
-  }
+export function mainMenuView(
+  counts,
+  { balance = null, banner = null, admin = false, member = null, description = '' } = {},
+) {
+  const store = config.storeName;
+  const about =
+    String(description || '').trim() ||
+    `${store} adalah layanan auto order untuk produk digital, game, voucher, dan layanan SMM.`;
+
+  // Teks biasa: dipakai bila rich message belum didukung.
+  const lines = [
+    `<b>${escapeHtml(store)}</b>`,
+    `👤 AUTO ORDER ${escapeHtml(store)}`,
+    escapeHtml('⭐ Trusted & High Quality Product'),
+  ];
+  if (banner?.text) lines.push('', escapeHtml(banner.text));
+  if (member) lines.push('', memberBlock(member));
+  lines.push(
+    '',
+    `<b>📄 Tentang ${escapeHtml(store)}</b>`,
+    `<blockquote expandable>${escapeHtml(about)}</blockquote>`,
+  );
+  if (balance !== null) lines.push('', `💼 Saldo toko: <b>${rupiah(balance)}</b>`);
   if (banner?.announcement) lines.push('', `📢 ${escapeHtml(banner.announcement)}`);
   if (banner?.supportContact) lines.push(`☎️ Bantuan: ${escapeHtml(banner.supportContact)}`);
 
-  const rows = CATEGORIES.map((category) => [
+  // Rich message: tabel info member dan bagian Tentang bisa dibuka-tutup.
+  const richLines = [
+    `<b>${escapeHtml(store)}</b>`,
+    `👤 AUTO ORDER ${escapeHtml(store)}`,
+    escapeHtml('⭐ Trusted & High Quality Product'),
+  ];
+  if (banner?.text) richLines.push('', escapeHtml(banner.text));
+  if (member) {
+    richLines.push(
+      '',
+      '<details open><summary>📊 Tap untuk melihat Info Member</summary>',
+      `<blockquote>${memberTableHtml(member)}</blockquote>`,
+      '</details>',
+    );
+  }
+  richLines.push(
+    '',
+    `<details open><summary>📄 Tentang ${escapeHtml(store)}</summary>`,
+    `<blockquote>${escapeHtml(about)}</blockquote>`,
+    '</details>',
+  );
+  if (balance !== null) richLines.push('', `<blockquote>💼 Saldo toko: <b>${rupiah(balance)}</b></blockquote>`);
+  if (banner?.announcement) richLines.push('', `<blockquote>📢 ${escapeHtml(banner.announcement)}</blockquote>`);
+  if (banner?.supportContact) richLines.push('', `☎️ Bantuan: ${escapeHtml(banner.supportContact)}`);
+
+  const rows = [];
+  const categoryButtons = CATEGORIES.map((category) =>
     Markup.button.callback(
-      truncateButton(`${category.title} (${counts[category.key] || 0})`, 60),
+      truncateButton(`${category.title} (${counts[category.key] || 0})`, 30),
       `cat:${category.key}:1`,
     ),
+  );
+  for (let i = 0; i < categoryButtons.length; i += 2) rows.push(categoryButtons.slice(i, i + 2));
+  rows.push([
+    Markup.button.callback('💰 Isi Saldo', 'saldo:channels'),
+    Markup.button.callback('🧾 Pesanan Saya', 'trx:list:1'),
   ]);
-  rows.push([Markup.button.callback('➕ Isi Saldo', 'saldo:channels'), Markup.button.callback('📋 Pesanan Saya', 'trx:list:1')]);
-  rows.push([Markup.button.callback('🏆 Leaderboard', 'lb:top'), Markup.button.callback('🏠 Menu Utama', 'menu:utama')]);
+  rows.push([
+    Markup.button.callback('🏆 Leaderboard', 'lb:top'),
+    Markup.button.callback('🏠 Menu Utama', 'menu:utama'),
+  ]);
   // Tombol panel hanya muncul untuk chat admin.
-  if (admin) rows.push([Markup.button.callback('🛠️ Panel Admin', 'adm:menu')]);
+  if (admin) rows.push([Markup.button.callback('⚙️ Panel Admin', 'adm:menu')]);
 
-  return { text: lines.join('\n'), keyboard: keyboard(rows), photo: banner?.photo || null };
+  return {
+    text: lines.join('\n'),
+    rich: richLines.join('\n'),
+    keyboard: keyboard(rows),
+    photo: banner?.photo || null,
+  };
 }
 
 export function chipsKeyboard(catKey, defs, filters, page) {

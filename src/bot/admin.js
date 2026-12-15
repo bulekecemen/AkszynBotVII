@@ -28,6 +28,11 @@ export const ADMIN_FIELDS = {
     hint: 'Tampil di atas menu utama. Ketik <b>kosong</b> untuk menghapus.',
     max: 300,
   },
+  storeDescription: {
+    label: 'Tentang toko',
+    hint: 'Tampil di bagian "Tentang" pada menu utama. Ketik <b>kosong</b> untuk memakai teks bawaan.',
+    max: 500,
+  },
   announcement: {
     label: 'Pengumuman',
     hint: 'Baris tambahan di bawah menu. Ketik <b>kosong</b> untuk menghapus.',
@@ -144,6 +149,7 @@ async function panelText() {
     '<b>Tampilan</b>',
     `Nama toko: ${escapeHtml(shortValue(s.storeName))}`,
     `Banner: ${escapeHtml(shortValue(s.bannerText))}`,
+    `Tentang: ${escapeHtml(shortValue(s.storeDescription))}`,
     `Pengumuman: ${escapeHtml(shortValue(s.announcement))}`,
     `Kontak: ${escapeHtml(shortValue(s.supportContact))}`,
     `URL publik: ${escapeHtml(shortValue(s.publicUrl))}`,
@@ -154,6 +160,7 @@ async function panelText() {
   const rows = [
     [fieldRow('storeName'), fieldRow('markupPercent')],
     [fieldRow('bannerText'), fieldRow('pageSize')],
+    [fieldRow('storeDescription')],
     [fieldRow('announcement'), fieldRow('supportContact')],
     [fieldRow('apiKey'), fieldRow('webhookSecret')],
     [fieldRow('merchantApiKey'), fieldRow('merchantSecretKey')],

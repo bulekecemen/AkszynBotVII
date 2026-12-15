@@ -13,7 +13,7 @@ import {
 import { getSession, resetSession, clearFlow } from '../services/session.js';
 import { bindBot, notifyAdmin } from '../services/notify.js';
 import { checkMerchantPayment } from '../webhook.js';
-import { bannerView } from '../services/settings.js';
+import { bannerView, storeDescription } from '../services/settings.js';
 import { newTopupRef, receiptText } from '../services/orders.js';
 import { allOrders } from '../services/store.js';
 import { memberCount, memberOf, touchMember } from '../services/members.js';
@@ -38,7 +38,37 @@ async function respondText(ctx, view) {
   await ctx.reply(view.text, extraOf(view));
 }
 
+async function respondRich(ctx, view) {
+  const markup = view.keyboard?.reply_markup;
+  const extra = markup ? { reply_markup: markup } : {};
+  const richMessage = { html: view.rich };
+  try {
+    if (ctx.callbackQuery) {
+      const messageId = ctx.callbackQuery.message?.message_id;
+      if (messageId) {
+        await ctx.telegram.callApi('editMessageText', {
+          chat_id: ctx.chat?.id,
+          message_id: messageId,
+          rich_message: richMessage,
+          ...extra,
+        });
+        return;
+      }
+    }
+    await ctx.telegram.callApi('sendRichMessage', {
+      chat_id: ctx.chat?.id,
+      rich_message: richMessage,
+      ...extra,
+    });
+  } catch (err) {
+    if (/message is not modified/i.test(err?.description || '')) return;
+    // Bot API lama belum punya rich message: pakai teks biasa.
+    return respondText(ctx, view);
+  }
+}
+
 async function respond(ctx, view) {
+  if (!view.photo && view.rich) return respondRich(ctx, view);
   if (!view.photo) return respondText(ctx, view);
 
   // Caption foto dibatasi 1024 karakter oleh Telegram. Bila teks menu lebih
@@ -129,6 +159,7 @@ async function showMainMenu(ctx) {
       banner: bannerView(),
       admin,
       member: memberInfo(ctx, admin),
+      description: storeDescription(),
     }),
   );
 }
