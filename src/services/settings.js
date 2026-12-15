@@ -31,16 +31,7 @@ const ui = {
   bannerText: '',
   announcement: '',
   supportContact: '',
-  buttonColor: '',
 };
-
-// Telegram hanya mendukung tiga warna tombol inline. Hitam dan oranye tidak ada.
-const BUTTON_STYLES = { blue: 'primary', green: 'success', red: 'danger' };
-
-/** Nilai gaya tombol untuk dikirim ke Telegram, atau null bila bawaan. */
-export function buttonStyle() {
-  return BUTTON_STYLES[ui.buttonColor] || null;
-}
 
 function readFile() {
   try {
@@ -89,9 +80,6 @@ function applyToConfig(data) {
   if (typeof data.bannerText === 'string') ui.bannerText = data.bannerText;
   if (typeof data.announcement === 'string') ui.announcement = data.announcement;
   if (typeof data.supportContact === 'string') ui.supportContact = data.supportContact;
-  if (typeof data.buttonColor === 'string') {
-    ui.buttonColor = BUTTON_STYLES[data.buttonColor] ? data.buttonColor : '';
-  }
 }
 
 /** Terapkan pengaturan tersimpan ke config saat start. */
@@ -141,7 +129,6 @@ export function saveSettings(input = {}) {
     bannerText: plain('bannerText').slice(0, 300),
     announcement: plain('announcement').slice(0, 300),
     supportContact: plain('supportContact').slice(0, 100),
-    buttonColor: BUTTON_STYLES[plain('buttonColor')] ? plain('buttonColor') : '',
   };
 
   const fromEnv = [];
@@ -177,7 +164,6 @@ export function updateSetting(key, value) {
     bannerText: s.bannerText,
     announcement: s.announcement,
     supportContact: s.supportContact,
-    buttonColor: s.buttonColor,
   };
 
   if (key === 'bannerEnabled') input.bannerEnabled = Boolean(value);
@@ -209,7 +195,6 @@ export function resetSettings() {
   ui.bannerText = '';
   ui.announcement = '';
   ui.supportContact = '';
-  ui.buttonColor = '';
   return currentSettings();
 }
 

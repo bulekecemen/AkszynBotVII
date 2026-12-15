@@ -75,8 +75,6 @@ export const ADMIN_FIELDS = {
   },
 };
 
-const COLOR_LABELS = { '': 'Bawaan', blue: 'Biru', green: 'Hijau', red: 'Merah' };
-
 const CLEAR_WORDS = new Set(['kosong', 'hapus', '-']);
 const SECRET_SET = new Set(SECRET_KEYS);
 
@@ -148,7 +146,6 @@ async function panelText() {
     `Pengumuman: ${escapeHtml(shortValue(s.announcement))}`,
     `Kontak: ${escapeHtml(shortValue(s.supportContact))}`,
     `URL publik: ${escapeHtml(shortValue(s.publicUrl))}`,
-    `Warna tombol: ${COLOR_LABELS[s.buttonColor] || 'Bawaan'}`,
     '',
     'Pilih kolom yang ingin diubah. Nilai rahasia tidak ditampilkan.',
   ];
@@ -160,7 +157,6 @@ async function panelText() {
     [fieldRow('apiKey'), fieldRow('webhookSecret')],
     [fieldRow('merchantApiKey'), fieldRow('merchantSecretKey')],
     [fieldRow('publicUrl')],
-    [Markup.button.callback(`🎨 Warna tombol: ${COLOR_LABELS[s.buttonColor] || 'Bawaan'}`, 'adm:color')],
     [
       Markup.button.callback(`🔍 SMM Habis (${hiddenSmmItems().length})`, 'adm:hidden'),
     ],
@@ -292,40 +288,6 @@ async function showHiddenSmm(ctx) {
   });
 }
 
-async function showColorMenu(ctx) {
-  const current = currentSettings().buttonColor || '';
-  const pick = (value, label) =>
-    Markup.button.callback(value === current ? `✅ ${label}` : label, `adm:color:${value || 'default'}`);
-
-  return send(ctx, {
-    text: [
-      '🎨 <b>Warna Tombol</b>',
-      '',
-      `Sekarang: ${COLOR_LABELS[current] || 'Bawaan'}`,
-      '',
-      'Telegram hanya mendukung tiga warna tombol: biru, hijau, dan merah.',
-      'Hitam dan oranye tidak bisa dipakai di tombol bot.',
-      '',
-      'Pilih warna untuk semua tombol bot.',
-    ].join('\n'),
-    keyboard: keyboard([
-      [pick('blue', '🔵 Biru'), pick('green', '🟢 Hijau')],
-      [pick('red', '🔴 Merah'), pick('', '⚪ Bawaan')],
-      [Markup.button.callback('⬅️ Kembali', 'adm:menu')],
-    ]),
-  });
-}
-
-async function setColor(ctx, value) {
-  const color = value === 'default' ? '' : value;
-  updateSetting('buttonColor', color);
-  const s = await panelText();
-  return send(ctx, {
-    ...s,
-    text: `✅ Warna tombol: <b>${COLOR_LABELS[color] || 'Bawaan'}</b>\n\n${s.text}`,
-  });
-}
-
 async function confirmReset(ctx) {
   return send(ctx, {
     text:
@@ -362,10 +324,6 @@ export async function handleAdminCallback(ctx, session, action) {
   }
   if (verb === 'banner') return toggleBanner(ctx, session);
   if (verb === 'hidden') return showHiddenSmm(ctx);
-  if (verb === 'color') {
-    if (!rest.length) return showColorMenu(ctx);
-    return setColor(ctx, rest[0]);
-  }
   if (verb === 'sync') return runSync(ctx);
   if (verb === 'test') return testApi(ctx);
   if (verb === 'reset') {

@@ -1,17 +1,19 @@
 import { Markup } from 'telegraf';
 import { CATEGORIES, CATEGORY_MAP, activeFiltersText } from '../services/catalog.js';
 import { config } from '../config.js';
-import { buttonStyle } from '../services/settings.js';
 import { chunk, escapeHtml, formatDate, rupiah, statusLabel, truncate, truncateButton } from '../utils/format.js';
+
+// Telegram hanya mendukung tiga warna tombol: biru, hijau, dan merah.
+// Warna berganti otomatis tiap kali bot membuat tombol baru.
+const BUTTON_STYLES = ['primary', 'success', 'danger'];
+let styleIndex = 0;
 
 export function keyboard(rows) {
   const markup = Markup.inlineKeyboard(rows.filter((row) => row && row.length));
-  // Semua tombol inline memakai warna yang dipilih di panel admin.
-  const style = buttonStyle();
-  if (style) {
-    for (const row of markup.reply_markup.inline_keyboard) {
-      for (const btn of row) btn.style = style;
-    }
+  const style = BUTTON_STYLES[styleIndex % BUTTON_STYLES.length];
+  styleIndex += 1;
+  for (const row of markup.reply_markup.inline_keyboard) {
+    for (const btn of row) btn.style = style;
   }
   return markup;
 }

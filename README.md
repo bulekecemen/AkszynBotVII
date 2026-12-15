@@ -215,9 +215,6 @@ Yang bisa diatur:
 - Tombol aktif/matikan banner, sync katalog, tes API, dan kembalikan ke `.env`.
 - Tombol **🔍 SMM Habis**: daftar item SMM yang sedang disembunyikan beserta status
   dan stok mentah dari API, plus alasan item disembunyikan (status atau stok).
-- Tombol **🎨 Warna tombol**: pilih warna biru, hijau, atau merah untuk semua tombol.
-  Telegram tidak mendukung warna hitam dan oranye pada tombol bot, jadi keduanya
-  tidak tersedia. Pilihan "Bawaan" memakai warna dari aplikasi Telegram.
 
 Cara kerja:
 
@@ -230,7 +227,9 @@ Cara kerja:
 
 ## Catatan
 
-- Bot API Telegram tidak mendukung warna tombol. Urutan tombol tetap dan emoji per jenis produk.
-- Pesanan disimpan di `data/orders.json` agar pesan pembeli bisa diperbarui saat webhook masuk.
+- Warna tombol berganti otomatis: biru, hijau, lalu merah, berulang tiap bot membuat tombol baru.
+  Tidak perlu diatur dari panel admin. Telegram tidak mendukung warna hitam dan oranye
+  pada tombol bot. Aplikasi Telegram lama menampilkan tombol tanpa warna.
+- Urutan tombol tetap dan emoji per jenis produk.- Pesanan disimpan di `data/orders.json` agar pesan pembeli bisa diperbarui saat webhook masuk.
 - Lock stok otomatis dilepas jika pembuatan transaksi gagal; lock kedaluwarsa dalam 10 menit.
 - Kode error teknis dikirim ke admin, pembeli hanya melihat pesan ramah.
