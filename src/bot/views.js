@@ -47,36 +47,21 @@ export function itemEmoji(variant) {
   return cat?.emoji || '🛒';
 }
 
-function asciiTable(rows) {
-  const labelWidth = Math.max(...rows.map(([label]) => label.length));
-  const valueWidth = Math.max(...rows.map(([, value]) => value.length));
-  const line = (left, mid, right) =>
-    `${left}─${'─'.repeat(labelWidth)}─${mid}─${'─'.repeat(valueWidth)}─${right}`;
-  const row = ([label, value]) => `│ ${label.padEnd(labelWidth)} │ ${value.padEnd(valueWidth)} │`;
-  return [
-    line('┌', '┬', '┐'),
-    ...rows.flatMap((item, index) => (index ? [line('├', '┼', '┤'), row(item)] : [row(item)])),
-    line('└', '┴', '┘'),
-  ].join('\n');
-}
-
 export function memberBlock(member) {
-  const rows = [
-    ['Member', truncate(member.name || '-', 24)],
-    ['User ID', String(member.userId ?? '-')],
-    ['Total Pesanan', String(member.orderCount ?? 0)],
-    ['Total Transaksi', rupiah(member.totalSpend)],
-    ['Bergabung', formatDateShort(member.joinedAt)],
+  const lines = [
+    `👤 Member: <b>${escapeHtml(member.name || '-')}</b>`,
+    `🆔 User ID: ${escapeHtml(member.userId ?? '-')}`,
+    `🧾 Total Pesanan: ${member.orderCount ?? 0}`,
+    `💸 Total Transaksi: ${rupiah(member.totalSpend)}`,
+    `📅 Bergabung: ${formatDateShort(member.joinedAt)}`,
+    `💰 Total Pendapatan Bot: ${rupiah(member.botRevenue ?? 0)}`,
+    `👥 Total Member: ${member.totalMembers ?? 0}`,
+    `⌛ Runtime: ${formatUptime(member.uptime)}`,
   ];
-  if (member.botRevenue !== null && member.botRevenue !== undefined) {
-    rows.push(['Pendapatan Bot', rupiah(member.botRevenue)]);
-  }
-  rows.push(['Total Member', String(member.totalMembers ?? 0)]);
-  rows.push(['Runtime', formatUptime(member.uptime)]);
 
   return [
-    '📊 <b>Info Member</b> <i>(tap buat detail)</i>',
-    '<blockquote expandable><pre>' + escapeHtml(asciiTable(rows)) + '</pre></blockquote>',
+    '📊 <b>Info Member (tap buat detail)</b>',
+    '<blockquote expandable>' + lines.join('\n') + '</blockquote>',
   ].join('\n');
 }
 

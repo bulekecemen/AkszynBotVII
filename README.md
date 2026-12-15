@@ -227,10 +227,10 @@ Cara kerja:
 
 ## Info member
 
-Menu utama menampilkan blok **📊 Info Member** dalam tabel. Blok ini bisa dibuka-tutup
-dengan menekannya. Isinya: nama/username, User ID, total pesanan, total transaksi,
-tanggal bergabung, total member, dan runtime bot. Admin toko juga melihat total
-pendapatan bot. Data member disimpan di `data/users.json`.
+Menu utama menampilkan blok **📊 Info Member (tap buat detail)** seperti kartu member
+dalam kutipan yang bisa dibuka-tutup dengan menekannya. Isinya: nama/username, User ID,
+total pesanan, total transaksi, tanggal bergabung, total pendapatan bot, total member,
+dan runtime bot. Data member disimpan di `data/users.json`.
 
 ## Catatan
 
