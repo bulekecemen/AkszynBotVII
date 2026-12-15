@@ -544,22 +544,41 @@ export function listVariants(catKey, filters = {}, search = '') {
   let rows = variantsOf(catKey);
   let defs = [];
 
-  // Pilihan pertama (produk/game/jenis) menyaring dulu, lalu pilihan berikutnya
-  // (negara, jenis) dihitung dari hasil saringan itu.
-  const first = filtersFor(catKey, rows)[0];
-  if (first) {
-    const value = filters[first.key];
-    if (value && value !== 'all' && value !== 'semua') {
-      const opt = first.options.find((o) => o.value === value);
+  if (catKey === 'game') {
+    // Daftar game dulu; negara dan jenis baru muncul setelah game dipilih.
+    const gameDef = { key: 'game', label: 'Game', options: productOptions(rows) };
+    const game = filters.game;
+    const chosen = Boolean(game && game !== 'all' && game !== 'semua');
+    if (chosen) {
+      const opt = gameDef.options.find((o) => o.value === game);
       if (opt?.match) rows = rows.filter(opt.match);
     }
-    const restDefs = filtersFor(catKey, rows).filter((def) => def.key !== first.key);
-    defs = [first, ...restDefs];
+    const restDefs = chosen ? filtersFor(catKey, rows).filter((def) => def.key !== 'game') : [];
+    defs = [gameDef, ...restDefs];
     for (const def of restDefs) {
-      const restValue = filters[def.key];
-      if (!restValue || restValue === 'all' || restValue === 'semua') continue;
-      const opt = def.options.find((o) => o.value === restValue);
+      const value = filters[def.key];
+      if (!value || value === 'all' || value === 'semua') continue;
+      const opt = def.options.find((o) => o.value === value);
       if (opt?.match) rows = rows.filter(opt.match);
+    }
+  } else {
+    // Pilihan pertama (produk/jenis) menyaring dulu, lalu pilihan berikutnya
+    // (negara, jenis) dihitung dari hasil saringan itu.
+    const first = filtersFor(catKey, rows)[0];
+    if (first) {
+      const value = filters[first.key];
+      if (value && value !== 'all' && value !== 'semua') {
+        const opt = first.options.find((o) => o.value === value);
+        if (opt?.match) rows = rows.filter(opt.match);
+      }
+      const restDefs = filtersFor(catKey, rows).filter((def) => def.key !== first.key);
+      defs = [first, ...restDefs];
+      for (const def of restDefs) {
+        const restValue = filters[def.key];
+        if (!restValue || restValue === 'all' || restValue === 'semua') continue;
+        const opt = def.options.find((o) => o.value === restValue);
+        if (opt?.match) rows = rows.filter(opt.match);
+      }
     }
   }
 

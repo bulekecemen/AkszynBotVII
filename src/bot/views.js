@@ -119,7 +119,10 @@ export function chipsKeyboard(catKey, defs, filters, page) {
 
 export function listView({ catKey, title, total, page, pages, items, defs, filters }) {
   const category = CATEGORY_MAP.get(catKey);
-  const headerTitle = title || (category ? `${category.title} — ${category.hint}` : 'Produk');
+  let hint = category?.hint;
+  // Game: daftar game dulu, negara dipilih setelah game dipilih.
+  if (catKey === 'game' && (!filters?.game || filters.game === 'all')) hint = 'Pilih game dulu';
+  const headerTitle = title || (category ? `${category.title} — ${hint}` : 'Produk');
   const lines = [`<b>${escapeHtml(headerTitle)}</b>`, `${total} varian`];
 
   const filterText = defs?.length ? activeFiltersText(catKey, filters) : '';
