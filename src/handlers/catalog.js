@@ -2,13 +2,26 @@ import { CATEGORIES, CATEGORY_MAP, activeFiltersText, defaultFilters, pageOf } f
 import { getServiceRow, rowToVariant } from '../db/catalog.js';
 import { serviceAvailable, serviceDisplayName } from '../services/orders.js';
 import { isMaintenance } from '../services/settings.js';
-import { chipsKeyboard, detailKeyboard, itemButton, itemEmoji, listNavKeyboard } from '../keyboards/catalog.js';
+import { chipsKeyboard, detailKeyboard, gameItemLabels, itemButton, itemEmoji, listNavKeyboard } from '../keyboards/catalog.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { escapeHtml, rupiah, truncate } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
 import { startBuy } from '../scenes/buyWizard.js';
 import { promptSearch } from './search.js';
+import { showMainMenu } from './menu.js';
+
+function pushHistory(session, catKey, page) {
+  if (!Array.isArray(session.history)) session.history = [];
+  const current = session.currentList;
+  const basePage = current && current.catKey === catKey ? current.page : Number(page) || 1;
+  session.history.push({
+    catKey,
+    page: basePage,
+    filters: JSON.parse(JSON.stringify(session.filters[catKey] || {})),
+  });
+  if (session.history.length > 30) session.history.splice(0, session.history.length - 30);
+}
 
 export async function showCategory(ctx, session, catKey, page = 1) {
   if (!CATEGORY_MAP.has(catKey)) catKey = 'semua';
@@ -38,13 +51,15 @@ export async function showCategory(ctx, session, catKey, page = 1) {
     if (catKey === 'game') lines.push('Urut: termurah → termahal');
   }
 
+  const gameLabels = catKey === 'game' ? gameItemLabels(result.items) : null;
   const rows = [];
   const stepMenu = catKey === 'game' && result.stage !== 'items';
   if (!result.items.length && !stepMenu) rows.push([button('🔎 Cari', `cari:${catKey}`)]);
   rows.push(...chipsKeyboard(catKey, result.defs, filters, result.page));
-  rows.push(...result.items.map((v) => [itemButton(v)]));
+  rows.push(...result.items.map((v) => [itemButton(v, '', gameLabels ? gameLabels.get(v.id) : '')]));
   rows.push(...listNavKeyboard(catKey, result.page, result.pages));
-  session.lastList = { catKey, page: result.page };
+  session.currentList = { catKey, page: result.page };
+  session.lastList = session.currentList;
   return respondText(ctx, { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) });
 }
 
@@ -67,7 +82,7 @@ export async function showService(ctx, user, serviceId) {
       : 'Instan / otomatis';
   const lines = [
     `🛍️ <b>${escapeHtml(variant.name)}</b>`,
-    `<blockquote>Layanan: ${escapeHtml(serviceDisplayName(variant))}\nHarga Jual: <b>${rupiah(variant.sellPrice)}</b>\nSatuan: ${escapeHtml(variant.unit || 'item')}\nMin/Maks: ${variant.minQty} – ${variant.maxQty}\nEstimasi: ${escapeHtml(estimasi)}\nStatus: ${available ? '● Tersedia' : '⛔ Tidak tersedia'}</blockquote>`,
+    `<blockquote>${badge}\nLayanan: ${escapeHtml(serviceDisplayName(variant))}\nHarga Jual: <b>${rupiah(variant.sellPrice)}</b>\nSatuan: ${escapeHtml(variant.unit || 'item')}\nMin/Maks: ${variant.minQty} – ${variant.maxQty}\nEstimasi: ${escapeHtml(estimasi)}\nStatus: ${available ? '● Tersedia' : '⛔ Tidak tersedia'}</blockquote>`,
   ];
   if (variant.providerMeta?.openDenom) {
     lines.push(`Nominal: ${rupiah(variant.providerMeta.minQty || 0)} – ${rupiah(variant.providerMeta.maxQty || 0)}${variant.providerMeta.qtyLabel ? ` · ${escapeHtml(variant.providerMeta.qtyLabel)}` : ''}`);
@@ -80,11 +95,21 @@ export async function showService(ctx, user, serviceId) {
 export async function handleCatalogCallback(ctx, session, user, parts, ns) {
   if (ns === 'cat') {
     await answerCb(ctx);
+    session.history = [];
+    session.currentList = null;
+    session.lastList = null;
     return showCategory(ctx, session, parts[1], Number(parts[2]) || 1);
+  }
+  if (ns === 'page') {
+    await answerCb(ctx);
+    const catKey = parts[1];
+    pushHistory(session, catKey, Number(parts[2]) || 1);
+    return showCategory(ctx, session, catKey, Number(parts[2]) || 1);
   }
   if (ns === 'f') {
     const [, catKey, key, value, , page] = parts;
     await answerCb(ctx);
+    pushHistory(session, catKey, Number(page) || 1);
     const next = { ...(session.filters[catKey] || {}), [key]: value };
     const primary = catKey === 'game' ? 'game' : catKey === 'digital' ? 'jenis' : 'produk';
     if (key === primary) {
@@ -103,18 +128,17 @@ export async function handleCatalogCallback(ctx, session, user, parts, ns) {
   }
   if (ns === 'nav') {
     await answerCb(ctx);
-    const lastCat = session.lastList?.catKey || 'semua';
-    const lastPage = session.lastList?.page || 1;
-    if (parts[1] === 'list') return showCategory(ctx, session, lastCat, lastPage);
-    if (lastCat === 'game') {
-      const f = { ...(session.filters.game || {}) };
-      if (f.region !== undefined) delete f.region;
-      else if (f.game && f.game !== 'all') delete f.game;
-      session.filters.game = f;
-      return showCategory(ctx, session, 'game', 1);
+    if (parts[1] === 'list') {
+      const cur = session.currentList || session.lastList;
+      if (cur) return showCategory(ctx, session, cur.catKey, cur.page);
+      return showMainMenu(ctx);
     }
-    if (session.lastList) return showCategory(ctx, session, lastCat, lastPage);
-    return showCategory(ctx, session, 'semua', 1);
+    const prev = Array.isArray(session.history) ? session.history.pop() : null;
+    if (prev) {
+      session.filters[prev.catKey] = prev.filters || {};
+      return showCategory(ctx, session, prev.catKey, prev.page || 1);
+    }
+    return showMainMenu(ctx);
   }
   if (ns === 'cari') {
     await answerCb(ctx);

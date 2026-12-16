@@ -76,9 +76,9 @@ export async function handleTopupAmount(ctx, user, rawAmount) {
   const amount = Number(String(rawAmount).replace(/[^\d]/g, ''));
   const result = createManualTopup(user, amount);
   if (!result.ok) {
-    return ctx.reply(`❌ ${escapeHtml(result.reason)}`, {
-      parse_mode: 'HTML',
-      reply_markup: keyboard([[button('✏️ Nominal Lain', 'bal:custom')], [button('◀️ Kembali', 'bal:menu')]]).reply_markup,
+    return respondText(ctx, {
+      text: `❌ ${escapeHtml(result.reason)}`,
+      keyboard: keyboard([[button('✏️ Nominal Lain', 'bal:custom')], [button('◀️ Kembali', 'bal:menu')]]),
     });
   }
   return respondText(ctx, { text: manualTopupText(result.topup), keyboard: topupPayKeyboard(result.topup.id) });
@@ -193,7 +193,10 @@ export async function handleTopupText(ctx, session, user, text) {
     const amount = Number(String(text).replace(/[^\d]/g, ''));
     const result = await createTopupInvoice(user, amount);
     if (!result.ok) {
-      return ctx.reply(`❌ ${escapeHtml(result.reason)}`, { parse_mode: 'HTML', reply_markup: keyboard([[button('◀️ Kembali', 'bal:menu')]]).reply_markup });
+      return respondText(ctx, {
+        text: `❌ ${escapeHtml(result.reason)}`,
+        keyboard: keyboard([[button('◀️ Kembali', 'bal:menu')]]),
+      });
     }
     const topup = result.topup;
     const lines = [

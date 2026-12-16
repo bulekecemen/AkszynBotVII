@@ -122,7 +122,7 @@ export function createBot() {
         await answerCb(ctx);
         return showMainMenu(ctx);
       }
-      if (['cat', 'f', 'svc', 'nav', 'cari'].includes(ns)) return await handleCatalogCallback(ctx, session, user, data.split(':'), ns);
+      if (['cat', 'f', 'svc', 'nav', 'cari', 'page'].includes(ns)) return await handleCatalogCallback(ctx, session, user, data.split(':'), ns);
       if (ns === 'search') return await handleSearchCallback(ctx, session, data.split(':'));
       if (['b', 'pay', 'order', 'voucher'].includes(ns)) return await handleBuyCallback(ctx, session, user, ns, data.split(':'));
       if (ns === 'bal') return await handleBalanceCb(ctx, session, user, data.split(':'));
@@ -173,7 +173,7 @@ export function createBot() {
     } catch (err) {
       console.error('[bot] text error:', err);
       await notifyAdmin(`⚠️ <b>Error</b>\n${escapeHtml(err.message || '')}`);
-      return ctx.reply('Terjadi kesalahan. Ketik /start untuk memulai lagi.');
+      return respondText(ctx, { text: 'Terjadi kesalahan. Ketik /start untuk memulai lagi.' });
     }
   });
 
@@ -188,14 +188,12 @@ export function createBot() {
       }
       if (await handleBalancePhoto(ctx, session)) return;
       if (user) {
-        return ctx.reply('Foto diterima. Untuk bukti transfer, buka menu Isi Saldo lalu tekan 📎 Bukti.', {
-          reply_markup: keyboard([[button('🏠 Menu Utama', 'm:main')]]).reply_markup,
-        });
+        return respondText(ctx, { text: 'Foto diterima. Untuk bukti transfer, buka menu Isi Saldo lalu tekan 📎 Bukti.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
       }
       return undefined;
     } catch (err) {
       console.error('[bot] photo error:', err);
-      return ctx.reply('Terjadi kesalahan saat memproses foto.');
+      return respondText(ctx, { text: 'Terjadi kesalahan saat memproses foto.' });
     }
   });
 

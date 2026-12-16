@@ -68,7 +68,10 @@ export async function handleReceiptAdmin(ctx, session, rest) {
   if (prompts[action]) {
     await answerCb(ctx);
     session.admin = { action: `rcpt:${action}` };
-    return ctx.reply(prompts[action], { parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:rcpt' }]] } });
+    return respondText(ctx, {
+      text: prompts[action],
+      keyboard: { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:rcpt' }]] } },
+    });
   }
   return answerCb(ctx);
 }

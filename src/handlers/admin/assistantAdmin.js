@@ -25,8 +25,9 @@ export async function handleAssistantAdmin(ctx, session, rest) {
   if (action === 'add') {
     await answerCb(ctx);
     session.admin = { action: 'ai:add' };
-    return ctx.reply('➕ <b>Tambah FAQ</b>\nKirim dengan format:\n<code>keyword1, keyword2 | Pertanyaan | Jawaban</code>', {
-      parse_mode: 'HTML', reply_markup: keyboard([[button('❌ Batal', 'adm:ai')]]).reply_markup,
+    return respondText(ctx, {
+      text: '➕ <b>Tambah FAQ</b>\nKirim dengan format:\n<code>keyword1, keyword2 | Pertanyaan | Jawaban</code>',
+      keyboard: keyboard([[button('❌ Batal', 'adm:ai')]]),
     });
   }
   if (action === 'list') {
@@ -69,7 +70,7 @@ export async function handleAssistantAdmin(ctx, session, rest) {
     await answerCb(ctx);
     const target = rest[2];
     session.admin = { action: 'ai_reply', target };
-    return ctx.reply('✉️ Kirim balasan manual ke user (akan dikirim oleh bot).', { reply_markup: keyboard([[button('❌ Batal', 'adm:ai')]]).reply_markup });
+    return respondText(ctx, { text: '✉️ Kirim balasan manual ke user (akan dikirim oleh bot).', keyboard: keyboard([[button('❌ Batal', 'adm:ai')]]) });
   }
   return answerCb(ctx);
 }

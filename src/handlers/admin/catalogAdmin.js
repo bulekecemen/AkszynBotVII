@@ -115,18 +115,18 @@ export async function handleCatalogAdmin(ctx, session, rest) {
     if (!owner) return answerCb(ctx, 'Hanya OWNER yang bisa mengubah markup.', true);
     await answerCb(ctx);
     session.admin = { action: 'cat:markup' };
-    return ctx.reply('💲 <b>Ubah Markup Harga</b>\nKirim format:\n<code>flat 1000</code> → harga jual = modal + Rp1.000\n<code>percent 10</code> → harga jual = modal + 10% (dibulatkan ke ribuan)\n\nContoh: modal Rp7.000, flat 1.000 → jual Rp8.000.', {
-      parse_mode: 'HTML',
-      reply_markup: keyboard([[button('❌ Batal', 'adm:cat')]]).reply_markup,
+    return respondText(ctx, {
+      text: '💲 <b>Ubah Markup Harga</b>\nKirim format:\n<code>flat 1000</code> → harga jual = modal + Rp1.000\n<code>percent 10</code> → harga jual = modal + 10% (dibulatkan ke ribuan)\n\nContoh: modal Rp7.000, flat 1.000 → jual Rp8.000.',
+      keyboard: keyboard([[button('❌ Batal', 'adm:cat')]]),
     });
   }
   if (action === 'add') {
     if (!owner) return answerCb(ctx, 'Hanya OWNER yang bisa menambah katalog manual.', true);
     await answerCb(ctx);
     session.admin = { action: 'cat:add', step: 'name' };
-    return ctx.reply('➕ <b>Tambah Layanan Manual</b>\nKirim nama layanan (harga jual langsung, tanpa modal provider).', {
-      parse_mode: 'HTML',
-      reply_markup: keyboard([[button('❌ Batal', 'adm:cat')]]).reply_markup,
+    return respondText(ctx, {
+      text: '➕ <b>Tambah Layanan Manual</b>\nKirim nama layanan (harga jual langsung, tanpa modal provider).',
+      keyboard: keyboard([[button('❌ Batal', 'adm:cat')]]),
     });
   }
   if (action === 'list') {
@@ -143,10 +143,9 @@ export async function handleCatalogAdmin(ctx, session, rest) {
     if (!row) return answerCb(ctx, 'Item tidak ditemukan.', true);
     await answerCb(ctx);
     session.admin = { action: 'cat:fb', serviceId: row.id };
-    return ctx.reply(
-      `🔁 <b>Atur Fallback Provider — Item #${row.id}</b>\n<blockquote>Provider utama: ${escapeHtml(row.provider_code || '-')}\nFallback sekarang: ${escapeHtml(row.fallback_provider_code || '-')}${row.fallback_cost_amount ? ` · modal ${rupiah(row.fallback_cost_amount)}` : ''}</blockquote>Kirim <code>kode modal</code> untuk item provider cadangan.\nContoh: <code>12345 7500</code> artinya kode item 12345 dengan modal Rp7.500 per item.\nKirim <code>off</code> untuk menghapus fallback.`, {
-      parse_mode: 'HTML',
-      reply_markup: keyboard([[button('❌ Batal', `adm:cat:item:${row.id}`)]]).reply_markup,
+    return respondText(ctx, {
+      text: `🔁 <b>Atur Fallback Provider — Item #${row.id}</b>\n<blockquote>Provider utama: ${escapeHtml(row.provider_code || '-')}\nFallback sekarang: ${escapeHtml(row.fallback_provider_code || '-')}${row.fallback_cost_amount ? ` · modal ${rupiah(row.fallback_cost_amount)}` : ''}</blockquote>Kirim <code>kode modal</code> untuk item provider cadangan.\nContoh: <code>12345 7500</code> artinya kode item 12345 dengan modal Rp7.500 per item.\nKirim <code>off</code> untuk menghapus fallback.`,
+      keyboard: keyboard([[button('❌ Batal', `adm:cat:item:${row.id}`)]]),
     });
   }
   if (action === 'tgl') {

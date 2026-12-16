@@ -3,7 +3,7 @@ import { findUser } from '../db/users.js';
 import { logAdmin } from '../db/adminLog.js';
 import { notifyUser } from '../services/notify.js';
 import { escapeHtml, rupiah } from '../ui/format.js';
-import { answerCb } from '../ui/respond.js';
+import { answerCb, respondText } from '../ui/respond.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
 
 /**
@@ -34,9 +34,9 @@ export async function applyAdminBalance(adminId, targetText, nominal, note = '')
 
 export async function promptAdminBalance(ctx, session) {
   session.admin = { action: 'balance' };
-  return ctx.reply('💼 <b>Tambah / Kurangi Saldo</b>\nKirim: <code>userId|username nominal [catatan]</code>\nContoh: <code>123456789 50000 bonus</code> (tambah)\nContoh: <code>@budi -10000 koreksi</code> (kurangi)', {
-    parse_mode: 'HTML',
-    reply_markup: keyboard([[button('❌ Batal', 'adm:usr')]]).reply_markup,
+  return respondText(ctx, {
+    text: '💼 <b>Tambah / Kurangi Saldo</b>\nKirim: <code>userId|username nominal [catatan]</code>\nContoh: <code>123456789 50000 bonus</code> (tambah)\nContoh: <code>@budi -10000 koreksi</code> (kurangi)',
+    keyboard: keyboard([[button('❌ Batal', 'adm:usr')]]),
   });
 }
 
@@ -45,11 +45,11 @@ export async function handleAdminBalanceText(ctx, session, text) {
   const [target, nominal, ...rest] = parts;
   session.admin = null;
   const result = await applyAdminBalance(ctx.from.id, target, nominal, rest.join(' '));
-  if (!result.ok) return ctx.reply(`❌ ${escapeHtml(result.reason)}`, { parse_mode: 'HTML' });
-  return ctx.reply(
-    `✅ Saldo <b>${escapeHtml(result.label)}</b> diubah.\nSaldo sekarang: <b>${rupiah(result.balance)}</b>`,
-    { parse_mode: 'HTML', reply_markup: keyboard([[button('◀️ Pengguna & Saldo', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]).reply_markup },
-  );
+  if (!result.ok) return respondText(ctx, { text: `❌ ${escapeHtml(result.reason)}`, keyboard: keyboard([[button('◀️ Pengguna & Saldo', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]) });
+  return respondText(ctx, {
+    text: `✅ Saldo <b>${escapeHtml(result.label)}</b> diubah.\nSaldo sekarang: <b>${rupiah(result.balance)}</b>`,
+    keyboard: keyboard([[button('◀️ Pengguna & Saldo', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]),
+  });
 }
 
 /** Command manual /addsaldo <userId|username> <nominal> [catatan] — tidak muncul di menu. */

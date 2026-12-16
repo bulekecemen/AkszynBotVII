@@ -64,24 +64,27 @@ export async function handleVerifyCallback(ctx, session, user, parts) {
     const verify = ensureVerify(session);
     if (!verify.captchaOk) {
       await answerCb(ctx, 'Jawab captcha dulu.', true);
-      return ctx.reply(`Jawab dulu: Berapa ${verify.captcha.a} + ${verify.captcha.b}?`);
+      return respondText(ctx, {
+        text: `Jawab dulu: Berapa ${verify.captcha.a} + ${verify.captcha.b}?`,
+        keyboard: verifyKeyboard(verifyConfig()),
+      });
     }
     await answerCb(ctx, 'Mengecek keanggotaan...');
     const join = await checkJoin(ctx.telegram, user.telegram_id);
     if (!cfgJoinOk(join)) {
       const cfg = verifyConfig();
       const missing = [!join.channel1Ok ? cfg.join1Name : null, !join.channel2Ok ? cfg.join2Name : null].filter(Boolean);
-      return ctx.reply(`❌ Belum terdeteksi bergabung di: ${missing.map(escapeHtml).join(', ')}.\nGabung dulu lalu tekan <b>Cek Lagi</b>.`, {
-        parse_mode: 'HTML',
-        reply_markup: verifyKeyboard(cfg),
+      return respondText(ctx, {
+        text: `❌ Belum terdeteksi bergabung di: ${missing.map(escapeHtml).join(', ')}.\nGabung dulu lalu tekan <b>Cek Lagi</b>.`,
+        keyboard: verifyKeyboard(cfg),
       });
     }
     // Simpan hasil check lalu tandai verified.
     completeVerification(user, verify, join);
     const fresh = getUserById(user.id);
     ctx.state.user = fresh;
-    await ctx.reply('✅ Verifikasi berhasil. Selamat berbelanja!');
-    return showMainMenu(ctx);
+    const shown = await showMainMenu(ctx);
+    return shown;
   }
   return answerCb(ctx);
 }

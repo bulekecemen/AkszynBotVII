@@ -30,16 +30,17 @@ export async function handleVerifyAdmin(ctx, session, rest) {
     const which = rest[1] === 'join2' ? 'join2' : 'join1';
     await answerCb(ctx);
     session.admin = { action: `v:edit:${which}` };
-    return ctx.reply(
-      `Kirim data ${which === 'join1' ? 'Channel/Grup 1' : 'Channel/Grup 2'} dengan format:\n<code>ID|URL|Nama</code>\nContoh: <code>-1001234567890|https://t.me/namachannel|Channel Utama</code>\n\nID dipakai bot untuk cek keanggotaan (getChatMember).`,
-      { parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:v:menu' }]] } },
-    );
+    return respondText(ctx, {
+      text: `Kirim data ${which === 'join1' ? 'Channel/Grup 1' : 'Channel/Grup 2'} dengan format:\n<code>ID|URL|Nama</code>\nContoh: <code>-1001234567890|https://t.me/namachannel|Channel Utama</code>\n\nID dipakai bot untuk cek keanggotaan (getChatMember).`,
+      keyboard: { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:v:menu' }]] } },
+    });
   }
   if (action === 'whitelist') {
     await answerCb(ctx);
     session.admin = { action: 'v:whitelist' };
-    return ctx.reply('✅ Kirim userId / @username / Telegram ID user yang dilewati verifikasi.', {
-      reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:v:menu' }]] },
+    return respondText(ctx, {
+      text: '✅ Kirim userId / @username / Telegram ID user yang dilewati verifikasi.',
+      keyboard: { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:v:menu' }]] } },
     });
   }
   return answerCb(ctx);

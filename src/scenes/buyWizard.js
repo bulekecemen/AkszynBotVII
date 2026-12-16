@@ -46,7 +46,7 @@ export function fieldLabel(variant, key, fallback) {
 }
 
 function ask(ctx, text, kb) {
-  return ctx.reply(text, { parse_mode: 'HTML', disable_web_page_preview: true, ...(kb || {}) });
+  return respondText(ctx, { text, keyboard: kb });
 }
 
 function cancelKb() {
@@ -59,7 +59,7 @@ async function promptStep(ctx, session) {
   const variant = row ? rowToVariant(row) : null;
   if (!variant) {
     session.flow = null;
-    return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+    return respondText(ctx, { text: 'Produk tidak ditemukan. Silakan buka katalog lagi.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   }
   const step = flow.steps[flow.i];
   const head = `<b>${escapeHtml(variant.name)}${variant.productName ? ` — ${escapeHtml(variant.productName)}` : ''}</b>\n`;
@@ -119,7 +119,7 @@ export async function promptConfirm(ctx, session, user) {
   const variant = row ? rowToVariant(row) : null;
   if (!variant) {
     session.flow = null;
-    return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+    return respondText(ctx, { text: 'Produk tidak ditemukan. Silakan buka katalog lagi.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   }
   if (!flow.orderId) {
     const order = createOrderForFlow({
@@ -134,7 +134,7 @@ export async function promptConfirm(ctx, session, user) {
   const order = getOrder(flow.orderId);
   if (!order) {
     session.flow = null;
-    return ctx.reply('Order tidak ditemukan.');
+    return respondText(ctx, { text: 'Order tidak ditemukan.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   }
   const balance = getBalance(user.id);
   const text = [
@@ -149,15 +149,15 @@ export async function promptConfirm(ctx, session, user) {
 
 export async function startBuy(ctx, user, serviceId) {
   if (isMaintenance()) {
-    return ctx.reply(t(langOf(user), 'maintenance'));
+    return respondText(ctx, { text: t(langOf(user), 'maintenance'), keyboard: keyboard([[button('◀️ Kembali', 'nav:list'), button('🏠 Menu Utama', 'm:main')]]) });
   }
   const row = getServiceRow(serviceId);
-  if (!row) return ctx.reply(t(langOf(user), 'notFound'));
+  if (!row) return respondText(ctx, { text: t(langOf(user), 'notFound'), keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   const variant = rowToVariant(row);
   if (!serviceAvailable(row)) {
-    return ctx.reply(`${t(langOf(user), 'unavailable')}\n<blockquote>${escapeHtml(variant.name)} — ${escapeHtml(variant.productName || '')}</blockquote>`, {
-      parse_mode: 'HTML',
-      reply_markup: keyboard([[button('◀️ Kembali', 'nav:list'), button('🏠 Menu Utama', 'm:main')]]).reply_markup,
+    return respondText(ctx, {
+      text: `${t(langOf(user), 'unavailable')}\n<blockquote>${escapeHtml(variant.name)} — ${escapeHtml(variant.productName || '')}</blockquote>`,
+      keyboard: keyboard([[button('◀️ Kembali', 'nav:list'), button('🏠 Menu Utama', 'm:main')]]),
     });
   }
   const session = ctx.session;
@@ -183,7 +183,7 @@ export async function handleBuyText(ctx, session, user, text) {
   const variant = row ? rowToVariant(row) : null;
   if (!variant) {
     session.flow = null;
-    return ctx.reply('Produk tidak ditemukan. Silakan buka katalog lagi.');
+    return respondText(ctx, { text: 'Produk tidak ditemukan. Silakan buka katalog lagi.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   }
   const step = flow.steps[flow.i];
   if (!TEXT_STEPS.has(step)) {
@@ -294,9 +294,9 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       await answerCb(ctx, 'Memproses pembayaran saldo...');
       const result = await payOrderWithBalance(order.id, user);
       if (!result.ok) {
-        await ctx.reply(`${t(langOf(user), 'insufficient')}\n${t(langOf(user), 'topupHint')}`, {
-          parse_mode: 'HTML',
-          reply_markup: keyboard([[button('💰 Isi Saldo', 'bal:menu')], [button('◀️ Kembali', `svc:${order.service_id}`)]]).reply_markup,
+        await respondText(ctx, {
+          text: `${t(langOf(user), 'insufficient')}\n${t(langOf(user), 'topupHint')}`,
+          keyboard: keyboard([[button('💰 Isi Saldo', 'bal:menu')], [button('◀️ Kembali', `svc:${order.service_id}`)]]),
         });
         return;
       }
@@ -348,10 +348,11 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
     if (parts[1] === 'use') {
       await answerCb(ctx);
       const order = getOrder(Number(parts[2]));
-      if (!order || Number(order.user_id) !== Number(user.id)) return ctx.reply('Order tidak ditemukan.');
+      if (!order || Number(order.user_id) !== Number(user.id)) return respondText(ctx, { text: 'Order tidak ditemukan.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
       session.awaiting = 'voucher';
       session.awaitingVoucherOrderId = order.id;
-      return ctx.reply('🎟️ Ketik kode voucher Anda.');
+      return respondText(ctx, { text: '🎟️ Ketik kode voucher Anda.', keyboard: keyboard([[button('❌ Batal', `svc:${order.service_id}`)]]),
+      });
     }
   }
   return answerCb(ctx);

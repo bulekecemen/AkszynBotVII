@@ -36,8 +36,9 @@ export async function handleConnectionAdmin(ctx, session, rest) {
   if (action === 'public_url') {
     await answerCb(ctx);
     session.admin = { action: 'conn:public_url' };
-    return ctx.reply('Kirim URL publik server, contoh: <code>https://toko.example.com</code>', {
-      parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:conn' }]] },
+    return respondText(ctx, {
+      text: 'Kirim URL publik server, contoh: <code>https://toko.example.com</code>',
+      keyboard: { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:conn' }]] } },
     });
   }
   if (action === 'reset') {

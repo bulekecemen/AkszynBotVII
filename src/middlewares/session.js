@@ -6,6 +6,8 @@ function fresh() {
     flow: null,
     awaiting: null,
     filters: {},
+    history: [],
+    currentList: null,
     lastList: null,
     search: null,
     topupId: null,

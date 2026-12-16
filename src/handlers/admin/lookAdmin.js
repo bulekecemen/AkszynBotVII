@@ -60,7 +60,10 @@ export async function handleLookAdmin(ctx, session, rest) {
     await answerCb(ctx);
     session.admin = { action: `look:${action}` };
     const rows = action === 'menu_photo' ? [[{ text: '🗑️ Hapus Foto Menu', callback_data: 'adm:look:menu_photo_clear' }], [{ text: '❌ Batal', callback_data: 'adm:look' }]] : undefined;
-    return ctx.reply(PROMPTS[action], { parse_mode: 'HTML', ...(rows ? { reply_markup: { inline_keyboard: rows } } : {}) });
+    return respondText(ctx, {
+      text: PROMPTS[action],
+      keyboard: rows ? { reply_markup: { inline_keyboard: rows } } : undefined,
+    });
   }
   return answerCb(ctx);
 }

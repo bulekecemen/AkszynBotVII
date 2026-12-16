@@ -84,7 +84,7 @@ export async function handleUsersAdmin(ctx, session, rest) {
   if (action === 'find') {
     await answerCb(ctx);
     session.admin = { action: 'usr:find' };
-    return ctx.reply('🔍 Kirim userId / @username / Telegram ID yang dicari.', { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:usr' }]] } });
+    return respondText(ctx, { text: '🔍 Kirim userId / @username / Telegram ID yang dicari.', keyboard: { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:usr' }]] } } });
   }
   if (action === 'add') {
     await answerCb(ctx);
@@ -93,7 +93,7 @@ export async function handleUsersAdmin(ctx, session, rest) {
   if (action === 'tx') {
     await answerCb(ctx);
     session.admin = { action: 'usr:tx' };
-    return ctx.reply('📄 Kirim userId / @username untuk melihat 10 mutasi terakhir.', { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:usr' }]] } });
+    return respondText(ctx, { text: '📄 Kirim userId / @username untuk melihat 10 mutasi terakhir.', keyboard: { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:usr' }]] } } });
   }
   if (action === 'list') {
     await answerCb(ctx);

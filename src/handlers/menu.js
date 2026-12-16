@@ -9,7 +9,7 @@ import { userOrders } from '../services/orders.js';
 import { escapeHtml, formatDateShort, formatUptime, rupiah, truncate } from '../ui/format.js';
 import { langOf, menuHeading, t } from '../ui/messages.js';
 import { mainMenuKeyboard } from '../keyboards/mainMenu.js';
-import { respondPhoto, respondRich, respondText } from '../ui/respond.js';
+import { respondRich } from '../ui/respond.js';
 
 export function memberLines(user) {
   const orders = userOrders(user.id, 500);
@@ -21,14 +21,14 @@ export function memberLines(user) {
     ? `<a href="tg://user?id=${user.telegram_id}">@${escapeHtml(user.username)}</a>`
     : escapeHtml(name);
   return [
-    { icon: '👥', label: 'Member', value: memberCell, raw: true },
-    { icon: '🆔', label: 'User ID', value: String(user.telegram_id) },
-    { icon: '🧾', label: 'Total Pesanan', value: String(orders.filter((o) => o.status !== 'draft').length) },
-    { icon: '💸', label: 'Total Transaksi', value: rupiah(totalSpend) },
-    { icon: '📅', label: 'Bergabung', value: formatDateShort(user.created_at) },
-    { icon: '💰', label: 'Total Pendapatan Bot', value: rupiah(botRevenue) },
-    { icon: '👥', label: 'Total Member', value: String(countUsers()) },
-    { icon: '⏱️', label: 'Runtime', value: formatUptime(process.uptime()) },
+    { icon: '👥', label: 'Member', value: memberCell, plain: name, raw: true },
+    { icon: '🆔', label: 'User ID', value: String(user.telegram_id), plain: String(user.telegram_id) },
+    { icon: '🧾', label: 'Total Pesanan', value: String(orders.filter((o) => o.status !== 'draft').length), plain: String(orders.filter((o) => o.status !== 'draft').length) },
+    { icon: '💸', label: 'Total Transaksi', value: rupiah(totalSpend), plain: rupiah(totalSpend) },
+    { icon: '📅', label: 'Bergabung', value: formatDateShort(user.created_at), plain: formatDateShort(user.created_at) },
+    { icon: '💰', label: 'Total Pendapatan Bot', value: rupiah(botRevenue), plain: rupiah(botRevenue) },
+    { icon: '👥', label: 'Total Member', value: String(countUsers()), plain: String(countUsers()) },
+    { icon: '⏱️', label: 'Runtime', value: formatUptime(process.uptime()), plain: formatUptime(process.uptime()) },
   ];
 }
 
@@ -41,24 +41,39 @@ export function memberBlock(user) {
   ].join('\n');
 }
 
+/** Tabel teks (fallback bila server/klien menolak rich message). */
+export function memberTableBlock(user) {
+  const rows = memberLines(user).map((row) => [`${row.icon} ${row.label}`, row.plain]);
+  const width = Math.max(...rows.map((r) => r[0].length), 4) + 2;
+  const line = (a, b) => `${a}${' '.repeat(Math.max(1, width - a.length))}│ ${b}`;
+  const detailWidth = Math.min(34, Math.max(...rows.map((r) => r[1].length), 6));
+  const table = [
+    line('Info', 'Detail'),
+    `${'─'.repeat(width)}┼${'─'.repeat(detailWidth + 1)}`,
+    ...rows.map(([a, b]) => line(a, b)),
+  ].join('\n');
+  return ['📊 <b>Info Member</b>', `<pre>${escapeHtml(table)}</pre>`].join('\n');
+}
+
 /** HTML rich message: tabel Info/Detail dalam bagian lipat. */
 export function buildMainMenuRich({ user, banner, lang, maintenance }) {
   const rows = memberLines(user)
     .map((row) => {
       const value = row.raw ? row.value : escapeHtml(row.value);
-      return `<tr><td>${row.icon} ${escapeHtml(row.label)}</td><td>${value}</td></tr>`;
+      return `<tr><td align="left" valign="middle">${row.icon} ${escapeHtml(row.label)}</td><td align="left" valign="middle">${value}</td></tr>`;
     })
     .join('');
   const parts = [];
   const head = menuHeading(banner.storeName, lang).replace(/<\/?[^>]+>/g, '');
   parts.push(`<p><b>${escapeHtml(head.split('\n')[0])}</b>\n${escapeHtml(head.split('\n').slice(1).join(' '))}</p>`);
+  if (banner.photo && /^https?:\/\//i.test(banner.photo)) parts.push(`<img src="${escapeHtml(banner.photo)}"/>`);
   if (banner.text) parts.push(`<p>📝 ${escapeHtml(banner.text)}</p>`);
   if (maintenance) parts.push(`<p>🚧 <b>${escapeHtml(t(lang, 'maintenance'))}</b></p>`);
   if (banner.announcement) parts.push(`<p>📢 ${escapeHtml(banner.announcement)}</p>`);
   parts.push([
     '<details open><summary>📊 Tap untuk melihat Info Member</summary>',
     '<table bordered striped>',
-    '<tr><th>Info</th><th>Detail</th></tr>',
+    '<tr><th align="left" valign="middle">Info</th><th align="left" valign="middle">Detail</th></tr>',
     rows,
     '</table>',
     '</details>',
@@ -83,6 +98,13 @@ export async function showMainMenu(ctx) {
   const admin = isAdmin(ctx.from?.id ?? ctx.chat?.id);
   const maintenance = isMaintenance();
 
+  // Menu utama adalah akar navigasi: kosongkan riwayat Kembali.
+  if (session) {
+    session.history = [];
+    session.currentList = null;
+    session.lastList = null;
+  }
+
   // Hitung ulang kategori secara langsung dari DB.
   const totalActive = getDb().prepare('SELECT COUNT(*) AS n FROM services WHERE active = 1').get().n;
   const catCounts = { ...counts(), semua: totalActive };
@@ -93,16 +115,12 @@ export async function showMainMenu(ctx) {
   if (banner.text) lines.push(`📝 ${escapeHtml(banner.text)}`);
   if (maintenance) lines.push('', `🚧 <b>${escapeHtml(t(lang, 'maintenance'))}</b>`);
   if (banner.announcement) lines.push('', `📢 ${escapeHtml(banner.announcement)}`);
-  lines.push('', memberBlock(user));
+  lines.push('', memberTableBlock(user));
   if (banner.about) lines.push('', `📄 <b>Tentang ${escapeHtml(banner.storeName)}</b>`, `<blockquote>${escapeHtml(banner.about)}</blockquote>`);
   if (banner.supportContact) lines.push(`☎️ Bantuan: ${escapeHtml(banner.supportContact)}`);
   lines.push('', escapeHtml(t(lang, 'chooseCategory')));
 
   const text = truncate(lines.join('\n'), 4000);
 
-  if (banner.photo) {
-    if (text.length <= 1000) return respondPhoto(ctx, banner.photo, text, kb);
-    await ctx.replyWithPhoto(banner.photo).catch(() => {});
-  }
   return respondRich(ctx, { html: richHtml, fallbackText: text, keyboard: kb });
 }

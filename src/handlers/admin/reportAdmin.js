@@ -102,7 +102,7 @@ export async function handleReportAdmin(ctx, session, rest) {
         { caption: '📤 Ekspor order 30 hari terakhir (CSV).' },
       );
     } catch (err) {
-      return ctx.reply(`❌ Gagal mengirim CSV: ${escapeHtml(err.message)}`);
+      return respondText(ctx, { text: `❌ Gagal mengirim CSV: ${escapeHtml(err.message)}`, keyboard: reportAdminKeyboard({ owner }) });
     }
     return answerCb(ctx);
   }

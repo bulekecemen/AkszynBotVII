@@ -25,10 +25,10 @@ export async function handleBroadcastAdmin(ctx, session, rest) {
     await answerCb(ctx);
     session.admin = { action: 'bcast', target: action };
     const count = broadcastTargets(action).length;
-    return ctx.reply(
-      `📢 <b>Broadcast ke: ${TARGET_LABEL[action]}</b>\nTarget: ${count} user\n\nKirim teks pesan broadcast (HTML didukung).`,
-      { parse_mode: 'HTML', reply_markup: keyboard([[button('❌ Batal', 'adm:bcast')]]).reply_markup },
-    );
+    return respondText(ctx, {
+      text: `📢 <b>Broadcast ke: ${TARGET_LABEL[action]}</b>\nTarget: ${count} user\n\nKirim teks pesan broadcast (HTML didukung).`,
+      keyboard: keyboard([[button('❌ Batal', 'adm:bcast')]]),
+    });
   }
   if (action === 'hist') {
     await answerCb(ctx);
@@ -58,7 +58,10 @@ export async function handleBroadcastAdmin(ctx, session, rest) {
     if (!admin?.message) return answerCb(ctx, 'Tidak ada pesan.', true);
     await answerCb(ctx);
     admin.action = 'bcast_sched';
-    return ctx.reply('🗓️ Kirim waktu kirim dengan format <code>YYYY-MM-DD HH:MM</code> (WIB / Asia/Jakarta).', { parse_mode: 'HTML' });
+    return respondText(ctx, {
+      text: '🗓️ Kirim waktu kirim dengan format <code>YYYY-MM-DD HH:MM</code> (WIB / Asia/Jakarta).',
+      keyboard: keyboard([[button('❌ Batal', 'adm:bcast')]]),
+    });
   }
   if (action === 'cancel') {
     session.admin = null;

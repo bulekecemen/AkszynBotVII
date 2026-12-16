@@ -17,6 +17,18 @@ export function itemEmoji(variant) {
   return cat?.emoji || '🛒';
 }
 
+const REGION_NAMES = {
+  indonesia: 'Indonesia',
+  membership: 'Membership',
+  brazil: 'Brazil',
+  filipina: 'Filipina',
+  global: 'Global',
+  malaysia: 'Malaysia',
+  russia: 'Russia',
+  singapore: 'Singapore',
+  turkey: 'Turkey',
+};
+
 /** Nama singkat item game, contoh: "1.045 Diamonds (indonesia)" -> "DIAMOND 1.045". */
 export function shortGameName(variant) {
   const raw = String(variant.name || variant.productName || '').trim();
@@ -33,9 +45,30 @@ export function shortGameName(variant) {
   return source.toUpperCase();
 }
 
-export function itemButton(variant, suffix = '') {
+/** Label unik untuk daftar game: duplikat diberi region/produk, lalu #id. */
+export function gameItemLabels(items = []) {
+  const bases = items.map((v) => shortGameName(v));
+  const counts = new Map();
+  for (const base of bases) counts.set(base, (counts.get(base) || 0) + 1);
+  const labels = new Map();
+  const used = new Set();
+  items.forEach((variant, index) => {
+    const base = bases[index];
+    let label = base;
+    if ((counts.get(base) || 0) > 1) {
+      const hint = REGION_NAMES[variant.region] || variant.region || String(variant.productName || '').trim();
+      if (hint) label = `${base} · ${hint}`;
+    }
+    if (used.has(label)) label = `${base} · #${variant.id}`;
+    used.add(label);
+    labels.set(variant.id, label);
+  });
+  return labels;
+}
+
+export function itemButton(variant, suffix = '', label = '') {
   if (variant.categoryKey === 'game') {
-    return button(truncateButton(`${itemEmoji(variant)} ${shortGameName(variant)}`, 60), `svc:${variant.id}`);
+    return button(truncateButton(`${itemEmoji(variant)} ${label || shortGameName(variant)}`, 60), `svc:${variant.id}`);
   }
   const price = ` — ${rupiah(variant.sellPrice)}${suffix}`;
   const prefix = `${itemEmoji(variant)} `;
@@ -57,7 +90,7 @@ export function chipsKeyboard(catKey, defs, filters, page) {
 
 export function listNavKeyboard(catKey, page, pages) {
   const rows = [];
-  if (page < pages) rows.push([button('➡️', `cat:${catKey}:${page + 1}`)]);
+  if (page < pages) rows.push([button('➡️', `page:${catKey}:${page + 1}`)]);
   rows.push([button('◀️ Kembali', 'nav:back'), button('🔎 Cari', `cari:${catKey}`)]);
   rows.push([button('🏠 Menu Utama', 'm:main')]);
   return rows;
@@ -72,7 +105,8 @@ export function detailKeyboard(variant, { maintenance = false } = {}) {
 }
 
 export function searchResultKeyboard(items, page, pages) {
-  const rows = items.map((v) => [itemButton(v)]);
+  const gameLabels = gameItemLabels(items.filter((v) => v.categoryKey === 'game'));
+  const rows = items.map((v) => [itemButton(v, '', v.categoryKey === 'game' ? gameLabels.get(v.id) : '')]);
   if (page < pages) rows.push([button('➡️', `search:q:${page + 1}`)]);
   rows.push([button('🔎 Cari Lagi', 'cari:semua'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);
