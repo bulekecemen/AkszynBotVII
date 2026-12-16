@@ -1,0 +1,160 @@
+import { config, isAiEnabled } from '../config.js';
+import { getDb } from '../db/index.js';
+import { getBalance } from '../db/balance.js';
+import { listUserOrders } from '../db/orders.js';
+import { listServices } from '../db/catalog.js';
+import { storeSettings } from './settings.js';
+import { matchFaq, listFaq } from './faq.js';
+import { escapeHtml, rupiah, statusLabel, truncate } from '../ui/format.js';
+
+/**
+ * Context yang BOLEH dikirim ke LLM: harga jual, order milik user, saldo,
+ * pengumuman, kontak bantuan, dan FAQ. Modal/profit/deposit/secret TIDAK PERNAH disertakan.
+ */
+export function buildSafeContext(user) {
+  const settings = storeSettings();
+  const services = listServices({ limit: 60 }).map((s) => ({
+    name: `${s.productName ? `${s.productName} — ` : ''}${s.name}`,
+    price: s.sellPrice,
+    category: s.categoryName || s.categoryKey,
+  }));
+  const orders = listUserOrders(user.id, 3).map((o) => ({
+    id: o.id,
+    service: o.service_name,
+    status: o.status,
+    total: o.sell_amount,
+    tanggal: o.created_at,
+  }));
+  const faqs = listFaq(true).map((f) => ({ tanya: f.question, jawab: f.answer }));
+  return {
+    toko: settings.storeName,
+    pengumuman: settings.announcement || undefined,
+    kontak_bantuan: settings.supportContact || undefined,
+    saldo_user: getBalance(user.id),
+    layanan: services,
+    order_terakhir_user: orders,
+    faq: faqs,
+  };
+}
+
+function systemPrompt(user) {
+  const ctx = buildSafeContext(user);
+  return [
+    config.aiSystemPrompt,
+    'Jawab singkat, sopan, dalam Bahasa Indonesia, maksimal 4 kalimat. Jangan pernah menyebut harga modal, profit, deposit, API key, atau data internal.',
+    'Jangan pernah meminta OTP/password. Jangan menjanjikan refund atau mengubah saldo.',
+    'Gunakan hanya data berikut:',
+    JSON.stringify(ctx),
+  ].join('\n');
+}
+
+function otherProviderUrl() {
+  const provider = config.aiProvider;
+  if (provider === 'groq') return { url: 'https://api.groq.com/openai/v1/chat/completions', kind: 'openai', model: config.aiModel || 'llama-3.3-70b-versatile' };
+  if (provider === 'openrouter') return { url: 'https://openrouter.ai/api/v1/chat/completions', kind: 'openai', model: config.aiModel || 'meta-llama/llama-3.3-70b-instruct:free' };
+  if (provider === 'openai') return { url: 'https://api.openai.com/v1/chat/completions', kind: 'openai', model: config.aiModel || 'gpt-4o-mini' };
+  if (provider === 'anthropic') return { url: 'https://api.anthropic.com/v1/messages', kind: 'anthropic', model: config.aiModel || 'claude-3-5-haiku-latest' };
+  return { url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.aiModel || 'gemini-2.0-flash')}:generateContent?key=${encodeURIComponent(config.aiApiKey)}`, kind: 'gemini', model: config.aiModel };
+}
+
+export async function callLlm(user, text, history = []) {
+  const { url, kind, model } = otherProviderUrl();
+  const system = systemPrompt({ ...user, plainText: text });
+  const messages = history.map((h) => ({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content || '').slice(0, 1000) }));
+  messages.push({ role: 'user', content: text });
+  let res;
+  if (kind === 'gemini') {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: system }] },
+        contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+        generationConfig: { temperature: config.aiTemperature, maxOutputTokens: config.aiMaxTokens },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } else if (kind === 'anthropic') {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': config.aiApiKey, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model, system, max_tokens: config.aiMaxTokens, temperature: config.aiTemperature, messages }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } else {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.aiApiKey}` },
+      body: JSON.stringify({ model, temperature: config.aiTemperature, max_tokens: config.aiMaxTokens, messages: [{ role: 'system', content: system }, ...messages] }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  }
+  if (!res.ok) throw new Error(`LLM HTTP ${res.status}`);
+  const json = await res.json();
+  if (kind === 'gemini') return json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '';
+  if (kind === 'anthropic') return json?.content?.map((p) => p.text || '').join('').trim() || '';
+  return json?.choices?.[0]?.message?.content?.trim() || '';
+}
+
+function logAi(userId, role, content, contextRef = null) {
+  const info = getDb()
+    .prepare('INSERT INTO ai_chat_logs (user_id, role, content, context_ref) VALUES (?, ?, ?, ?)')
+    .run(userId, role, String(content).slice(0, 4000), contextRef);
+  return Number(info.lastInsertRowid);
+}
+
+/**
+ * Tanya asisten: pakai LLM bila AI aktif + API key terisi; bila mati/gagal
+ * jatuh ke FAQ keyword (nol biaya).
+ */
+export async function askAssistant(user, text, history = []) {
+  const clean = String(text || '').trim();
+  if (!clean) return { answer: 'Silakan ketik pertanyaan Anda.', source: 'empty', logId: null };
+  if (!isAiEnabled()) {
+    const faq = matchFaq(clean);
+    const answer = faq
+      ? `${escapeHtml(faq.answer)}`
+      : `Maaf, saya belum bisa menjawab pertanyaan itu. Silakan hubungi kontak bantuan di menu utama atau ketik /panduan.`;
+    const logId = logAi(user.id, 'assistant', answer.replace(/<[^>]+>/g, ''), faq ? `faq:${faq.id}` : 'faq:miss');
+    return { answer, source: 'faq', logId };
+  }
+  try {
+    logAi(user.id, 'user', clean, 'ai');
+    const reply = await callLlm(user, clean, history);
+    if (!reply) throw new Error('jawaban kosong');
+    const safe = truncate(escapeHtml(reply), 3500);
+    const logId = logAi(user.id, 'assistant', reply, `${config.aiProvider}:${config.aiModel}`);
+    return { answer: safe, source: 'ai', logId };
+  } catch (err) {
+    console.warn('[assistant] LLM gagal, fallback FAQ:', err.message);
+    const faq = matchFaq(clean);
+    const answer = faq
+      ? `${escapeHtml(faq.answer)}`
+      : 'Maaf, asisten sedang tidak tersedia. Silakan hubungi kontak bantuan di menu utama.';
+    const logId = logAi(user.id, 'assistant', answer.replace(/<[^>]+>/g, ''), faq ? `fallback-faq:${faq.id}` : 'fallback-miss');
+    return { answer, source: 'faq-fallback', logId };
+  }
+}
+
+export function rateAiLog(logId, rating) {
+  if (!logId) return;
+  getDb().prepare('UPDATE ai_chat_logs SET rating = ? WHERE id = ?').run(rating === 'up' ? 'up' : 'down', Number(logId));
+}
+
+export function aiLogs(limit = 20) {
+  return getDb().prepare('SELECT * FROM ai_chat_logs ORDER BY id DESC LIMIT ?').all(limit);
+}
+
+export function topQuestions(limit = 5) {
+  return getDb()
+    .prepare("SELECT content, COUNT(*) AS n FROM ai_chat_logs WHERE role = 'user' GROUP BY lower(content) ORDER BY n DESC LIMIT ?")
+    .all(limit);
+}
+
+export function unansweredQuestions(limit = 5) {
+  return getDb()
+    .prepare("SELECT content, created_at FROM ai_chat_logs WHERE role = 'assistant' AND context_ref LIKE '%miss%' ORDER BY id DESC LIMIT ?")
+    .all(limit);
+}
+
+export { rupiah, statusLabel };

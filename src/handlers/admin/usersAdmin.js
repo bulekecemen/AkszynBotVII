@@ -1,0 +1,155 @@
+import { getDb } from '../../db/index.js';
+import { countUsers, findUser, listUsers } from '../../db/users.js';
+import { listTransactions } from '../../db/balance.js';
+import { failedOrders, getOrder } from '../../db/orders.js';
+import { pendingTopups } from '../../services/topup.js';
+import { orderDetailText } from '../../services/receipt.js';
+import { usersAdminKeyboard } from '../../keyboards/admin.js';
+import { promptAdminBalance, handleAdminBalanceText, handleAddSaldoCommand } from '../../scenes/adminBalance.js';
+import { button, keyboard } from '../../keyboards/mainMenu.js';
+import { isAdmin } from '../../config.js';
+import { answerCb, respondText } from '../../ui/respond.js';
+import { escapeHtml, formatDate, rupiah, statusLabel, truncate } from '../../ui/format.js';
+
+function usersText() {
+  const pending = pendingTopups().length;
+  const failed = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'failed'").get().n;
+  return [
+    '👥 <b>Pengguna & Saldo</b>',
+    `<blockquote>Total user: ${countUsers()}\nAntrean isi saldo manual: ${pending}\nAntrean order gagal: ${failed}</blockquote>Pilih menu di bawah.`,
+  ].join('\n');
+}
+
+export async function viewUsersAdmin(ctx) {
+  const pending = pendingTopups().length;
+  const failed = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'failed'").get().n;
+  return respondText(ctx, { text: usersText(), keyboard: usersAdminKeyboard({ pendingTopups: pending, failedOrders: failed }) });
+}
+
+async function showPendingTopups(ctx) {
+  const rows = pendingTopups();
+  const lines = ['🕓 <b>Antrean Isi Saldo Manual</b>'];
+  const kb = [];
+  if (!rows.length) {
+    lines.push('<blockquote>Tidak ada antrean isi saldo.</blockquote>');
+  } else {
+    for (const row of rows.slice(0, 5)) {
+      lines.push(
+        `<blockquote>Topup #${row.id} · ${escapeHtml(row.first_name || '-')} (@${escapeHtml(row.username || '-')})\nNominal: ${rupiah(row.amount)} → transfer ${rupiah(row.unique_amount)}\nBukti: ${row.proof_file_id ? 'ada' : 'belum ada'} · ${formatDate(row.created_at)}</blockquote>`,
+      );
+    }
+    for (const row of rows.slice(0, 5)) {
+      kb.push([
+        button(`✅ Konfirmasi #${row.id}`, `adm:tp:ok:${row.id}`),
+        button(`❌ Tolak #${row.id}`, `adm:tp:no:${row.id}`),
+      ]);
+      if (row.proof_file_id) {
+        try {
+          await ctx.telegram.sendPhoto(ctx.chat.id, row.proof_file_id, {
+            caption: `📎 Bukti transfer topup #${row.id} · ${escapeHtml(row.first_name || '')} · ${rupiah(row.unique_amount)}`,
+            parse_mode: 'HTML',
+          });
+        } catch {
+          /* file bukti tidak bisa dikirim */
+        }
+      }
+    }
+  }
+  kb.push([button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]);
+  return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard(kb) });
+}
+
+async function showFailedOrders(ctx) {
+  const rows = failedOrders(5);
+  const lines = ['⚠️ <b>Antrean Order Gagal</b>'];
+  const kb = [];
+  if (!rows.length) lines.push('<blockquote>Tidak ada order gagal.</blockquote>');
+  for (const order of rows) {
+    lines.push(
+      `<blockquote>#${order.id} · ${escapeHtml(order.service_name || '')}\nTujuan: ${escapeHtml(order.destination || '-')}\nJual: ${rupiah(order.sell_amount)} · Modal: ${rupiah(order.cost_amount)}\nAlasan: ${escapeHtml(order.error || '-')}</blockquote>`,
+    );
+    kb.push([button(`💼 Mutasi #${order.id}`, `adm:ord:balance:${order.id}`), button(`🔁 Retry #${order.id}`, `adm:ord:retry:${order.id}`)]);
+    kb.push([button(`📄 Detail #${order.id}`, `adm:ord:view:${order.id}`), button(`❌ Tutup #${order.id}`, `adm:ord:close:${order.id}`)]);
+  }
+  kb.push([button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]);
+  return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard(kb) });
+}
+
+export async function handleUsersAdmin(ctx, session, rest) {
+  const action = rest[0];
+  if (!action) {
+    await answerCb(ctx);
+    return viewUsersAdmin(ctx);
+  }
+  if (action === 'find') {
+    await answerCb(ctx);
+    session.admin = { action: 'usr:find' };
+    return ctx.reply('🔍 Kirim userId / @username / Telegram ID yang dicari.', { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:usr' }]] } });
+  }
+  if (action === 'add') {
+    await answerCb(ctx);
+    return promptAdminBalance(ctx, session);
+  }
+  if (action === 'tx') {
+    await answerCb(ctx);
+    session.admin = { action: 'usr:tx' };
+    return ctx.reply('📄 Kirim userId / @username untuk melihat 10 mutasi terakhir.', { reply_markup: { inline_keyboard: [[{ text: '❌ Batal', callback_data: 'adm:usr' }]] } });
+  }
+  if (action === 'list') {
+    await answerCb(ctx);
+    const users = listUsers({ limit: 10 });
+    const lines = ['📋 <b>10 User Terbaru</b>', `<blockquote>${users.map((u) => `${escapeHtml(u.username ? `@${u.username}` : u.first_name || '-')} · <code>${u.telegram_id}</code> · saldo ${rupiah(u.balance)}`).join('\n') || 'Belum ada user.'}</blockquote>`];
+    return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard([[button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]) });
+  }
+  if (action === 'topups') {
+    await answerCb(ctx);
+    return showPendingTopups(ctx);
+  }
+  if (action === 'failed') {
+    await answerCb(ctx);
+    return showFailedOrders(ctx);
+  }
+  return answerCb(ctx);
+}
+
+export async function handleUsersAdminText(ctx, session, admin, text) {
+  if (admin.action === 'balance') return handleAdminBalanceText(ctx, session, text);
+  if (admin.action === 'usr:find') {
+    session.admin = null;
+    const user = findUser(text);
+    if (!user) return ctx.reply('User tidak ditemukan.');
+    const total = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE user_id = ?").get(user.id).n;
+    return respondText(ctx, {
+      text: `👤 <b>${escapeHtml(user.first_name || '-')}</b> ${user.username ? `(@${escapeHtml(user.username)})` : ''}\n<blockquote>Telegram ID: <code>${user.telegram_id}</code>\nUser ID: <code>${user.id}</code>\nSaldo: ${rupiah(user.balance)}\nTotal order: ${total}\nBergabung: ${formatDate(user.created_at)}\nVerified: ${user.verified_at ? 'ya' : 'belum'}</blockquote>`,
+      keyboard: keyboard([
+        [button('📄 Mutasi', `adm:usr:txq:${user.telegram_id}`), button('◀️ Kembali', 'adm:usr')],
+        [button('🏠 Menu Utama', 'm:main')],
+      ]),
+    });
+  }
+  if (admin.action === 'usr:tx' || admin.action === 'usr:txq') {
+    session.admin = null;
+    const user = findUser(text);
+    if (!user) return ctx.reply('User tidak ditemukan.');
+    const txs = listTransactions(user.id, 10);
+    const lines = ['💸 <b>Mutasi Saldo</b>', `<blockquote>${user.username ? `@${escapeHtml(user.username)}` : escapeHtml(user.first_name || '-')} · <code>${user.telegram_id}</code>\nSaldo: ${rupiah(user.balance)}</blockquote>`];
+    lines.push(`<blockquote>${txs.map((tx) => `${tx.amount >= 0 ? '+' : '-'}${rupiah(Math.abs(tx.amount))} · ${escapeHtml(tx.type)} · ${formatDate(tx.created_at)}${tx.note ? `\n   ${escapeHtml(tx.note)}` : ''}`).join('\n') || 'Belum ada mutasi.'}</blockquote>`);
+    return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard([[button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]) });
+  }
+  return false;
+}
+
+export function registerAdminCommands(bot) {
+  bot.command('addsaldo', (ctx) => {
+    if (!isAdmin(ctx.from?.id)) return ctx.reply('⛔ Perintah ini khusus admin toko.');
+    return handleAddSaldoCommand(ctx);
+  });
+  bot.command('admin', (ctx) => {
+    if (!isAdmin(ctx.from?.id)) return ctx.reply('⛔ Perintah ini khusus admin toko.');
+    return ctx.reply('Buka panel admin dari menu utama atau tekan tombol di bawah.', {
+      reply_markup: { inline_keyboard: [[{ text: '⚙️ Panel Admin', callback_data: 'adm:home' }]] },
+    });
+  });
+}
+
+export { orderDetailText, getOrder, statusLabel };

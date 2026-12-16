@@ -1,0 +1,96 @@
+import { CATEGORIES, CATEGORY_MAP, activeFiltersText, defaultFilters, pageOf } from '../services/catalog.js';
+import { getServiceRow, rowToVariant } from '../db/catalog.js';
+import { serviceAvailable, serviceDisplayName } from '../services/orders.js';
+import { isMaintenance } from '../services/settings.js';
+import { chipsKeyboard, detailKeyboard, itemButton, itemEmoji, listNavKeyboard } from '../keyboards/catalog.js';
+import { button, keyboard } from '../keyboards/mainMenu.js';
+import { answerCb, respondText } from '../ui/respond.js';
+import { escapeHtml, rupiah, truncate } from '../ui/format.js';
+import { t, langOf } from '../ui/messages.js';
+import { startBuy } from '../scenes/buyWizard.js';
+import { promptSearch } from './search.js';
+
+export async function showCategory(ctx, session, catKey, page = 1) {
+  if (!CATEGORY_MAP.has(catKey)) catKey = 'semua';
+  const filters = defaultFilters(catKey, session.filters[catKey] || {});
+  session.filters[catKey] = filters;
+  const result = pageOf(catKey, filters, page, '');
+  const category = CATEGORY_MAP.get(catKey);
+  const lines = [
+    `<b>${escapeHtml(category.title)}</b> — ${escapeHtml(category.hint)}`,
+    `<blockquote>Total: ${result.total} layanan\nHalaman ${result.page} / ${result.pages}${isMaintenance() ? '\n🚧 Maintenance: pembelian sementara nonaktif' : ''}</blockquote>`,
+  ];
+  const filterText = activeFiltersText(catKey, filters, result.rows);
+  if (filterText) lines.push(`Filter: ${escapeHtml(filterText)}`);
+
+  const rows = [];
+  if (!result.items.length) rows.push([button('🔎 Cari', `cari:${catKey}`)]);
+  rows.push(...chipsKeyboard(catKey, result.defs, filters, result.page));
+  rows.push(...result.items.map((v) => [itemButton(v)]));
+  rows.push(...listNavKeyboard(catKey, result.page, result.pages));
+  session.lastList = { catKey, page: result.page };
+  return respondText(ctx, { text: truncate(lines.join('\n'), 3800), keyboard: keyboard(rows) });
+}
+
+export async function showService(ctx, user, serviceId) {
+  const row = getServiceRow(serviceId);
+  if (!row) return answerCb(ctx, t(langOf(user), 'notFound'), true);
+  const variant = rowToVariant(row);
+  const available = serviceAvailable(row) && !isMaintenance();
+  const badge = variant.orderProcess === 'manual'
+    ? '🛠️ Diproses Admin'
+    : variant.orderProcess === 'smm'
+      ? '📈 Proses Bertahap'
+      : variant.orderProcess === 'vip'
+        ? '🛠️ Konfirmasi Admin'
+        : '⚡ Pengiriman Instan';
+  const estimasi = variant.orderProcess === 'smm'
+    ? 'Proses bertahap sesuai kecepatan layanan'
+    : variant.orderProcess === 'manual'
+      ? 'Diproses admin, estimasi 5–30 menit'
+      : 'Instan / otomatis';
+  const lines = [
+    `🛍️ <b>${escapeHtml(variant.name)}</b>`,
+    `<blockquote>Layanan: ${escapeHtml(serviceDisplayName(variant))}\nHarga Jual: <b>${rupiah(variant.sellPrice)}</b>\nSatuan: ${escapeHtml(variant.unit || 'item')}\nMin/Maks: ${variant.minQty} – ${variant.maxQty}\nEstimasi: ${escapeHtml(estimasi)}\nStatus: ${available ? '● Tersedia' : '⛔ Tidak tersedia'}</blockquote>`,
+  ];
+  if (variant.providerMeta?.openDenom) {
+    lines.push(`Nominal: ${rupiah(variant.providerMeta.minQty || 0)} – ${rupiah(variant.providerMeta.maxQty || 0)}${variant.providerMeta.qtyLabel ? ` · ${escapeHtml(variant.providerMeta.qtyLabel)}` : ''}`);
+  }
+  if (variant.description) lines.push('', escapeHtml(String(variant.description).slice(0, 400)));
+  if (!available) lines.push('', '⛔ Layanan sedang tidak tersedia. Coba lagi nanti atau pilih layanan lain.');
+  return respondText(ctx, { text: truncate(lines.join('\n'), 3800), keyboard: detailKeyboard(variant, { maintenance: !available }) });
+}
+
+export async function handleCatalogCallback(ctx, session, user, parts, ns) {
+  if (ns === 'cat') {
+    await answerCb(ctx);
+    return showCategory(ctx, session, parts[1], Number(parts[2]) || 1);
+  }
+  if (ns === 'f') {
+    const [, catKey, key, value, , page] = parts;
+    await answerCb(ctx);
+    const next = { ...(session.filters[catKey] || {}), [key]: value };
+    const primary = catKey === 'game' ? 'game' : catKey === 'digital' ? 'jenis' : 'produk';
+    if (key === primary) {
+      for (const k of Object.keys(next)) if (k !== key) next[k] = 'all';
+    }
+    session.filters[catKey] = next;
+    return showCategory(ctx, session, catKey, Number(page) || 1);
+  }
+  if (ns === 'svc') {
+    await answerCb(ctx);
+    return showService(ctx, user, Number(parts[1]));
+  }
+  if (ns === 'nav') {
+    await answerCb(ctx);
+    if (session.lastList) return showCategory(ctx, session, session.lastList.catKey, session.lastList.page);
+    return showCategory(ctx, session, 'semua', 1);
+  }
+  if (ns === 'cari') {
+    await answerCb(ctx);
+    return promptSearch(ctx, session, parts[1] || 'semua');
+  }
+  return answerCb(ctx);
+}
+
+export { itemEmoji, startBuy, CATEGORIES, getServiceRow, rowToVariant };

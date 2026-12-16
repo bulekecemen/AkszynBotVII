@@ -1,0 +1,233 @@
+import { config } from '../config.js';
+import { getSetting } from '../db/settings.js';
+import { getBalance, listTransactions } from '../db/balance.js';
+import { getUserById } from '../db/users.js';
+import {
+  attachTopupProof,
+  createManualTopup,
+  getTopup,
+  listUserTopups,
+  markTopupTransfer,
+  updateTopup,
+} from '../services/topup.js';
+import { createTopupInvoice, isQrisActive } from '../services/gateway/qris.js';
+import { api } from '../api/client.js';
+import { balanceMenuKeyboard, topupAmountKeyboard, topupPayKeyboard } from '../keyboards/order.js';
+import { button, keyboard } from '../keyboards/mainMenu.js';
+import { answerCb, respondText } from '../ui/respond.js';
+import { escapeHtml, formatDate, minutesLeft, paymentMethodLabel, rupiah, statusLabel } from '../ui/format.js';
+import { t, langOf } from '../ui/messages.js';
+
+const TYPE_LABEL = {
+  topup: 'Isi saldo',
+  topup_manual: 'Isi saldo manual',
+  topup_auto: 'Isi saldo otomatis',
+  deduct: 'Bayar order',
+  admin_add: 'Tambah admin',
+  admin_reduce: 'Kurangi admin',
+  refund_balance: 'Mutasi order gagal',
+  refund_manual: 'Refund manual',
+  bonus: 'Bonus',
+  referral_commission: 'Komisi referral',
+  voucher_credit: 'Kredit voucher',
+};
+
+export function saldoText(user) {
+  const balance = getBalance(user.id);
+  const txs = listTransactions(user.id, 5);
+  const lines = [
+    `💰 <b>${t(langOf(user), 'balance')}</b>`,
+    `<blockquote>Saldo: <b>${rupiah(balance)}</b></blockquote>`,
+  ];
+  if (txs.length) {
+    const rows = txs.map((tx) => {
+      const sign = tx.amount >= 0 ? '+' : '-';
+      return `${TYPE_LABEL[tx.type] || tx.type}: ${sign}${rupiah(Math.abs(tx.amount))} · ${formatDate(tx.created_at)}`;
+    });
+    lines.push('🧾 <b>5 Mutasi Terakhir</b>', `<blockquote>${rows.join('\n')}</blockquote>`);
+  } else {
+    lines.push('Belum ada mutasi saldo.');
+  }
+  if (config.topupBonusEnabled) {
+    lines.push('🎁 Bonus isi saldo aktif untuk nominal tertentu.');
+  }
+  return lines.join('\n');
+}
+
+export async function showBalance(ctx, user) {
+  return respondText(ctx, { text: saldoText(user), keyboard: balanceMenuKeyboard({ auto: isQrisActive() }) });
+}
+
+export function manualTopupText(topup) {
+  const left = minutesLeft(topup.expires_at);
+  return [
+    `➕ <b>Isi Saldo Manual #${topup.id}</b>`,
+    `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTransfer tepat: <b>${rupiah(topup.unique_amount)}</b>\n${escapeHtml(manualInfo())}${left !== null ? `\nBatas waktu: ± ${left} menit` : ''}</blockquote>`,
+    'Nominal unik dipakai untuk mencocokkan bukti transfer Anda. Setelah transfer tekan <b>Saya Sudah Transfer</b> atau kirim <b>Bukti</b>.',
+  ].join('\n');
+}
+
+function manualInfo() {
+  // Info transfer dari .env, bisa diubah admin di Panel -> Tampilan Toko.
+  return getSetting('manual_payment_info', config.manualPaymentInfo) || config.manualPaymentInfo;
+}
+
+export async function handleTopupAmount(ctx, user, rawAmount) {
+  const amount = Number(String(rawAmount).replace(/[^\d]/g, ''));
+  const result = createManualTopup(user, amount);
+  if (!result.ok) {
+    return ctx.reply(`❌ ${escapeHtml(result.reason)}`, {
+      parse_mode: 'HTML',
+      reply_markup: keyboard([[button('✏️ Nominal Lain', 'bal:custom')], [button('◀️ Kembali', 'bal:menu')]]).reply_markup,
+    });
+  }
+  return respondText(ctx, { text: manualTopupText(result.topup), keyboard: topupPayKeyboard(result.topup.id) });
+}
+
+export async function handleBalanceCallback(ctx, session, user, parts) {
+  const action = parts[1];
+  if (!action || action === 'menu') {
+    await answerCb(ctx);
+    return showBalance(ctx, user);
+  }
+  if (action === 'manual') {
+    await answerCb(ctx);
+    return respondText(ctx, {
+      text: `➕ <b>Isi Saldo Manual</b>\n<blockquote>Minimal ${rupiah(config.topupMin)}\nMaksimal ${rupiah(config.topupMax)}</blockquote>Pilih nominal atau ketik nominal lain.`,
+      keyboard: topupAmountKeyboard(),
+    });
+  }
+  if (action === 'amt') {
+    await answerCb(ctx);
+    return handleTopupAmount(ctx, user, parts[2]);
+  }
+  if (action === 'custom') {
+    await answerCb(ctx);
+    session.awaiting = 'topup_amount';
+    return respondText(ctx, {
+      text: `✏️ Ketik nominal isi saldo (angka bulat rupiah).\nMinimal ${rupiah(config.topupMin)}, maksimal ${rupiah(config.topupMax)}.`,
+      keyboard: keyboard([[button('❌ Batal', 'bal:menu')]]),
+    });
+  }
+  if (action === 'auto') {
+    await answerCb(ctx, 'Membuat tagihan QRIS...');
+    if (!isQrisActive()) return answerCb(ctx, 'Isi saldo otomatis nonaktif.', true);
+    session.awaiting = 'topup_auto_amount';
+    return respondText(ctx, {
+      text: `⚡ <b>Isi Saldo Otomatis (QRIS)</b>\nKetik nominal yang ingin diisi, lalu bot membuat tagihan QRIS.`,
+      keyboard: keyboard([[button('❌ Batal', 'bal:menu')]]),
+    });
+  }
+  if (action === 'sent') {
+    const topup = getTopup(Number(parts[2]));
+    if (!topup) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    await answerCb(ctx, 'Konfirmasi dikirim ke admin.');
+    markTopupTransfer(topup.id);
+    return respondText(ctx, {
+      text: `✅ <b>Konfirmasi terkirim</b>\n<blockquote>Topup #${topup.id}\nTransfer: ${rupiah(topup.unique_amount)}</blockquote>Admin akan memeriksa bukti transfer dan menambahkan saldo Anda.`,
+      keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
+  if (action === 'proof') {
+    const topup = getTopup(Number(parts[2]));
+    if (!topup) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    await answerCb(ctx);
+    session.awaitingProofTopupId = topup.id;
+    return respondText(ctx, {
+      text: `📎 Kirim satu foto bukti transfer untuk topup #${topup.id} (${rupiah(topup.unique_amount)}).`,
+      keyboard: keyboard([[button('❌ Batal', 'bal:menu')]]),
+    });
+  }
+  if (action === 'cancel') {
+    const topup = getTopup(Number(parts[2]));
+    await answerCb(ctx);
+    if (topup && ['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) {
+      updateTopup(topup.id, { status: 'rejected', note: 'Dibatalkan user' });
+    }
+    return respondText(ctx, { text: '❌ Permintaan isi saldo dibatalkan.', keyboard: keyboard([[button('💰 Isi Saldo', 'bal:menu')], [button('🏠 Menu Utama', 'm:main')]]) });
+  }
+  if (action === 'check') {
+    const topup = getTopup(Number(parts[2]));
+    if (!topup) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    await answerCb(ctx, 'Mengecek status...');
+    if (!['paid', 'confirmed'].includes(topup.status) && topup.invoice_ref) {
+      try {
+        const res = await api.trxDetail(topup.invoice_ref);
+        const status = String(res?.data?.status || '').toLowerCase();
+        if (['paid', 'completed', 'success', 'settled'].includes(status)) {
+          const { creditAutoTopup } = await import('../services/topup.js');
+          creditAutoTopup(topup.invoice_ref, topup.amount, 'Cek status QRIS');
+        }
+      } catch {
+        /* status belum bisa dicek */
+      }
+    }
+    return showBalance(ctx, user);
+  }
+  if (action === 'tx') {
+    await answerCb(ctx);
+    const txs = listTransactions(user.id, 15);
+    const rows = txs.map((tx) => {
+      const sign = tx.amount >= 0 ? '+' : '-';
+      return `${sign}${rupiah(Math.abs(tx.amount))} · ${TYPE_LABEL[tx.type] || tx.type} · ${formatDate(tx.created_at)}${tx.note ? `\n   ${escapeHtml(tx.note)}` : ''}`;
+    });
+    const topups = listUserTopups(user.id, 5);
+    const topupRows = topups.map((tp) => `#${tp.id} ${rupiah(tp.amount)} · ${statusLabel(tp.status)} · ${paymentMethodLabel(tp.method)}`);
+    return respondText(ctx, {
+      text: [
+        '🧾 <b>Mutasi Saldo</b>',
+        `<blockquote>${rows.length ? rows.join('\n') : 'Belum ada mutasi.'}</blockquote>`,
+        topupRows.length ? `➕ <b>Riwayat Isi Saldo</b>\n<blockquote>${topupRows.join('\n')}</blockquote>` : '',
+      ].filter(Boolean).join('\n'),
+      keyboard: keyboard([[button('◀️ Kembali', 'bal:menu')], [button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
+  return answerCb(ctx);
+}
+
+export async function handleTopupText(ctx, session, user, text) {
+  const mode = session.awaiting;
+  session.awaiting = null;
+  if (mode === 'topup_amount') return handleTopupAmount(ctx, user, text);
+  if (mode === 'topup_auto_amount') {
+    const amount = Number(String(text).replace(/[^\d]/g, ''));
+    const result = await createTopupInvoice(user, amount);
+    if (!result.ok) {
+      return ctx.reply(`❌ ${escapeHtml(result.reason)}`, { parse_mode: 'HTML', reply_markup: keyboard([[button('◀️ Kembali', 'bal:menu')]]).reply_markup });
+    }
+    const topup = result.topup;
+    const lines = [
+      `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
+      `<blockquote>Total bayar: <b>${rupiah(topup.amount)}</b>\nMetode: QRIS\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
+      'Scan QRIS di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.',
+    ].join('\n');
+    const kb = keyboard([
+      [button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)],
+      [button('🏠 Menu Utama', 'm:main')],
+    ]);
+    if (result.qrImage) {
+      try {
+        return ctx.replyWithPhoto(result.qrImage, { caption: lines, parse_mode: 'HTML', ...kb });
+      } catch {
+        /* kirim teks */
+      }
+    }
+    return ctx.reply(lines, { parse_mode: 'HTML', ...kb });
+  }
+  return null;
+}
+
+/** Foto bukti transfer topup. */
+export async function handleTopupPhoto(ctx, session) {
+  if (!session.awaitingProofTopupId) return false;
+  const topup = getTopup(session.awaitingProofTopupId);
+  const fileId = ctx.message?.photo?.[ctx.message.photo.length - 1]?.file_id;
+  if (!topup || !fileId) return false;
+  attachTopupProof(topup.id, fileId);
+  markTopupTransfer(topup.id);
+  session.awaitingProofTopupId = null;
+  await ctx.reply(`✅ Bukti transfer topup #${topup.id} diterima. Admin akan mengonfirmasi saldo Anda.`);
+  return true;
+}
+
+export { getUserById };

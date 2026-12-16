@@ -1,254 +1,733 @@
-import { api, ApiError } from '../api/client.js';
 import { config } from '../config.js';
-import { escapeHtml, formatDate, rupiah, statusLabel, truncate } from '../utils/format.js';
+import { getDb, tx, nowIso } from '../db/index.js';
+import {
+  createOrder,
+  getOrder,
+  getOrderByCode,
+  updateOrder,
+  listUserOrders,
+  unpaidOrders,
+  ordersByStatus,
+} from '../db/orders.js';
+import { getServiceRow, rowToVariant, updateService } from '../db/catalog.js';
+import { getUserById } from '../db/users.js';
+import { creditBalance, debitBalance, getBalance } from '../db/balance.js';
+import { logAdmin } from '../db/adminLog.js';
+import { upsertJob, updateJob } from '../db/provider.js';
+import { commitOrderDeposit, releaseOrderDeposit, reserveForOrder, ensureDepositFresh } from './deposit.js';
+import { reserveDeposit } from '../db/deposit.js';
+import { notifyAdmin, notifyUser } from './notify.js';
+import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail } from './resellerApi.js';
+import { sendReceipt, receiptText } from './receipt.js';
+import { validateVoucher, redeemVoucher } from './voucher.js';
+import { payReferralCommission } from './referral.js';
+import { isMaintenance } from './settings.js';
+import { escapeHtml, paymentMethodLabel, rupiah, truncate } from '../ui/format.js';
 
-export function isPostpaid(variant) {
-  return variant.categoryKey === 'tagihan';
+/* ------------------------------------------------------------------ */
+/* Helper                                                              */
+/* ------------------------------------------------------------------ */
+
+export function newOrderCode() {
+  const rand = Math.random().toString(36).slice(2, 5).toUpperCase();
+  return `ORD-${Date.now().toString(36).toUpperCase()}${rand}`;
 }
 
-export function requiresNote(variant) {
-  if (variant.orderProcess === 'h2h' || variant.orderProcess === 'smm') return true;
-  return variant.requiredFields.some((f) => f.key === 'note' && f.required);
+function uniqueSuffix() {
+  return 1 + Math.floor(Math.random() * 899);
 }
 
-export function fieldLabel(variant, key, fallback) {
-  const field =
-    variant.requiredFields.find((f) => f.key === key) ||
-    variant.validation.fields.find((f) => f.key === key);
-  return field?.label || fallback;
-}
-
-export function quantityOf(variant, data) {
-  if (variant.providerMeta.openDenom) return 1;
-  return Math.max(1, Math.min(100000, Number(data.quantity) || 1));
-}
-
-export function estimatedTotal(variant, data) {
-  return variant.sellPrice * quantityOf(variant, data);
-}
-
-/** Terapkan markup toko ke harga dasar dari provider. */
-export function markupPrice(base) {
-  const price = Number(base) || 0;
-  if (!config.markupPercent) return Math.round(price);
-  return Math.round(price * (1 + config.markupPercent / 100));
-}
-
-function itemQuery(variant, data) {
-  if (variant.providerMeta.openDenom) {
-    return { quantity: 1, provider_qty: Number(data.provider_qty) };
+export function uniqueOrderAmount(base) {
+  const db = getDb();
+  for (let i = 0; i < 30; i += 1) {
+    const value = base + uniqueSuffix();
+    const clash =
+      db.prepare("SELECT 1 FROM orders WHERE unique_amount = ? AND status IN ('awaiting_payment','awaiting_confirmation')").get(value) ||
+      db.prepare("SELECT 1 FROM topups WHERE unique_amount = ? AND status IN ('awaiting_payment','waiting_manual')").get(value);
+    if (!clash) return value;
   }
-  return { quantity: quantityOf(variant, data) };
+  return base + uniqueSuffix();
 }
 
-/**
- * Harga dari respons GET /v1/item, sudah termasuk markup toko.
- * Open denom memakai total yang dihitung provider dari provider_qty.
- */
-export function priceFromItem(item, variant, data) {
-  const qty = variant.providerMeta.openDenom ? 1 : quantityOf(variant, data);
-  const total = Number(item?.total ?? item?.total_price ?? item?.amount);
-  const unit = Number(item?.price ?? item?.sell_price);
-  let base = null;
-  if (Number.isFinite(total) && total > 0) base = total;
-  else if (Number.isFinite(unit) && unit > 0) base = unit * qty;
-  return base === null ? null : markupPrice(base);
+export function serviceDisplayName(service) {
+  const product = (service.productName || '').trim();
+  const name = (service.name || '').trim();
+  if (!product) return name || '-';
+  if (!name) return product;
+  if (name.toLowerCase().includes(product.toLowerCase())) return name;
+  return `${name} — ${product}`;
 }
 
-/**
- * Nominal tagihan yang sebenarnya. Open denom bergantung pada nominal
- * yang diminta pembeli, jadi harga diambil dari provider. Bila harga
- * tidak ada di respons, pakai harga katalog supaya tagihan tetap dibuat.
- */
-export async function orderAmount(variant, data) {
-  if (!variant.providerMeta.openDenom || isPostpaid(variant)) {
-    return estimatedTotal(variant, data);
+export function calcOrderTotals(service, flowData = {}) {
+  const qty = quantityOf(service, flowData);
+  const baseAmount = Math.round((Number(service.sellPrice) || 0) * qty);
+  const costAmount = Math.round((Number(service.costAmount) || 0) * qty);
+  let discount = 0;
+  let voucher = null;
+  if (flowData.voucherCode) {
+    const check = validateVoucher(flowData.voucherCode, baseAmount);
+    if (!check.ok) throw new ApiError(400, 'VOUCHER_INVALID', check.reason);
+    voucher = check.voucher;
+    discount = check.discount;
   }
-
-  const res = await api.item(variant.id, itemQuery(variant, data));
-  const check = res?.data?.purchase_check;
-  if (check && check.purchasable === false) {
-    throw new ApiError(400, check.code || 'PRODUCT_TEMPORARILY_UNAVAILABLE', check.message || 'Tidak dapat dibeli.');
-  }
-  return priceFromItem(res?.data, variant, data) ?? estimatedTotal(variant, data);
+  return { qty, baseAmount, sellAmount: Math.max(1, baseAmount - discount), costAmount, discount, voucher };
 }
 
-export function buildNote(variant, data) {
-  if (variant.orderProcess === 'smm') {
-    return JSON.stringify({
-      target: data.target || '',
-      opt_smm: Array.isArray(data.opt_smm) ? data.opt_smm : [],
-      comment_smm: data.comment_smm || '',
-    });
-  }
-  if (variant.providerMeta.openDenom) {
-    const payload = { target: data.target, provider_qty: Number(data.provider_qty) };
-    if (data.zone_id) payload.zone_id = String(data.zone_id);
-    return JSON.stringify(payload);
-  }
-  if (isPostpaid(variant)) return String(data.target || '');
-  if (data.note) return String(data.note);
-  if (data.target) return String(data.target);
-  return null;
+export function serviceAvailable(serviceRow) {
+  if (!serviceRow || serviceRow.active === 0) return false;
+  const status = String(serviceRow.stock_status || 'ready').toLowerCase();
+  return !['deposit_low', 'removed', 'off', 'inactive', 'sold_out', 'unavailable'].includes(status);
 }
 
-export function newOrderRef(prefix, chatId) {
-  const random = Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `${prefix}-${chatId || '0'}-${Date.now().toString(36).toUpperCase()}${random}`.slice(0, 50);
+/* ------------------------------------------------------------------ */
+/* Pembuatan order & pembayaran user                                   */
+/* ------------------------------------------------------------------ */
+
+export function createOrderForFlow({ user, service, flowData = {}, chatId = null, messageId = null }) {
+  const totals = calcOrderTotals(service, flowData);
+  const order = createOrder({
+    code: newOrderCode(),
+    userId: user.id,
+    serviceId: service.id,
+    serviceName: serviceDisplayName(service),
+    destination: destinationOf(service, flowData),
+    qty: totals.qty,
+    sellAmount: totals.sellAmount,
+    costAmount: totals.costAmount,
+    discountAmount: totals.discount,
+    voucherCode: totals.voucher?.code || null,
+    flowData,
+    status: 'draft',
+    chatId: chatId || user.telegram_id,
+    messageId,
+  });
+  return order;
 }
 
-async function purchaseCheck(variant, data) {
-  // Pascabayar tidak memakai purchase_check; nominal dicek lewat inquiry.
-  if (isPostpaid(variant)) return null;
-
-  const res = await api.item(variant.id, itemQuery(variant, data));
-  const check = res?.data?.purchase_check;
-  if (check && check.purchasable === false) {
-    throw new ApiError(400, check.code || 'PRODUCT_TEMPORARILY_UNAVAILABLE', check.message || 'Tidak dapat dibeli.');
-  }
-  return res;
-}
-
-/**
- * Buat pesanan: purchase_check -> lock stok (auto) -> POST /v1/trx.
- * Error lock dilepas otomatis supaya stok tidak tertahan.
- */
-export async function checkout(variant, data, { chatId, prefix = 'TG', refId = null } = {}) {
-  await purchaseCheck(variant, data);
-
-  let lockToken = null;
-  const quantity = quantityOf(variant, data);
-
-  if (variant.orderProcess === 'auto' && variant.stock !== null && variant.stock > 0) {
-    try {
-      const lockRes = await api.lock({ item_id: variant.id, quantity });
-      lockToken = lockRes?.data?.lock_token || null;
-    } catch (err) {
-      if (err.code !== 'LOCK_NOT_REQUIRED') throw err;
-    }
-  }
-
-  const cart = { item_id: variant.id, quantity };
-  const note = buildNote(variant, data);
-  if (note) cart.note = note;
-  if (data.zone_id) cart.zone_id = String(data.zone_id);
-  if (variant.providerMeta.openDenom) cart.provider_qty = Number(data.provider_qty);
-  if (data.inquiry_token) cart.inquiry_token = data.inquiry_token;
-
-  const body = { ref_id: refId || newOrderRef(prefix, chatId), carts: [cart] };
-  if (lockToken) body.lock_token = lockToken;
-
+/** Bayar dengan saldo user: cek + potong saldo atomik dalam satu transaksi DB. */
+export async function payOrderWithBalance(orderId, user) {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (order.status !== 'draft' && order.status !== 'awaiting_payment') return { ok: false, reason: 'Order sudah diproses.' };
   try {
-    const res = await api.trxCreate(body);
-    return { res, refId: body.ref_id };
+    tx(() => {
+      debitBalance(user.id, order.sell_amount, 'deduct', { orderId: order.code, note: `Pembayaran order ${order.code}` });
+      updateOrder(order.id, {
+        payment_method: 'balance',
+        status: 'awaiting_provider',
+        paid_at: nowIso(),
+        unique_amount: null,
+      });
+    });
   } catch (err) {
-    if (lockToken) {
-      api.unlock(lockToken).catch(() => {});
-    }
+    if (err.message === 'SALDO_TIDAK_CUKUP') return { ok: false, reason: 'Saldo tidak cukup.' };
+    throw err;
+  }
+  await processOrder(order.id);
+  return { ok: true, order: getOrder(order.id) };
+}
+
+/** Buat order transfer manual dengan nominal unik. */
+export function startManualPayment(orderId, { method = 'manual', chatId = null, messageId = null } = {}) {
+  const order = getOrder(orderId);
+  if (!order) return null;
+  const updated = updateOrder(order.id, {
+    payment_method: method,
+    status: 'awaiting_payment',
+    unique_amount: uniqueOrderAmount(order.sell_amount),
+    ...(chatId ? { chat_id: chatId } : {}),
+    ...(messageId ? { message_id: messageId } : {}),
+  });
+  return updated;
+}
+
+/** User menekan [✅ Saya Sudah Bayar] untuk order transfer manual. */
+export async function markOrderPaidByUser(orderId, userId) {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (Number(order.user_id) !== Number(userId)) return { ok: false, reason: 'Order ini bukan milik Anda.' };
+  if (order.payment_method === 'balance') return { ok: false, reason: 'Order ini sudah dibayar dengan saldo.' };
+  if (order.status === 'awaiting_confirmation') return { ok: true, order };
+  if (order.status !== 'awaiting_payment') return { ok: false, reason: 'Status order tidak bisa dikonfirmasi.' };
+  const fresh = updateOrder(order.id, { status: 'awaiting_confirmation' });
+  const user = getUserById(order.user_id);
+  await notifyAdmin(
+    `🕓 <b>Pembayaran order menunggu konfirmasi</b>\n<blockquote>Order: #${fresh.id} (${escapeHtml(fresh.code)})\nUser: ${escapeHtml(user?.first_name || '-')} (@${escapeHtml(user?.username || '-')})\nLayanan: ${escapeHtml(fresh.service_name)}\nTujuan: ${escapeHtml(fresh.destination)}\nTotal: <b>${rupiah(fresh.sell_amount)}</b>\nMetode: ${escapeHtml(paymentMethodLabel(fresh.payment_method))}</blockquote>`,
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✅ Konfirmasi Bayar', callback_data: `adm:ord:confirm:${fresh.id}`, style: 'success' },
+            { text: '❌ Tolak', callback_data: `adm:ord:reject:${fresh.id}`, style: 'danger' },
+          ],
+          [{ text: '📄 Detail Order', callback_data: `adm:ord:view:${fresh.id}` }],
+        ],
+      },
+    },
+  );
+  return { ok: true, order: fresh };
+}
+
+export async function confirmManualOrder(adminId, orderId) {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (order.status !== 'awaiting_confirmation') return { ok: false, reason: `Status order: ${order.status}` };
+  updateOrder(order.id, { status: 'awaiting_provider', paid_at: nowIso() });
+  logAdmin(adminId, 'order_confirm_payment', 'order', order.code, rupiah(order.sell_amount));
+  await processOrder(order.id);
+  return { ok: true, order: getOrder(order.id) };
+}
+
+export async function rejectManualOrder(adminId, orderId, reason = 'Pembayaran tidak ditemukan') {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (!['awaiting_payment', 'awaiting_confirmation'].includes(order.status)) return { ok: false, reason: `Status order: ${order.status}` };
+  updateOrder(order.id, { status: 'cancelled', error: reason });
+  releaseOrderDeposit(order.code);
+  logAdmin(adminId, 'order_reject_payment', 'order', order.code, reason);
+  const user = getUserById(order.user_id);
+  notifyUser(user?.telegram_id, `❌ <b>Pembayaran order #${order.id} ditolak</b>\nAlasan: ${escapeHtml(reason)}\nHubungi admin bila Anda sudah transfer.`).catch(() => {});
+  return { ok: true, order: getOrder(order.id) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Proses ke provider (jalur Node)                                     */
+/* ------------------------------------------------------------------ */
+
+function mapProviderStatus(status) {
+  const value = String(status || '').toLowerCase();
+  if (['completed', 'complete', 'success', 'sukses', 'done'].includes(value)) return 'completed';
+  if (['failed', 'fail', 'gagal', 'canceled', 'cancelled', 'expired'].includes(value)) return 'failed';
+  return 'processing';
+}
+
+/* ------------------------------------------------------------------ */
+/* Provider failover (PROVIDER_FAILOVER_ENABLED)                       */
+/* ------------------------------------------------------------------ */
+
+// Error yang berasal dari input user / validasi: provider cadangan tidak akan menolong.
+const NON_FAILOVER_CODES = new Set([
+  'MISSING_API_KEY',
+  'REQUIRED_FIELD_MISSING',
+  'ZONE_ID_REQUIRED',
+  'BELOW_MIN_ORDER',
+  'ABOVE_MAX_ORDER',
+  'PROVIDER_QTY_NOT_ALLOWED',
+  'POSTPAID_INQUIRY_EXPIRED',
+  'POSTPAID_REQUIRES_TARGET_AND_INQUIRY_TOKEN',
+  'SMM_ORDER_REQUIRES_JSON_NOTE',
+  'VALIDATION_NOT_AVAILABLE',
+  'PURCHASE_CHECK_INVALID_PARAMS',
+  'INVALID_PARAMS',
+  'LOCK_ALREADY_USED',
+  'REF_ID_ALREADY_EXIST',
+]);
+
+/** True bila order boleh dicoba ke provider cadangan setelah provider utama gagal. */
+export function isFailoverEligible(err) {
+  return !NON_FAILOVER_CODES.has(String(err?.code || ''));
+}
+
+/** True bila hasil submit tidak jelas: provider utama mungkin sudah menerima order. */
+function isUnclearSubmitError(err) {
+  if (!(err instanceof ApiError)) return true;
+  if (['NETWORK_ERROR', 'INTERNAL_SERVER_ERROR'].includes(String(err.code || ''))) return true;
+  return Number(err.status) >= 500;
+}
+
+/** Cek transaksi provider utama dengan ref_id order; null bila transaksi tidak ada. */
+async function lookupPrimaryTrx(order) {
+  try {
+    const res = await fetchTrxDetail(order.code);
+    const trx = res?.data && typeof res.data === 'object' ? res.data : null;
+    if (!trx || (!trx.status && !trx.ref_id && !trx.invoice)) return null;
+    if (['not_found', 'not found', 'tidak ditemukan'].includes(String(trx.status || '').toLowerCase())) return null;
+    return trx;
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (['TRX_NOT_FOUND', 'TRANSACTION_NOT_FOUND'].includes(code) || err?.status === 404) return null;
     throw err;
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Tampilan pesanan                                                    */
-/* ------------------------------------------------------------------ */
-
-export function orderSummary(variant, data) {
-  const qty = quantityOf(variant, data);
-  const lines = [
-    '🧾 <b>Konfirmasi Pesanan</b>',
-    '',
-    `<b>${escapeHtml(variant.productName)}</b>`,
-    escapeHtml(variant.name),
-    '',
-  ];
-
-  if (variant.providerMeta.openDenom) {
-    lines.push(`Nominal: <b>${rupiah(data.provider_qty)}</b>`);
-  } else {
-    lines.push(`Jumlah: <b>${qty}</b>`);
-  }
-
-  if (data.note) lines.push(`Tujuan: <code>${escapeHtml(data.note)}</code>`);
-  if (data.target) lines.push(`Target: <code>${escapeHtml(data.target)}</code>`);
-  if (data.zone_id) lines.push(`Server ID: <code>${escapeHtml(data.zone_id)}</code>`);
-  if (data.buyer_name) lines.push(`Pembeli: ${escapeHtml(data.buyer_name)}`);
-  if (data.buyer_email) lines.push(`Email: ${escapeHtml(data.buyer_email)}`);
-  if (data.buyer_phone) lines.push(`HP: ${escapeHtml(data.buyer_phone)}`);
-
-  if (data.inquiry) {
-    const bill = data.inquiry;
-    lines.push('', '<b>Tagihan</b>');
-    if (bill.nama) lines.push(`Nama: ${escapeHtml(bill.nama)}`);
-    if (bill.periode) lines.push(`Periode: ${escapeHtml(bill.periode)}`);
-    if (bill.bill_amount) lines.push(`Tagihan: ${rupiah(bill.bill_amount)}`);
-    if (bill.admin) lines.push(`Admin: ${rupiah(bill.admin)}`);
-    if (bill.total) lines.push(`Total: <b>${rupiah(bill.total)}</b>`);
-  } else {
-    lines.push('', `Total: <b>${rupiah(estimatedTotal(variant, data))}</b>`);
-  }
-
-  lines.push('', 'Tekan <b>Bayar Sekarang</b> untuk memproses pesanan.');
-  return truncate(lines.join('\n'), 3800);
+/** Baca fallback_provider_code dari katalog; null bila failover nonaktif/tidak diatur. */
+export function failoverTarget(serviceRow) {
+  if (!config.providerFailoverEnabled || !serviceRow) return null;
+  const code = String(serviceRow.fallback_provider_code || '').trim();
+  const id = Number(code);
+  if (!code || !Number.isFinite(id) || id <= 0) return null;
+  const primaryCode = String(serviceRow.provider_code || serviceRow.id).trim();
+  if (code === primaryCode || id === Number(serviceRow.id)) return null;
+  return { code, id };
 }
 
-export function receiptText(json, fallbackRef = null) {
-  const data = json?.data || json || {};
-  const h2h = json?.h2h_results || data.h2h_results || [];
-  const smm = json?.smm_results || data.smm_results || [];
-  const items = data.items || [];
+/** Kirim order ke satu item provider (utama atau cadangan) dan catat provider_jobs. */
+async function submitToProvider({ order, serviceRow, variant, providerCode, refId, costAmount, idempotencyKey }) {
+  const job = upsertJob({
+    orderId: order.code,
+    providerCode,
+    destination: order.destination,
+    qty: order.qty,
+    sellAmount: order.sell_amount,
+    costAmount,
+    idempotencyKey,
+  });
+  try {
+    const { res, refId: usedRef } = await submitOrder({
+      variant,
+      flowData: order.flowData || {},
+      refId,
+      stock: serviceRow.stock,
+    });
+    const trx = res?.data || {};
+    const providerRef = trx.ref_id || trx.invoice || usedRef;
+    const mapped = mapProviderStatus(trx.status);
+    updateJob(job.id, { status: 'submitted', provider_ref: providerRef, attempts: (job.attempts || 0) + 1 });
+    return { job, trx, providerRef, mapped };
+  } catch (err) {
+    const friendly = friendlyError(err);
+    updateJob(job.id, { status: 'failed', last_error: `${friendly.code}: ${friendly.text}`, attempts: (job.attempts || 0) + 1 });
+    throw err;
+  }
+}
 
-  const lines = [
-    '🧾 <b>Detail Pesanan</b>',
-    '',
-    `Invoice: <code>${escapeHtml(data.invoice || '-')}</code>`,
-    `Ref: <code>${escapeHtml(data.ref_id || fallbackRef || '-')}</code>`,
-    `Status: <b>${statusLabel(data.status)}</b>`,
-  ];
+/** Terapkan hasil submit provider ke order (completed / failed / masih diproses). */
+async function finishProviderResult(orderId, { trx, providerRef, mapped }, extraPatch = {}) {
+  const order = updateOrder(orderId, {
+    ...extraPatch,
+    provider_ref: providerRef,
+    provider_status: String(trx.status || 'processing'),
+    status: 'processing',
+  });
+  if (mapped === 'completed') return completeOrder(order.id, { detail: trx });
+  if (mapped === 'failed') {
+    await failOrder(order.id, trx.message || trx.error || 'Provider menolak pesanan.');
+    return getOrder(order.id);
+  }
+  return getOrder(order.id);
+}
 
-  if (data.price !== undefined && data.price !== null) lines.push(`Harga: ${rupiah(data.price)}`);
-  if (data.fees) lines.push(`Biaya: ${rupiah(data.fees)}`);
-  if (data.amount !== undefined && data.amount !== null) lines.push(`Total: <b>${rupiah(data.amount)}</b>`);
-  if (data.created_at) lines.push(`Dibuat: ${formatDate(data.created_at)}`);
-  if (data.expired_at) lines.push(`Kedaluwarsa: ${formatDate(data.expired_at)}`);
-  if (data.payment_link) lines.push(`Bayar: ${escapeHtml(data.payment_link)}`);
+/** Coba provider cadangan setelah provider utama gagal melewati MAX_RETRIES. */
+async function runFailover({ order, serviceRow, failover, cause, friendly }) {
+  const qty = Math.max(1, Number(order.qty) || 1);
+  const unit = Number(serviceRow.fallback_cost_amount) || 0;
+  const fallbackCost = Math.round((unit > 0 ? unit : Number(serviceRow.cost_amount) || 0) * qty);
+  const primaryCode = String(serviceRow.provider_code || serviceRow.id);
+  const noteLine = `fallback:${failover.code} (utama ${primaryCode}: ${friendly.code})`;
+  console.warn(`[order] ${order.code} failover ke provider ${failover.code} (modal ${fallbackCost})`);
+  try {
+    const result = await submitToProvider({
+      order,
+      serviceRow,
+      variant: { ...rowToVariant(serviceRow), id: failover.id },
+      providerCode: failover.code,
+      refId: `${order.code}-F`,
+      costAmount: fallbackCost,
+      idempotencyKey: `${order.code}:${failover.code}:fb`,
+    });
+    // Hold modal mengikuti modal provider cadangan hanya bila provider menerima order.
+    const accepted = result.mapped !== 'failed';
+    if (accepted) {
+      releaseOrderDeposit(order.code);
+      reserveDeposit(order.code, fallbackCost);
+    }
+    logAdmin(null, 'order_failover', 'order', order.code, `${primaryCode} -> ${failover.code} | modal ${fallbackCost}`);
+    await notifyAdmin(
+      `🔄 <b>Failover provider dipakai</b>\n<blockquote>Order: #${order.id} (${escapeHtml(order.code)})\nLayanan: ${escapeHtml(order.service_name)}\nTujuan: ${escapeHtml(order.destination)}\nProvider utama: ${escapeHtml(primaryCode)} — gagal (${escapeHtml(friendly.code)}: ${escapeHtml(friendly.text)})\nProvider cadangan: ${escapeHtml(failover.code)}\nModal utama: ${rupiah(order.cost_amount)}\nModal cadangan: ${rupiah(fallbackCost)} (${qty} × ${rupiah(Math.round(fallbackCost / qty))})\nHarga jual: ${rupiah(order.sell_amount)}\nLaba: ${rupiah(order.sell_amount - fallbackCost)}</blockquote>`,
+    );
+    return finishProviderResult(order.id, result, {
+      ...(accepted ? { fallback_used: 1, cost_amount: fallbackCost } : {}),
+      note: order.note ? `${order.note} | ${noteLine}` : noteLine,
+    });
+  } catch (err) {
+    const second = friendlyError(err);
+    console.error(`[order] ${order.code} failover ke ${failover.code} juga gagal:`, err?.code || err?.message || err);
+    await notifyAdmin(
+      `⚠️ <b>Failover provider gagal</b>\n<blockquote>Order: #${order.id} (${escapeHtml(order.code)})\nProvider utama: ${escapeHtml(primaryCode)} — ${escapeHtml(friendly.code)}: ${escapeHtml(friendly.text)}\nProvider cadangan: ${escapeHtml(failover.code)} — ${escapeHtml(second.code)}: ${escapeHtml(second.text)}\nModal cadangan: ${rupiah(fallbackCost)}</blockquote>Order ditandai gagal. Pilih tindakan di pesan berikut.`,
+    );
+    await failOrder(order.id, `${friendly.text} (provider cadangan juga gagal)`);
+    return getOrder(order.id);
+  }
+}
 
-  for (const item of items) {
-    lines.push('', '➖➖➖➖➖');
-    lines.push(`<b>${escapeHtml(item.product_name || '')}</b>${item.variant_name ? ` — ${escapeHtml(item.variant_name)}` : ''}`);
-    if (item.qty) lines.push(`Jumlah: ${item.qty} × ${rupiah(item.price)}`);
-    if (item.note) lines.push(`Tujuan: <code>${escapeHtml(item.note)}</code>`);
-    if (item.product_license) lines.push(`Lisensi: <code>${escapeHtml(item.product_license)}</code>`);
-    if (item.seller_note) lines.push(`Catatan: ${escapeHtml(item.seller_note)}`);
-    if (item.status) lines.push(`Status item: ${statusLabel(item.status)}`);
+export async function processOrder(orderId) {
+  let order = getOrder(orderId);
+  if (!order) return null;
+  if (order.status !== 'awaiting_provider') return order;
+  if (isMaintenance()) {
+    await failOrder(order.id, 'Toko sedang maintenance. Coba lagi nanti.');
+    return getOrder(order.id);
+  }
+  const serviceRow = getServiceRow(order.service_id);
+  if (!serviceRow) {
+    await failOrder(order.id, 'Layanan sudah tidak tersedia di katalog.');
+    return getOrder(order.id);
+  }
 
-    const h2hItem = h2h.find((h) => Number(h.variant_id) === Number(item.variant_id));
-    if (h2hItem) {
-      if (h2hItem.sn) lines.push(`SN: <code>${escapeHtml(h2hItem.sn)}</code>`);
-      if (h2hItem.dispatch_status) lines.push(`Pengiriman: ${escapeHtml(h2hItem.dispatch_status)}`);
-      const units = h2hItem.units || item.h2h_results?.units || [];
-      for (const unit of units) {
-        lines.push(`• Unit ${unit.unit}: ${escapeHtml(unit.sn || unit.dispatch_status || '-')}`);
+  const reserve = await reserveForOrder(order, serviceRow);
+  if (!reserve.ok) {
+    await failOrder(order.id, 'Stok provider sedang tidak tersedia. Silakan coba lagi nanti atau hubungi admin.');
+    return getOrder(order.id);
+  }
+
+  // Layanan manual katalog (tanpa provider), atau mode DRY_RUN.
+  if (serviceRow.manual === 1 || config.dryRun) {
+    updateOrder(order.id, { status: 'processing', provider_status: 'dry_run', provider_ref: order.code });
+    return completeOrder(order.id, { note: config.dryRun ? 'DRY_RUN' : 'Layanan manual' });
+  }
+
+  // Mode Rust worker: Node hanya menulis job; worker yang mengirim ke provider.
+  if (config.useRustWorker) {
+    try {
+      const job = upsertJob({
+        orderId: order.code,
+        providerCode: serviceRow.provider_code || String(serviceRow.id),
+        destination: order.destination,
+        qty: order.qty,
+        sellAmount: order.sell_amount,
+        costAmount: order.cost_amount,
+        idempotencyKey: `${order.code}:${serviceRow.id}`,
+      });
+      updateOrder(order.id, { status: 'processing', provider_status: 'queued' });
+      return getOrder(order.id);
+    } catch (err) {
+      await failOrder(order.id, 'Gagal membuat job provider.');
+      return getOrder(order.id);
+    }
+  }
+
+  // Jalur Node langsung (dengan failover opsional ke fallbackProviderCode).
+  const primaryCode = String(serviceRow.provider_code || serviceRow.id);
+  const failover = failoverTarget(serviceRow);
+  let result;
+  try {
+    result = await submitToProvider({
+      order,
+      serviceRow,
+      variant: rowToVariant(serviceRow),
+      providerCode: primaryCode,
+      refId: order.code,
+      costAmount: order.cost_amount,
+      idempotencyKey: `${order.code}:${serviceRow.id}`,
+    });
+  } catch (err) {
+    const friendly = friendlyError(err);
+    console.error(`[order] ${order.code} gagal ke provider ${primaryCode}:`, err?.code || err?.message || err);
+    if (!failover || !isFailoverEligible(err)) {
+      await failOrder(order.id, friendly.text);
+      return getOrder(order.id);
+    }
+    if (isUnclearSubmitError(err)) {
+      // Provider utama mungkin sudah membuat transaksi. Cek dulu agar tidak membeli dua kali.
+      let primaryTrx = null;
+      try {
+        primaryTrx = await lookupPrimaryTrx(order);
+      } catch (checkErr) {
+        console.error(`[order] ${order.code} gagal cek transaksi provider utama:`, checkErr?.code || checkErr?.message || checkErr);
+        await failOrder(order.id, `${friendly.text} Status pesanan belum bisa dipastikan. Cek ke provider sebelum coba ulang.`);
+        return getOrder(order.id);
       }
-    } else if (item.h2h_results) {
-      if (item.h2h_results.sn) lines.push(`SN: <code>${escapeHtml(item.h2h_results.sn)}</code>`);
-      if (item.h2h_results.dispatch_status) lines.push(`Pengiriman: ${escapeHtml(item.h2h_results.dispatch_status)}`);
+      if (primaryTrx) {
+        const mapped = mapProviderStatus(primaryTrx.status);
+        const providerRef = primaryTrx.ref_id || primaryTrx.invoice || order.code;
+        const job = getDb().prepare('SELECT id FROM provider_jobs WHERE order_id = ? ORDER BY id DESC LIMIT 1').get(order.code);
+        if (job) updateJob(job.id, { status: 'submitted', provider_ref: providerRef, last_error: null });
+        console.warn(`[order] ${order.code} sudah tercatat di provider utama; failover dibatalkan`);
+        return finishProviderResult(order.id, { trx: primaryTrx, providerRef, mapped });
+      }
     }
+    return runFailover({ order, serviceRow, failover, cause: err, friendly });
+  }
+  return finishProviderResult(order.id, result);
+}
 
-    const smmItem = smm.find((s) => Number(s.variant_id) === Number(item.variant_id));
-    if (smmItem) {
-      lines.push(`Status SMM: ${escapeHtml(smmItem.status || '-')}`);
-      if (smmItem.start_count !== undefined) lines.push(`Awal: ${smmItem.start_count}`);
-      if (smmItem.delivered_count !== undefined) lines.push(`Terkirim: ${smmItem.delivered_count}`);
-      if (smmItem.remains !== undefined) lines.push(`Sisa: ${smmItem.remains}`);
-      if (smmItem.refund_amount) lines.push(`Refund: ${rupiah(smmItem.refund_amount)}`);
+/* ------------------------------------------------------------------ */
+/* Selesai / gagal / refund / retry / batal                            */
+/* ------------------------------------------------------------------ */
+
+export async function completeOrder(orderId, { detail = null, note = '' } = {}) {
+  const before = getOrder(orderId);
+  if (!before) return null;
+  if (['completed', 'refunded_to_balance', 'refunded_manual', 'cancelled'].includes(before.status)) return before;
+  const profit = (Number(before.sell_amount) || 0) - (Number(before.cost_amount) || 0);
+  const order = updateOrder(before.id, {
+    status: 'completed',
+    profit,
+    provider_status: detail?.status ? String(detail.status) : before.provider_status || 'completed',
+    completed_at: nowIso(),
+    error: null,
+    ...(note ? { note: before.note ? `${before.note} | ${note}` : note } : {}),
+    ...(detail?.invoice && !before.provider_ref ? { provider_ref: detail.invoice } : {}),
+  });
+  commitOrderDeposit(order.code);
+  try {
+    if (order.voucher_code) {
+      const voucher = getDb().prepare('SELECT * FROM vouchers WHERE code = ?').get(order.voucher_code);
+      redeemVoucher(voucher, order.user_id, order.code);
+    }
+  } catch (err) {
+    console.error('[order] gagal catat voucher:', err.message);
+  }
+  try {
+    payReferralCommission(order);
+  } catch (err) {
+    console.error('[order] gagal catat komisi referral:', err.message);
+  }
+  // Kirim struk (gambar/teks) + arsip ke channel.
+  try {
+    await sendReceipt(order);
+  } catch (err) {
+    console.error('[order] gagal kirim struk:', err.message);
+  }
+  if (config.reviewEnabled) {
+    const user = getUserById(order.user_id);
+    notifyUser(user?.telegram_id, `⭐ <b>Beri rating pesanan #${order.id}</b>\nBagaimana pengalaman Anda?`, {
+      reply_markup: {
+        inline_keyboard: [[1, 2, 3, 4, 5].map((n) => ({ text: '⭐'.repeat(n), callback_data: `rev:${order.id}:${n}` }))],
+      },
+    }).catch(() => {});
+  }
+  return getOrder(order.id);
+}
+
+export async function failOrder(orderId, reason = 'Pesanan gagal diproses.') {
+  const order = getOrder(orderId);
+  if (!order) return null;
+  if (['completed', 'failed', 'refunded_to_balance', 'refunded_manual', 'cancelled', 'expired'].includes(order.status)) return order;
+  releaseOrderDeposit(order.code);
+  const fresh = updateOrder(order.id, { status: 'failed', profit: 0, error: String(reason), provider_status: order.provider_status || 'failed' });
+  const job = getDb().prepare('SELECT id FROM provider_jobs WHERE order_id = ? ORDER BY id DESC LIMIT 1').get(order.code);
+  if (job) updateJob(job.id, { status: 'failed', last_error: String(reason) });
+  const user = getUserById(order.user_id);
+  notifyUser(
+    user?.telegram_id,
+    `❌ <b>Pesanan #${order.id} gagal</b>\n<blockquote>Layanan: ${escapeHtml(order.service_name)}\nTujuan: ${escapeHtml(order.destination)}\nTotal: ${rupiah(order.sell_amount)}</blockquote>${escapeHtml(reason)}\n\nAdmin akan membantu menyelesaikan pesanan Anda.`,
+  ).catch(() => {});
+  await notifyAdmin(
+    `⚠️ <b>Order gagal diproses</b>\n<blockquote>Order: #${order.id} (${escapeHtml(order.code)})\nLayanan: ${escapeHtml(order.service_name)}\nTujuan: ${escapeHtml(order.destination)}\nHarga Jual: ${rupiah(order.sell_amount)}\nModal: ${rupiah(order.cost_amount)}\nAlasan: ${escapeHtml(reason)}</blockquote>Pilih tindakan:`,
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '💼 Mutasi ke Saldo', callback_data: `adm:ord:balance:${order.id}`, style: 'success' },
+            { text: '🔁 Coba Ulang', callback_data: `adm:ord:retry:${order.id}`, style: 'primary' },
+          ],
+          [{ text: '❌ Tutup Order', callback_data: `adm:ord:close:${order.id}`, style: 'danger' }],
+        ],
+      },
+    },
+  );
+  return fresh;
+}
+
+/** Mutasi dana order gagal ke saldo user (type=refund_balance, tanpa mengubah laba). */
+export async function refundOrderToBalance(adminId, orderId) {
+  return tx(() => {
+    const order = getOrder(orderId);
+    if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+    if (['refunded_to_balance', 'refunded_manual'].includes(order.status)) return { ok: false, reason: 'Order sudah direfund.' };
+    if (order.status !== 'failed') return { ok: false, reason: `Hanya order gagal yang bisa dimutasi (status: ${order.status}).` };
+    const amount = Number(order.sell_amount) || 0;
+    creditBalance(order.user_id, amount, 'refund_balance', { orderId: order.code, note: `Mutasi order gagal #${order.id}` });
+    updateOrder(order.id, { status: 'refunded_to_balance', refund_type: 'balance', profit: 0 });
+    releaseOrderDeposit(order.code);
+    logAdmin(adminId, 'order_refund_balance', 'order', order.code, rupiah(amount));
+    const user = getUserById(order.user_id);
+    const balance = getBalance(order.user_id);
+    notifyUser(
+      user?.telegram_id,
+      `💼 <b>Dana order #${order.id} dimutasi ke saldo</b>\n<blockquote>Nominal: ${rupiah(amount)}\nSaldo sekarang: ${rupiah(balance)}</blockquote>`,
+      {
+        reply_markup: {
+          inline_keyboard: [[{ text: '🛒 Belanja Pakai Saldo', callback_data: 'm:main', style: 'success' }]],
+        },
+      },
+    ).catch(() => {});
+    return { ok: true, order: getOrder(order.id), balance };
+  });
+}
+
+/** Refund manual via transfer (tidak menambah laba, tidak mengubah modal). */
+export async function refundOrderManual(adminId, orderId, note = '') {
+  return tx(() => {
+    const order = getOrder(orderId);
+    if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+    if (['refunded_to_balance', 'refunded_manual'].includes(order.status)) return { ok: false, reason: 'Order sudah direfund.' };
+    if (!['failed', 'processing', 'awaiting_provider', 'awaiting_confirmation'].includes(order.status)) {
+      return { ok: false, reason: `Status order ${order.status} tidak bisa direfund manual.` };
+    }
+    updateOrder(order.id, { status: 'refunded_manual', refund_type: 'manual', note: note || order.note, profit: 0 });
+    releaseOrderDeposit(order.code);
+    logAdmin(adminId, 'order_refund_manual', 'order', order.code, note || rupiah(order.sell_amount));
+    const user = getUserById(order.user_id);
+    notifyUser(
+      user?.telegram_id,
+      `↩️ <b>Refund manual order #${order.id}</b>\nNominal ${rupiah(order.sell_amount)} akan dikembalikan lewat transfer manual.${note ? `\nCatatan: ${escapeHtml(note)}` : ''}`,
+    ).catch(() => {});
+    return { ok: true, order: getOrder(order.id) };
+  });
+}
+
+/** Coba ulang order gagal tanpa memotong saldo user lagi. */
+export async function retryOrder(adminId, orderId) {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (order.status !== 'failed') return { ok: false, reason: `Hanya order gagal yang bisa diulang (status: ${order.status}).` };
+  releaseOrderDeposit(order.code);
+  const serviceRow = getServiceRow(order.service_id);
+  const qty = Math.max(1, Number(order.qty) || 1);
+  const primaryCost = serviceRow ? Math.round((Number(serviceRow.cost_amount) || 0) * qty) : null;
+  updateOrder(order.id, {
+    status: 'awaiting_provider',
+    error: null,
+    profit: 0,
+    provider_status: null,
+    fallback_used: 0,
+    ...(primaryCost !== null ? { cost_amount: primaryCost } : {}),
+  });
+  logAdmin(adminId, 'order_retry', 'order', order.code);
+  await processOrder(order.id);
+  return { ok: true, order: getOrder(order.id) };
+}
+
+/** Tutup order gagal (tidak ada mutasi/refund). */
+export async function closeOrder(adminId, orderId, note = '') {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (['completed', 'refunded_to_balance', 'refunded_manual'].includes(order.status)) return { ok: false, reason: 'Order sudah final.' };
+  releaseOrderDeposit(order.code);
+  updateOrder(order.id, { status: 'cancelled', note: note || order.note });
+  logAdmin(adminId, 'order_close', 'order', order.code, note || '');
+  return { ok: true, order: getOrder(order.id) };
+}
+
+/** User membatalkan order sebelum masuk waiting_provider. */
+export async function cancelOrderByUser(orderId, userId) {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (Number(order.user_id) !== Number(userId)) return { ok: false, reason: 'Order ini bukan milik Anda.' };
+  if (!['awaiting_payment', 'awaiting_confirmation', 'draft'].includes(order.status)) {
+    return { ok: false, reason: 'Order sudah diproses dan tidak bisa dibatalkan.' };
+  }
+  releaseOrderDeposit(order.code);
+  updateOrder(order.id, { status: 'cancelled', unique_amount: null });
+  return { ok: true, order: getOrder(order.id) };
+}
+
+/** Job sweep: order unpaid lewat TTL menjadi expired + lepas hold modal. */
+export async function expireStaleOrders() {
+  const cutoff = new Date(Date.now() - config.topupTtlHours * 3600_000).toISOString();
+  const rows = unpaidOrders();
+  let count = 0;
+  for (const order of rows) {
+    if (new Date(order.created_at).getTime() > new Date(cutoff).getTime()) continue;
+    updateOrder(order.id, { status: 'expired', unique_amount: null });
+    releaseOrderDeposit(order.code);
+    count += 1;
+    const user = getUserById(order.user_id);
+    notifyUser(user?.telegram_id, `⌛ <b>Order #${order.id} kedaluwarsa</b>\nOrder ${escapeHtml(order.service_name)} dibatalkan karena tidak ada pembayaran dalam ${config.topupTtlHours} jam.`).catch(() => {});
+  }
+  return count;
+}
+
+/* ------------------------------------------------------------------ */
+/* Webhook provider                                                    */
+/* ------------------------------------------------------------------ */
+
+export async function applyProviderEvent(event, payload) {
+  const data = payload?.data || payload || {};
+  const ref = data.ref_id || data.invoice || data.merchant_ref_id;
+  let order = ref ? getOrderByCode(ref) : null;
+  if (!order && ref && String(ref).endsWith('-F')) order = getOrderByCode(String(ref).slice(0, -2));
+  if (!order && ref) {
+    const byRef = getDb().prepare('SELECT id FROM orders WHERE provider_ref = ?').get(String(ref));
+    if (byRef) order = getOrder(byRef.id);
+  }
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+
+  if (event === 'order.paid') {
+    if (!order.paid_at) updateOrder(order.id, { paid_at: nowIso() });
+    return { ok: true, order };
+  }
+  if (event === 'order.completed' || data.status === 'completed' || data.status === 'success') {
+    const done = await completeOrder(order.id, { detail: data });
+    return { ok: true, order: done };
+  }
+  if (['order.canceled', 'order.failed', 'order.cancelled'].includes(event) || ['failed', 'canceled', 'cancelled', 'expired'].includes(String(data.status || '').toLowerCase())) {
+    const failed = await failOrder(order.id, data.message || 'Provider membatalkan pesanan.');
+    return { ok: true, order: failed };
+  }
+  if (event === 'order.item.sent') {
+    const done = await completeOrder(order.id, { detail: data });
+    return { ok: true, order: done };
+  }
+  return { ok: true, order };
+}
+
+/** Sinkronisasi status order processing lewat polling detail provider (cadangan webhook). */
+export async function pollProcessingOrders(limit = 5) {
+  if (config.dryRun || config.useRustWorker) return 0;
+  const rows = ordersByStatus('processing', limit);
+  let changed = 0;
+  for (const order of rows) {
+    if (!order.provider_ref || order.provider_status === 'queued') continue;
+    try {
+      const res = await fetchTrxDetail(order.provider_ref);
+      const data = res?.data || {};
+      const mapped = mapProviderStatus(data.status);
+      if (mapped === 'completed') {
+        await completeOrder(order.id, { detail: data });
+        changed += 1;
+      } else if (mapped === 'failed') {
+        await failOrder(order.id, data.message || 'Provider menyatakan transaksi gagal.');
+        changed += 1;
+      } else {
+        updateOrder(order.id, { provider_status: String(data.status || order.provider_status || 'processing') });
+      }
+    } catch (err) {
+      console.warn('[order] poll status gagal:', err?.code || err?.message);
     }
   }
-
-  return truncate(lines.join('\n'), 3900);
+  return changed;
 }
 
-export function newTopupRef(chatId) {
-  return newOrderRef('TP', chatId);
+/** Mode Rust worker: baca hasil job yang sudah selesai dan finalkan order di Node. */
+export async function finalizeRustJobs() {
+  if (!config.useRustWorker) return 0;
+  const db = getDb();
+  const jobs = db.prepare("SELECT * FROM provider_jobs WHERE status IN ('done','failed') ORDER BY id ASC LIMIT 20").all();
+  let changed = 0;
+  for (const job of jobs) {
+    const order = getOrderByCode(job.order_id);
+    if (!order) continue;
+    if (job.status === 'done' && !['completed', 'refunded_to_balance', 'refunded_manual', 'cancelled'].includes(order.status)) {
+      const fresh = await completeOrder(order.id, { detail: { status: 'completed', ref_id: job.provider_ref || order.code } });
+      if (fresh) changed += 1;
+    } else if (job.status === 'failed' && order.status === 'processing') {
+      await failOrder(order.id, job.last_error || 'Worker provider gagal memproses order.');
+      changed += 1;
+    }
+  }
+  return changed;
 }
 
+/* ------------------------------------------------------------------ */
+/* Ringkasan & riwayat                                                 */
+/* ------------------------------------------------------------------ */
+
+export function userOrders(userId, limit = 10) {
+  return listUserOrders(userId, limit);
+}
+
+export function orderDetailText(order, { forAdmin = false } = {}) {
+  return receiptText(order, { forAdmin });
+}
+
+export function statusText(order) {
+  return truncate(
+    `${receiptText(order)}`,
+    3900,
+  );
+}
+
+export { ensureDepositFresh, updateService, getOrder, getOrderByCode };

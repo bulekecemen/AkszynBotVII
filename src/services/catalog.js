@@ -1,6 +1,18 @@
 import { api } from '../api/client.js';
 import { config } from '../config.js';
-import { slugify, sanitizeText } from '../utils/format.js';
+import { slugify, sanitizeText } from '../ui/format.js';
+import { getSetting, setSetting, getNumber } from '../db/settings.js';
+import {
+  allServiceRows,
+  catalogInfo,
+  deactivateMissing,
+  ensureCategory,
+  listCategories,
+  listServices,
+  serviceCounts,
+  updateService,
+  upsertProviderService,
+} from '../db/catalog.js';
 
 export const CATEGORIES = [
   { key: 'semua', title: '🔎 SEMUA', short: 'Semua', hint: 'Pilih produk', emoji: '🔎' },
@@ -10,27 +22,44 @@ export const CATEGORIES = [
   { key: 'digital', title: '📶 TOP UP & DIGITAL SERVICES', short: 'Top Up & Digital', hint: 'Pilih nominal', emoji: '📶' },
   { key: 'voucher', title: '🎟️ VOUCHER', short: 'Voucher', hint: 'Pilih voucher', emoji: '🎟️' },
   { key: 'smm', title: '📈 SMM', short: 'SMM', hint: 'Pilih layanan', emoji: '📈' },
+  { key: 'nokos', title: '📱 NOMOR VIRTUAL', short: 'Nomor Virtual', hint: 'Pilih negara & masa sewa', emoji: '📱' },
   { key: 'tagihan', title: '🧾 TAGIHAN (PPOB)', short: 'Tagihan', hint: 'Cek & bayar tagihan', emoji: '🧾' },
 ];
 
 export const CATEGORY_MAP = new Map(CATEGORIES.map((c) => [c.key, c]));
 
-const state = {
-  variants: [],
-  byId: new Map(),
-  serverTime: null,
-  syncedAt: null,
-  syncing: null,
-  lastError: null,
-};
+/* ------------------------------------------------------------------ */
+/* Markup (flat/percent)                                               */
+/* ------------------------------------------------------------------ */
+
+export function markupSettings() {
+  const mode = getSetting('markup_mode', config.markupMode) === 'percent' ? 'percent' : 'flat';
+  return { mode, value: getNumber('markup_value', config.markupValue) };
+}
+
+export function calcSell(cost, mode = markupSettings().mode, value = markupSettings().value) {
+  const base = Number(cost) || 0;
+  if (mode === 'percent') {
+    if (!value) return Math.round(base);
+    return Math.round((base * (1 + value / 100)) / 1000) * 1000;
+  }
+  return Math.round(base + (Number(value) || 0));
+}
+
+export function saveMarkup(mode, value) {
+  setSetting('markup_mode', mode === 'percent' ? 'percent' : 'flat');
+  setSetting('markup_value', Math.max(0, Number(value) || 0));
+  return markupSettings();
+}
 
 /* ------------------------------------------------------------------ */
-/* Deteksi kategori & atribut filter                                   */
+/* Deteksi kategori & atribut (sama seperti bot lama)                  */
 /* ------------------------------------------------------------------ */
 
 const CATEGORY_PATTERNS = [
   ['tagihan', /tagihan|ppob|pascabayar|postpaid/i],
   ['smm', /\bsmm\b|social media/i],
+  ['nokos', /nokos|nomor virtual|virtual number|otp/i],
   ['voucher', /voucher|gift\s?card|redeem|kode/i],
   ['ewallet', /e-?wallet|dompet|uang elektronik|emoney|e-money/i],
   ['digital', /pulsa|paket data|digital service|top ?up &|operator|\bsms\b|telepon/i],
@@ -38,22 +67,20 @@ const CATEGORY_PATTERNS = [
   ['aplikasi', /aplikasi|premium|apk|software|langganan/i],
 ];
 
-const TAGIHAN_HINTS = /bpjs|pln|indihome|biznet|first media|iconnet|cbn|comet|pdam|tagihan|telkom|speedy|tv kabel|gramedia|gas pgn|internet/i;
+const TAGIHAN_HINTS = /bpjs|pln|indihome|biznet|first media|iconnet|cbn|comet|pdam|tagihan|telkom|speedy|tv kabel|gas pgn|internet/i;
 const EWALLET_HINTS = /\bdana\b|gopay|go pay|ovo|shopeepay|astra ?pay|brizzi|flazz|e-?money|tapcash|linkaja|jenius|sakuku/i;
 const DIGITAL_HINTS = /pulsa|paket data|\bdata\b|telkomsel|indosat|smartfren|by\.?u|\bxl\b|\baxis\b|\btri\b|three|sms|telepon|voice/i;
 const VOUCHER_HINTS = /voucher|gift ?card|redeem|steam wallet|google play|itunes/i;
-
-// Status katalog yang berarti layanan sedang tidak siap jual.
-const UNAVAILABLE_STATUS = /^(off|inactive|disabled|sold[_ -]?out|habis|empty|unavailable|not[_ ]?ready)$/i;
+const NOKOS_HINTS = /nokos|nomor virtual|virtual number|\botp\b/i;
+const UNAVAILABLE_STATUS = /^(off|inactive|disabled|sold[_ -]?out|habis|empty|unavailable|not[_ ]?ready|deposit_low)$/i;
 
 function detectCategory(apiCategoryName, variant) {
   const name = String(apiCategoryName || '');
-  for (const [key, pattern] of CATEGORY_PATTERNS) {
-    if (pattern.test(name)) return key;
-  }
+  for (const [key, pattern] of CATEGORY_PATTERNS) if (pattern.test(name)) return key;
   if (variant.order_process === 'smm') return 'smm';
   const combined = `${name} ${variant.name || ''}`;
   if (TAGIHAN_HINTS.test(combined)) return 'tagihan';
+  if (NOKOS_HINTS.test(combined)) return 'nokos';
   if (EWALLET_HINTS.test(combined)) return 'ewallet';
   if (VOUCHER_HINTS.test(combined)) return 'voucher';
   if (DIGITAL_HINTS.test(combined)) return 'digital';
@@ -86,9 +113,7 @@ const REGION_LABELS = {
 };
 
 function regionOf(name) {
-  for (const [key, pattern] of REGION_RULES) {
-    if (pattern.test(name)) return key;
-  }
+  for (const [key, pattern] of REGION_RULES) if (pattern.test(name)) return key;
   return null;
 }
 
@@ -108,7 +133,6 @@ function smmTypeOf(name) {
   return null;
 }
 
-// Jenis layanan top up digital: paket data tampil sebagai Data, isi pulsa sebagai Pulsa saja.
 export function digitalKindOf(variant) {
   const text = `${variant.productName || ''} ${variant.name || ''}`;
   if (/\bsms\b|telepon|voice|nelpon/i.test(text)) return 'sms';
@@ -123,9 +147,7 @@ function digitalTypeOf(variant) {
 
 function aplikasiGroupOf(variant) {
   const text = `${variant.productName} ${variant.name}`;
-  if (/netflix|spotify|vidio|viu|disney|hbo|youtube|apple music|wetv|iqiyi|prime|bilibili|music|streaming/i.test(text)) {
-    return 'streaming';
-  }
+  if (/netflix|spotify|vidio|viu|disney|hbo|youtube|apple music|wetv|iqiyi|prime|bilibili|music|streaming/i.test(text)) return 'streaming';
   if (/windows|office|microsoft|vpn|antivirus|idm|grammarly|google one|adobe|os\b|driver/i.test(text)) return 'tools';
   if (/canva|picsart|lightroom|capcut|filmora|editor|design/i.test(text)) return 'editor';
   if (/game|mod\b|apk mod/i.test(text)) return 'game_mod';
@@ -155,21 +177,14 @@ function tagihanGroupOf(variant) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Pemetaan variant dari respons API                                   */
+/* Pemetaan varian API -> baris services                               */
 /* ------------------------------------------------------------------ */
 
-function sellPrice(base) {
-  const price = Number(base) || 0;
-  if (!config.markupPercent) return price;
-  return Math.round(price * (1 + config.markupPercent / 100));
-}
-
-function mapVariant(apiCategory, product, variant) {
+function mapVariant(apiCategory, product, variant, markup) {
   const categoryKey = detectCategory(apiCategory?.name, variant);
   const meta = variant.provider_meta || {};
   const requiredFields = Array.isArray(variant.required_fields) ? variant.required_fields : [];
   const requiresField = (key) => requiredFields.some((field) => field.key === key && field.required !== false);
-  // Item SMM memakai note JSON, walau order_process di API kadang tertulis h2h.
   const isSmm = Boolean(variant.is_smm) || variant.order_process === 'smm' || categoryKey === 'smm';
   const orderProcess = isSmm ? 'smm' : variant.order_process || 'auto';
   const openDenom = Boolean(meta.open_denom) || requiresField('provider_qty');
@@ -179,126 +194,130 @@ function mapVariant(apiCategory, product, variant) {
   const stock = rawStock === null ? null : Number(rawStock);
   const statusOff = UNAVAILABLE_STATUS.test(status || '');
   const stockEmpty = stock !== null && stock <= 0;
-  // Item SMM yang habis/belum siap tidak ditampilkan. Nilainya ikut sync katalog,
-  // jadi item muncul lagi otomatis saat status provider kembali siap.
-  const listed = !isSmm || !(statusOff || stockEmpty);
+  const listed = isSmm ? !(statusOff || stockEmpty) : !statusOff;
+  const costAmount = Math.trunc(Number(variant.price) || 0);
+  const productName = sanitizeText(product?.name || '');
+  const name = sanitizeText(variant.name || '');
+  const base = {
+    productName,
+    name,
+  };
   return {
     id: Number(variant.id),
-    sku: variant.sku ? sanitizeText(variant.sku) : null,
-    name: sanitizeText(variant.name || ''),
-    price: Number(variant.price) || 0,
-    sellPrice: sellPrice(variant.price),
-    comparePrice:
-      Number(variant.compare_price || variant.original_price || variant.price_normal || variant.price_before) || null,
+    providerCode: String(variant.id),
+    productName,
+    name,
+    unit: variant.unit || meta.unit || (/diamond|diamonds/i.test(`${productName} ${name}`) ? 'diamond' : 'item'),
+    costAmount,
+    fallbackCostAmount: 0,
+    markupMode: markup.mode,
+    markupValue: markup.value,
+    sellAmount: calcSell(costAmount, markup.mode, markup.value),
+    minQty: Number(meta.min_qty ?? (openDenom ? 1 : 1)) || 1,
+    maxQty: Number(meta.max_qty ?? 100000) || 100000,
+    stockStatus: statusOff ? status : stockEmpty ? 'sold_out' : 'ready',
     stock,
-    status,
-    rawStatus,
-    rawStock,
-    listed,
-    // Alasan item disembunyikan, untuk panel admin.
-    hiddenReason: listed
-      ? null
-      : [statusOff ? 'status' : null, stockEmpty ? 'stok' : null].filter(Boolean).join(' + '),
-    orderProcess,
-    isSmm,
-    h2hProvider: variant.h2h_provider || null,
-    providerMeta: {
-      openDenom,
-      minQty: meta.min_qty ?? null,
-      maxQty: meta.max_qty ?? null,
-      stepQty: meta.step_qty ?? null,
-      qtyLabel: meta.qty_label || null,
+    active: listed,
+    detailLabel: meta.qty_label || null,
+    meta: {
+      sku: variant.sku ? sanitizeText(variant.sku) : null,
+      comparePrice: Number(variant.compare_price || variant.original_price || variant.price_normal || variant.price_before) || null,
+      orderProcess,
+      isSmm,
+      h2hProvider: variant.h2h_provider || null,
+      providerMeta: {
+        openDenom,
+        minQty: meta.min_qty ?? null,
+        maxQty: meta.max_qty ?? null,
+        stepQty: meta.step_qty ?? null,
+        qtyLabel: meta.qty_label || null,
+      },
+      requiredFields,
+      validation: {
+        available: Boolean(variant.validation?.available),
+        requiresZoneId: Boolean(variant.validation?.requires_zone_id) || requiresField('zone_id'),
+        fields: Array.isArray(variant.validation?.fields) ? variant.validation.fields : [],
+      },
+      description: variant.description ? sanitizeText(variant.description) : null,
+      apiCategory: apiCategory?.name || '',
+      apiCategoryId: apiCategory?.id ?? null,
+      productId: product?.id ?? null,
+      region: regionOf(name),
+      gameType: gameTypeOf(name),
+      smmType: smmTypeOf(`${productName} ${name}`),
+      digitalKind: digitalKindOf(base),
+      digitalType: digitalTypeOf(base),
+      aplikasiGroup: aplikasiGroupOf(base),
+      voucherGroup: voucherGroupOf(base),
+      ewalletGroup: ewalletGroupOf(base),
+      tagihanGroup: tagihanGroupOf(base),
+      rawStatus,
+      rawStock,
+      listed,
+      hiddenReason: listed ? null : [statusOff ? 'status' : null, stockEmpty ? 'stok' : null].filter(Boolean).join(' + ') || null,
+      updatedAt: variant.updated_at || null,
+      categoryKey,
     },
-    requiredFields,
-    validation: {
-      available: Boolean(variant.validation?.available),
-      requiresZoneId: Boolean(variant.validation?.requires_zone_id) || requiresField('zone_id'),
-      fields: Array.isArray(variant.validation?.fields) ? variant.validation.fields : [],
-    },
-    description: variant.description ? sanitizeText(variant.description) : null,
-    categoryKey,
-    apiCategory: apiCategory?.name || '',
-    apiCategoryId: apiCategory?.id ?? null,
-    productId: product?.id ?? null,
-    productName: sanitizeText(product?.name || ''),
-    region: regionOf(variant.name || ''),
-    gameType: gameTypeOf(variant.name || ''),
-    smmType: smmTypeOf(`${product?.name || ''} ${variant.name || ''}`),
-    digitalKind: digitalKindOf({ productName: product?.name || '', name: variant.name || '' }),
-    digitalType: digitalTypeOf({ productName: product?.name || '', name: variant.name || '' }),
-    aplikasiGroup: aplikasiGroupOf({ productName: product?.name || '', name: variant.name || '' }),
-    voucherGroup: voucherGroupOf({ productName: product?.name || '', name: variant.name || '' }),
-    ewalletGroup: ewalletGroupOf({ productName: product?.name || '', name: variant.name || '' }),
-    tagihanGroup: tagihanGroupOf({ productName: product?.name || '', name: variant.name || '' }),
-    updatedAt: variant.updated_at || null,
   };
 }
 
 /* ------------------------------------------------------------------ */
-/* Sinkronisasi katalog                                                */
+/* Sinkronisasi katalog ke SQLite                                      */
 /* ------------------------------------------------------------------ */
 
-function upsert(rows) {
-  for (const row of rows) {
-    const existing = state.byId.get(row.id);
-    if (existing) {
-      Object.assign(existing, row);
-    } else {
-      const mapped = row;
-      state.variants.push(mapped);
-      state.byId.set(mapped.id, mapped);
-    }
-  }
-}
+let syncing = null;
 
 export async function syncCatalog({ delta = false } = {}) {
-  if (state.syncing) return state.syncing;
-
-  state.syncing = (async () => {
-    const query = { per_page: 'all' };
-    if (delta && state.serverTime) {
-      // server_time dari API sudah dimundurkan ±10 menit; upsert tetap berdasarkan id.
-      query.updated_since = new Date(state.serverTime).toISOString();
+  if (syncing) return syncing;
+  syncing = (async () => {
+    const startedIso = new Date().toISOString();
+    const markup = markupSettings();
+    const res = await api.items({ per_page: 'all' });
+    const categories = listCategories(false);
+    for (const [index, category] of CATEGORIES.entries()) {
+      if (category.key === 'semua') continue;
+      ensureCategory({ key: category.key, name: category.title, icon: category.emoji, sortOrder: index });
     }
+    const catRows = listCategories(false);
+    const catMap = new Map(catRows.map((c) => [c.key, c.id]));
 
-    const res = await api.items(query);
+    const syncedIds = new Set();
+    let inserted = 0;
+    let updated = 0;
     const rows = [];
     for (const category of res.data || []) {
       for (const product of category.products || []) {
         for (const variant of product.variants || []) {
-          rows.push(mapVariant(category, product, variant));
+          rows.push(mapVariant(category, product, variant, markup));
         }
       }
     }
-
-    if (!delta) {
-      state.variants = rows;
-      state.byId = new Map(rows.map((row) => [row.id, row]));
-    } else {
-      upsert(rows);
-      // Buang duplikat id (jaga-jaga bila delta mengirim ulang item yang sama).
-      const seen = new Set();
-      state.variants = state.variants.filter((row) => {
-        if (seen.has(row.id)) return false;
-        seen.add(row.id);
-        return true;
-      });
+    const seen = new Set();
+    for (const row of rows) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      const categoryKey = row.meta.categoryKey;
+      row.categoryId = catMap.get(categoryKey) || catMap.get('aplikasi') || null;
+      const result = upsertProviderService(row);
+      if (result === 'inserted') inserted += 1;
+      else if (result === 'updated') updated += 1;
+      else continue;
+      syncedIds.add(row.id);
     }
-
-    state.serverTime = res.server_time || new Date().toISOString();
-    state.syncedAt = new Date();
-    state.lastError = null;
-    return rows.length;
+    // Item yang tidak muncul lagi di sync penuh ditandai nonaktif.
+    if (!delta) deactivateMissing(syncedIds, startedIso);
+    setSetting('catalog_last_sync', new Date().toISOString());
+    setSetting('catalog_last_error', '');
+    return { inserted, updated, total: rows.length, categories: categories.length };
   })()
     .catch((err) => {
-      state.lastError = err.message;
+      setSetting('catalog_last_error', String(err?.code || err?.message || err));
       throw err;
     })
     .finally(() => {
-      state.syncing = null;
+      syncing = null;
     });
-
-  return state.syncing;
+  return syncing;
 }
 
 export function startCatalogSync(onSync) {
@@ -316,38 +335,57 @@ export function startCatalogSync(onSync) {
   });
 }
 
+export function recomputeSellAmounts(mode = markupSettings().mode, value = markupSettings().value) {
+  const rows = allServiceRows();
+  let changed = 0;
+  for (const row of rows) {
+    if (row.manual === 1) continue;
+    const sell = calcSell(row.cost_amount, mode, value);
+    if (sell !== row.sell_amount || row.markup_mode !== mode || Number(row.markup_value) !== Number(value)) {
+      updateService(row.id, { sell_amount: sell, markup_mode: mode, markup_value: value });
+      changed += 1;
+    }
+  }
+  return changed;
+}
+
 export function catalogStatus() {
+  const info = catalogInfo();
   return {
-    count: state.variants.length,
-    syncedAt: state.syncedAt,
-    serverTime: state.serverTime,
-    lastError: state.lastError,
+    count: info.active,
+    total: info.total,
+    inactive: info.inactive,
+    syncedAt: getSetting('catalog_last_sync'),
+    lastError: getSetting('catalog_last_error'),
+    categories: listCategories(true).length,
   };
 }
 
 export function counts() {
+  const raw = serviceCounts();
   const out = Object.fromEntries(CATEGORIES.map((c) => [c.key, 0]));
   let total = 0;
-  for (const row of state.variants) {
-    if (row.listed === false) continue;
-    out[row.categoryKey] = (out[row.categoryKey] || 0) + 1;
-    total += 1;
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === 'semua') continue;
+    out[key] = value;
+    total += value;
   }
   out.semua = total;
   return out;
 }
 
 export function findVariant(id) {
-  return state.byId.get(Number(id)) || null;
+  return listServices({ includeHidden: false, limit: 5000 }).find((v) => v.id === Number(id)) || null;
 }
 
-/** Item SMM yang sedang disembunyikan dari katalog, untuk cek di panel admin. */
 export function hiddenSmmItems() {
-  return state.variants.filter((row) => row.listed === false);
+  return allServiceRows()
+    .filter((row) => row.meta && /"listed":false/.test(row.meta) && /"isSmm":true/.test(row.meta))
+    .map((row) => ({ id: row.id, name: row.name, status: row.stock_status, stock: row.stock }));
 }
 
 /* ------------------------------------------------------------------ */
-/* Filter chip                                                         */
+/* Filter chip, daftar, pencarian                                      */
 /* ------------------------------------------------------------------ */
 
 function option(value, label, match) {
@@ -363,33 +401,25 @@ function presentOptions(variants, field, labels, extra = {}) {
   return rows;
 }
 
-function variantsOf(catKey) {
-  const rows = catKey === 'semua' ? state.variants : state.variants.filter((v) => v.categoryKey === catKey);
-  // Item SMM yang habis tidak ikut tampil sampai statusnya siap lagi.
-  return rows.filter((v) => v.listed !== false);
-}
-
 function productNameOf(variant) {
   return (variant.productName || variant.name || '').trim();
 }
 
 function productOptions(variants, limit = 12) {
-  const counts = new Map();
+  const map = new Map();
   for (const v of variants) {
     const label = productNameOf(v);
     if (!label) continue;
     const key = slugify(label);
-    const entry = counts.get(key) || { key, label, count: 0 };
+    const entry = map.get(key) || { key, label, count: 0 };
     entry.count += 1;
-    counts.set(key, entry);
+    map.set(key, entry);
   }
   const options = [option('all', 'Semua', null)];
-  const items = [...counts.values()]
+  const items = [...map.values()]
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'id'))
     .slice(0, limit);
-  for (const item of items) {
-    options.push(option(item.key, item.label, (v) => slugify(productNameOf(v)) === item.key));
-  }
+  for (const item of items) options.push(option(item.key, item.label, (v) => slugify(productNameOf(v)) === item.key));
   return options;
 }
 
@@ -403,105 +433,11 @@ function regionDef(variants) {
   return options.length > 1 ? { key: 'region', label: 'Negara', options } : null;
 }
 
-export function filtersFor(catKey, variants = variantsOf(catKey)) {
-  if (!variants.length) return [];
-  const defs = [];
-  const add = (def) => {
-    if (def) defs.push(def);
-  };
-
-  if (catKey === 'game') {
-    add({ key: 'game', label: 'Game', options: productOptions(variants) });
-    add(regionDef(variants));
-    add({
-      key: 'jenis',
-      label: 'Jenis',
-      options: presentOptions(variants, 'gameType', { diamond: 'Diamond', membership: 'Membership' }),
-    });
-    return defs;
-  }
-
-  if (catKey === 'digital') {
-    add(digitalJenisDef(variants));
-    add(digitalTipeDef(variants));
-    add(regionDef(variants));
-    return defs;
-  }
-
-  // Semua kategori lain: pilih produk/akun dulu, lalu negara (bila ada), lalu jenis.
-  add(productDef(variants));
-  add(regionDef(variants));
-
-  if (catKey === 'smm') {
-    const options = [option('all', 'Semua', null)];
-    for (const [key, label] of [
-      ['followers', 'Followers'],
-      ['likes', 'Likes'],
-      ['saves', 'Saves'],
-      ['story', 'Story'],
-      ['views', 'Views'],
-      ['comments', 'Comments'],
-    ]) {
-      if (variants.some((v) => v.smmType === key)) options.push(option(key, label, (v) => v.smmType === key));
-    }
-    if (variants.some((v) => /indonesia/i.test(`${v.productName} ${v.name}`))) {
-      options.push(option('indonesia', 'Indonesia', (v) => /indonesia/i.test(`${v.productName} ${v.name}`)));
-    }
-    if (options.length > 1) add({ key: 'tipe', label: 'Jenis', options });
-    return defs;
-  }
-
-  if (catKey === 'aplikasi') {
-    const labels = {
-      streaming: '🎬 Streaming & Musik',
-      tools: '🛠️ Tools & Utilitas',
-      editor: '🎨 Editor & Kreatif',
-      game_mod: '🎮 Game/Aplikasi Mod',
-      edukasi: '📚 Edukasi & Produktivitas',
-      lainnya: '🗂️ Lainnya',
-    };
-    add({ key: 'grup', label: 'Grup', options: presentOptions(variants, 'aplikasiGroup', labels) });
-    return defs;
-  }
-
-  if (catKey === 'voucher') {
-    const labels = { game: '🎟️ Voucher Game', giftcard: '🎬 Gift Card', lainnya: '📋 Voucher Lainnya' };
-    add({ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'voucherGroup', labels) });
-    return defs;
-  }
-
-  if (catKey === 'ewallet') {
-    const labels = { lokal: '💵 E-Wallet Lokal', kartu: '💳 Kartu/Uang Elektronik' };
-    add({ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'ewalletGroup', labels) });
-    return defs;
-  }
-
-  if (catKey === 'tagihan') {
-    const labels = {
-      internet: '🌐 Internet & TV Kabel',
-      pln_bpjs: '🏥 BPJS & PLN',
-      utilitas: '⛽ Utilitas (Gas/PDAM)',
-      tv: '📺 TV Berlangganan',
-      lainnya: '🗂️ Lainnya',
-    };
-    add({ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'tagihanGroup', labels) });
-    return defs;
-  }
-
-  return defs;
-}
-
 function digitalJenisDef(variants) {
   const options = [option('all', 'Semua', null)];
-  if (variants.some((v) => v.digitalKind === 'pulsa')) {
-    options.push(option('pulsa', '📱 Pulsa', (v) => v.digitalKind === 'pulsa'));
-  }
-  if (variants.some((v) => v.digitalKind === 'data')) {
-    options.push(option('data', '🌐 Data', (v) => v.digitalKind === 'data'));
-  }
-  if (variants.some((v) => v.digitalKind === 'sms')) {
-    options.push(option('sms', '📞 SMS & Telepon', (v) => v.digitalKind === 'sms'));
-  }
+  if (variants.some((v) => v.digitalKind === 'pulsa')) options.push(option('pulsa', '📱 Pulsa', (v) => v.digitalKind === 'pulsa'));
+  if (variants.some((v) => v.digitalKind === 'data')) options.push(option('data', '🌐 Data', (v) => v.digitalKind === 'data'));
+  if (variants.some((v) => v.digitalKind === 'sms')) options.push(option('sms', '📞 SMS & Telepon', (v) => v.digitalKind === 'sms'));
   return { key: 'jenis', label: 'Jenis', options };
 }
 
@@ -518,10 +454,64 @@ function digitalTipeDef(variants) {
   const products = [...productCount.entries()]
     .sort((a, b) => b[1].count - a[1].count || a[1].label.localeCompare(b[1].label, 'id'))
     .slice(0, 10);
-  for (const [key, entry] of products) {
-    options.push(option(key, entry.label, (v) => v.digitalType === key));
-  }
+  for (const [key, entry] of products) options.push(option(key, entry.label, (v) => v.digitalType === key));
   return options.length > 1 ? { key: 'tipe', label: 'Layanan', options } : null;
+}
+
+export function filtersFor(catKey, variants = []) {
+  if (!variants.length) return [];
+  const defs = [];
+  const add = (def) => {
+    if (def) defs.push(def);
+  };
+  if (catKey === 'game') {
+    add({ key: 'game', label: 'Game', options: productOptions(variants) });
+    add(regionDef(variants));
+    add({ key: 'jenis', label: 'Jenis', options: presentOptions(variants, 'gameType', { diamond: 'Diamond', membership: 'Membership' }) });
+    return defs;
+  }
+  if (catKey === 'digital') {
+    add(digitalJenisDef(variants));
+    add(digitalTipeDef(variants));
+    add(regionDef(variants));
+    return defs;
+  }
+  add(productDef(variants));
+  add(regionDef(variants));
+  if (catKey === 'smm') {
+    const options = [option('all', 'Semua', null)];
+    for (const [key, label] of [
+      ['followers', 'Followers'], ['likes', 'Likes'], ['saves', 'Saves'], ['story', 'Story'], ['views', 'Views'], ['comments', 'Comments'],
+    ]) {
+      if (variants.some((v) => v.smmType === key)) options.push(option(key, label, (v) => v.smmType === key));
+    }
+    if (options.length > 1) add({ key: 'tipe', label: 'Jenis', options });
+    return defs;
+  }
+  if (catKey === 'aplikasi') {
+    const labels = {
+      streaming: '🎬 Streaming & Musik', tools: '🛠️ Tools & Utilitas', editor: '🎨 Editor & Kreatif',
+      game_mod: '🎮 Game/Aplikasi Mod', edukasi: '📚 Edukasi & Produktivitas', lainnya: '🗂️ Lainnya',
+    };
+    add({ key: 'grup', label: 'Grup', options: presentOptions(variants, 'aplikasiGroup', labels) });
+    return defs;
+  }
+  if (catKey === 'voucher') {
+    add({ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'voucherGroup', { game: '🎟️ Voucher Game', giftcard: '🎬 Gift Card', lainnya: '📋 Voucher Lainnya' }) });
+    return defs;
+  }
+  if (catKey === 'ewallet') {
+    add({ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'ewalletGroup', { lokal: '💵 E-Wallet Lokal', kartu: '💳 Kartu/Uang Elektronik' }) });
+    return defs;
+  }
+  if (catKey === 'tagihan') {
+    const labels = {
+      internet: '🌐 Internet & TV Kabel', pln_bpjs: '🏥 BPJS & PLN', utilitas: '⛽ Utilitas (Gas/PDAM)', tv: '📺 TV Berlangganan', lainnya: '🗂️ Lainnya',
+    };
+    add({ key: 'grup', label: 'Jenis', options: presentOptions(variants, 'tagihanGroup', labels) });
+    return defs;
+  }
+  return defs;
 }
 
 export function defaultFilters(catKey, filters = {}) {
@@ -536,16 +526,11 @@ export function defaultFilters(catKey, filters = {}) {
   return out;
 }
 
-/* ------------------------------------------------------------------ */
-/* Daftar & pencarian                                                  */
-/* ------------------------------------------------------------------ */
-
 export function listVariants(catKey, filters = {}, search = '') {
-  let rows = variantsOf(catKey);
+  let rows = listServices({ categoryKey: catKey === 'semua' ? 'semua' : catKey, limit: 5000 });
   let defs = [];
 
   if (catKey === 'game') {
-    // Daftar game dulu; negara dan jenis baru muncul setelah game dipilih.
     const gameDef = { key: 'game', label: 'Game', options: productOptions(rows) };
     const game = filters.game;
     const chosen = Boolean(game && game !== 'all' && game !== 'semua');
@@ -562,8 +547,6 @@ export function listVariants(catKey, filters = {}, search = '') {
       if (opt?.match) rows = rows.filter(opt.match);
     }
   } else {
-    // Pilihan pertama (produk/jenis) menyaring dulu, lalu pilihan berikutnya
-    // (negara, jenis) dihitung dari hasil saringan itu.
     const first = filtersFor(catKey, rows)[0];
     if (first) {
       const value = filters[first.key];
@@ -584,16 +567,12 @@ export function listVariants(catKey, filters = {}, search = '') {
 
   if (search) {
     const q = search.toLowerCase();
-    rows = rows.filter((v) => `${v.productName} ${v.name} ${v.sku || ''}`.toLowerCase().includes(q));
+    rows = rows.filter((v) => `${v.productName} ${v.name} ${v.sku || ''} ${v.categoryName || ''}`.toLowerCase().includes(q));
   }
 
   rows = [...rows].sort(
-    (a, b) =>
-      a.productName.localeCompare(b.productName, 'id') ||
-      a.name.localeCompare(b.name, 'id') ||
-      a.id - b.id,
+    (a, b) => a.productName.localeCompare(b.productName, 'id') || a.name.localeCompare(b.name, 'id') || a.id - b.id,
   );
-
   const pages = Math.max(1, Math.ceil(rows.length / config.pageSize));
   return { rows, total: rows.length, pages, defs };
 }
@@ -602,38 +581,27 @@ export function pageOf(catKey, filters, page, search = '') {
   const result = listVariants(catKey, filters, search);
   const current = Math.min(Math.max(1, Number(page) || 1), result.pages);
   const start = (current - 1) * config.pageSize;
-  return {
-    ...result,
-    page: current,
-    items: result.rows.slice(start, start + config.pageSize),
-  };
+  return { ...result, page: current, items: result.rows.slice(start, start + config.pageSize) };
 }
 
-export function activeFiltersText(catKey, filters) {
+export function activeFiltersText(catKey, filters, variants = []) {
   const active = [];
-  for (const def of filtersFor(catKey)) {
-    const value = filters[def.key];
+  for (const def of filtersFor(catKey, variants)) {
+    const value = filters?.[def.key];
     if (!value || value === 'all') continue;
     const opt = def.options.find((o) => o.value === value);
-    if (opt) active.push(opt.label.replace(/\s*🇮🇩$/, ' 🇮🇩'));
+    if (opt) active.push(opt.label);
   }
   return active.join(' · ');
 }
 
-export async function searchItems(text, catKey = 'semua') {
-  const res = await api.items({ search: text, per_page: 'all' });
-  const rows = [];
-  for (const category of res.data || []) {
-    for (const product of category.products || []) {
-      for (const variant of product.variants || []) {
-        const mapped = mapVariant(category, product, variant);
-        if (mapped.listed === false) continue;
-        if (catKey === 'semua' || mapped.categoryKey === catKey) rows.push(mapped);
-      }
-    }
-  }
-  rows.sort(
-    (a, b) => a.productName.localeCompare(b.productName, 'id') || a.name.localeCompare(b.name, 'id') || a.id - b.id,
-  );
-  return rows;
+/** Pencarian /search case-insensitive pada nama layanan/kategori. */
+export function searchServices(text, limit = 30) {
+  const q = String(text || '').trim().toLowerCase();
+  if (!q) return [];
+  return listServices({ limit: 5000 })
+    .filter((v) =>
+      `${v.name} ${v.productName} ${v.categoryName} ${v.sku || ''}`.toLowerCase().includes(q),
+    )
+    .slice(0, limit);
 }

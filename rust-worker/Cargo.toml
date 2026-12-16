@@ -1,0 +1,15 @@
+[package]
+name = "rust-worker"
+version = "0.1.0"
+edition = "2021"
+description = "Worker opsional Topup Store: klaim provider_jobs, cek deposit SekaliPay, submit order, heartbeat. Default mati (USE_RUST_WORKER=false)."
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+tiny_http = "0.12"
+dotenv = "0.15"
