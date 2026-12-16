@@ -18,6 +18,7 @@ export const CATEGORIES = [
   { key: 'semua', title: '🔎 SEMUA', short: 'Semua', hint: 'Pilih produk', emoji: '🔎' },
   { key: 'aplikasi', title: '🛍️ APLIKASI PREMIUM', short: 'Aplikasi Premium', hint: 'Pilih nominal/lisensi', emoji: '🛍️' },
   { key: 'game', title: '🎮 GAME 🇮🇩', short: 'Game', hint: 'Pilih nominal', emoji: '💎' },
+  { key: 'pulsa', title: '📱 PULSA', short: 'Pulsa', hint: 'Pilih operator & nominal', emoji: '📱' },
   { key: 'ewallet', title: '💳 E-WALLET', short: 'E-Wallet', hint: 'Pilih layanan', emoji: '💳' },
   { key: 'digital', title: '📶 TOP UP & DIGITAL SERVICES', short: 'Top Up & Digital', hint: 'Pilih nominal', emoji: '📶' },
   { key: 'voucher', title: '🎟️ VOUCHER', short: 'Voucher', hint: 'Pilih voucher', emoji: '🎟️' },
@@ -62,12 +63,12 @@ const CATEGORY_PATTERNS = [
   ['nokos', /nokos|nomor virtual|virtual number|otp/i],
   ['voucher', /voucher|gift\s?card|redeem|kode/i],
   ['ewallet', /e-?wallet|dompet|uang elektronik|emoney|e-money/i],
-  ['digital', /pulsa|paket data|digital service|top ?up &|operator|\bsms\b|telepon/i],
+  ['digital', /pulsa|paket data|digital service|\btop ?up\b(?!\s*game)|operator|seluler|\bsms\b|telepon/i],
   ['game', /\bgame\b|gaming/i],
   ['aplikasi', /aplikasi|premium|apk|software|langganan/i],
 ];
 
-const TAGIHAN_HINTS = /bpjs|pln|indihome|biznet|first media|iconnet|cbn|comet|pdam|tagihan|telkom|speedy|tv kabel|gas pgn|internet/i;
+const TAGIHAN_HINTS = /bpjs|pln|indihome|biznet|first media|iconnet|cbn|comet|pdam|tagihan|\btelkom\b|speedy|tv kabel|gas pgn|internet/i;
 const EWALLET_HINTS = /\bdana\b|gopay|go pay|ovo|shopeepay|astra ?pay|brizzi|flazz|e-?money|tapcash|linkaja|jenius|sakuku/i;
 const DIGITAL_HINTS = /pulsa|paket data|\bdata\b|telkomsel|indosat|smartfren|by\.?u|\bxl\b|\baxis\b|\btri\b|three|sms|telepon|voice/i;
 const VOUCHER_HINTS = /voucher|gift ?card|redeem|steam wallet|google play|itunes/i;
@@ -79,11 +80,11 @@ function detectCategory(apiCategoryName, variant) {
   for (const [key, pattern] of CATEGORY_PATTERNS) if (pattern.test(name)) return key;
   if (variant.order_process === 'smm') return 'smm';
   const combined = `${name} ${variant.name || ''}`;
-  if (TAGIHAN_HINTS.test(combined)) return 'tagihan';
   if (NOKOS_HINTS.test(combined)) return 'nokos';
   if (EWALLET_HINTS.test(combined)) return 'ewallet';
   if (VOUCHER_HINTS.test(combined)) return 'voucher';
   if (DIGITAL_HINTS.test(combined)) return 'digital';
+  if (TAGIHAN_HINTS.test(combined)) return 'tagihan';
   if (variant.order_process === 'h2h') return 'game';
   return 'aplikasi';
 }
@@ -181,7 +182,7 @@ function tagihanGroupOf(variant) {
 /* ------------------------------------------------------------------ */
 
 function mapVariant(apiCategory, product, variant, markup) {
-  const categoryKey = detectCategory(apiCategory?.name, variant);
+  let categoryKey = detectCategory(apiCategory?.name, variant);
   const meta = variant.provider_meta || {};
   const requiredFields = Array.isArray(variant.required_fields) ? variant.required_fields : [];
   const requiresField = (key) => requiredFields.some((field) => field.key === key && field.required !== false);
@@ -202,6 +203,8 @@ function mapVariant(apiCategory, product, variant, markup) {
     productName,
     name,
   };
+  // Pulsa punya menu sendiri di menu utama; data & SMS tetap di kategori digital.
+  if (categoryKey === 'digital' && digitalKindOf(base) === 'pulsa') categoryKey = 'pulsa';
   return {
     id: Number(variant.id),
     providerCode: String(variant.id),

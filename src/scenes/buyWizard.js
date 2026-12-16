@@ -88,8 +88,8 @@ async function promptStep(ctx, session) {
   }
   if (step === 'target') {
     let prompt = 'Masukkan <b>nomor tujuan</b> (nomor HP / ID pelanggan).';
-    if (variant.categoryKey === 'digital' && variant.digitalKind === 'data') prompt = 'Masukkan <b>nomor HP tujuan</b> untuk paket data.';
-    else if (variant.categoryKey === 'digital' && variant.digitalKind === 'pulsa') prompt = 'Masukkan <b>nomor HP tujuan</b> untuk isi pulsa.';
+    if (variant.digitalKind === 'data') prompt = 'Masukkan <b>nomor HP tujuan</b> untuk paket data.';
+    else if (variant.digitalKind === 'pulsa' && (variant.categoryKey === 'digital' || variant.categoryKey === 'pulsa')) prompt = 'Masukkan <b>nomor HP tujuan</b> untuk isi pulsa.';
     else if (variant.categoryKey === 'nokos') prompt = 'Masukkan <b>negara / provider</b> nomor virtual yang dituju.';
     return ask(ctx, `${head}\n${prompt}`, cancelKb());
   }
