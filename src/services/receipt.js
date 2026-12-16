@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { getSetting } from '../db/settings.js';
 import { getDb } from '../db/index.js';
 import { updateOrder } from '../db/orders.js';
-import { retryNet } from './netRetry.js';
+import { isAmbiguousNetError, retryNet } from './netRetry.js';
 import { storeSettings, storeName } from './settings.js';
 import { attachTopupProof } from './topup.js';
 import { escapeHtml, formatDate, formatReceiptDate, paymentMethodLabel, rupiah, statusLabel, truncate } from '../ui/format.js';
@@ -552,6 +552,7 @@ export async function sendReceipt(order, { caption = null } = {}) {
     }
   }
 
+  let skipTextFallback = false;
   if (imageBuffer) {
     try {
       const photoCaption = caption || `🧾 <b>Struk #${order.id}</b> · ${statusLabel(order.status)}`;
@@ -566,12 +567,14 @@ export async function sendReceipt(order, { caption = null } = {}) {
         .prepare('INSERT INTO receipts (order_id, template_name, image_file_id) VALUES (?, ?, ?)')
         .run(order.code, 'canva', fileId);
     } catch (err) {
-      console.warn('[receipt] kirim foto gagal, fallback teks:', err.message);
+      // Koneksi putus setelah kirim: foto mungkin sudah sampai, jangan kirim struk teks kedua.
+      if (isAmbiguousNetError(err)) skipTextFallback = true;
+      console.warn('[receipt] kirim foto gagal:' + (skipTextFallback ? ' (tidak kirim teks ulang)' : ' fallback teks'), err.message);
       imageBuffer = null;
     }
   }
 
-  if (!imageBuffer) {
+  if (!imageBuffer && !skipTextFallback) {
     await notifyUser(telegramId, text, kb ? { reply_markup: kb } : {});
   }
 
