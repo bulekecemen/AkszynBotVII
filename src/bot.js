@@ -1,6 +1,7 @@
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 import path from 'node:path';
+import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { Telegraf } from 'telegraf';
 import { config, validateConfig, isAdmin, isAiEnabled } from './config.js';
@@ -70,7 +71,10 @@ function guard(ctx, fn) {
 }
 
 export function createBot() {
-  const bot = new Telegraf(config.botToken);
+  // Tanpa keep-alive: koneksi idle di jaringan seluler/Termux bisa diputus diam-diam,
+  // lalu request upload (sendPhoto) memakai socket mati dan gagal "socket hang up".
+  const telegramAgent = new https.Agent({ keepAlive: false, timeout: 60_000 });
+  const bot = new Telegraf(config.botToken, { telegram: { agent: telegramAgent } });
   bindBot(bot);
   bot.use(sessionMiddleware());
   bot.use(async (ctx, next) => {
