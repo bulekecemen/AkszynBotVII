@@ -1,20 +1,28 @@
 {
-  "name": "telgaram-store-bot",
-  "version": "1.0.0",
+  "name": "topup-store-bot",
+  "version": "2.0.0",
   "private": true,
-  "description": "Bot Telegram Telgaram Store - katalog & order via API Reseller SekaliPay",
+  "description": "Bot Telegram Topup Store - katalog, order, saldo, struk gambar, backup SQLite (Telegraf v4 ESM + SQLite)",
   "type": "module",
-  "main": "src/index.js",
+  "main": "src/bot.js",
   "engines": {
     "node": ">=18.17"
   },
   "scripts": {
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
+    "start": "node src/bot.js",
+    "dev": "node --watch src/bot.js",
+    "migrate": "node src/db/migrate.js",
+    "receipt:preview": "node scripts/preview-receipt.js"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.1.0",
+    "@napi-rs/canvas": "^1.2.1",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "node-cron": "^4.6.0",
     "telegraf": "^4.16.3"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^13.2.0"
   }
 }

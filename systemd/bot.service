@@ -1,0 +1,20 @@
+[Unit]
+Description=Topup Store Telegram Bot (Telegraf + SQLite)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/telgaram
+EnvironmentFile=/opt/telgaram/.env
+ExecStart=/usr/bin/node src/bot.js
+Restart=always
+RestartSec=5
+# Shutdown rapi: bot menutup DB & cron saat SIGTERM
+KillSignal=SIGTERM
+TimeoutStopSec=15
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

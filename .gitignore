@@ -1,5 +1,21 @@
+# Dependensi & rahasia
 node_modules/
 .env
-data/
+.env.*
+!.env.example
+
+# Database & data runtime
+data/*.db
+data/*.db-*
+data/*.json
+data/backups/
+backup/
+preview/
 *.log
+
+# Rust worker
+rust-worker/target/
+
+# OS / editor
 .DS_Store
+Thumbs.db

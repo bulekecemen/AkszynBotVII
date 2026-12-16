@@ -5,16 +5,16 @@
     "update_url": null
   },
   "exported_at": "2026-12-14T00:00:00+00:00",
-  "name": "Telgaram Store Bot",
+  "name": "Topup Store Bot",
   "author": "bulekecemen",
-  "description": "Bot Telegram Telgaram Store (Node.js + Telegraf) dengan server webhook SekaliPay di port alokasi panel. Variabel egg dipakai langsung sebagai environment variable, jadi .env tidak wajib. Webhook butuh URL publik HTTPS: pakai reverse proxy atau Cloudflare Tunnel.",
+  "description": "Bot Telegram Topup Store (Node.js + Telegraf + SQLite) dengan katalog, saldo, struk gambar, backup ke channel, dan server webhook SekaliPay di port alokasi panel. Variabel egg dipakai langsung sebagai environment variable, jadi .env tidak wajib. Webhook butuh URL publik HTTPS: pakai reverse proxy atau Cloudflare Tunnel.",
   "features": null,
   "docker_images": {
     "Node.js 22": "ghcr.io/pterodactyl/yolks:nodejs_22",
     "Node.js 20": "ghcr.io/pterodactyl/yolks:nodejs_20"
   },
   "file_denylist": [],
-  "startup": "if [[ -d .git ]] && [[ \"{{AUTO_UPDATE}}\" == \"1\" ]]; then git pull --ff-only || true; fi; if [[ ! -d node_modules ]]; then /usr/local/bin/npm install --omit=dev; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/index.js",
+  "startup": "if [[ -d .git ]] && [[ \"{{AUTO_UPDATE}}\" == \"1\" ]]; then git pull --ff-only || true; fi; if [[ ! -d node_modules ]]; then /usr/local/bin/npm install --omit=dev; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/bot.js",
   "config": {
     "files": {},
     "startup": "{\"done\": [\"[server]\"]}",
@@ -29,6 +29,66 @@
     }
   },
   "variables": [
+    {
+      "name": "Admin IDs (owner/operator)",
+      "description": "Telegram user ID admin, pisahkan koma. Minimal satu.",
+      "env_variable": "ADMIN_IDS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Owner IDs",
+      "description": "Telegram user ID owner (hak penuh: markup, API, hapus data, lihat modal, ekspor CSV).",
+      "env_variable": "OWNER_IDS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Grup Admin ID",
+      "description": "ID grup privat untuk notifikasi order, konfirmasi saldo, alert deposit. Contoh -1001234567890.",
+      "env_variable": "ADMIN_GROUP_ID",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Channel Backup ID",
+      "description": "ID channel privat arsip backup .db dan struk (opsional).",
+      "env_variable": "BACKUP_CHANNEL_ID",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Path Database",
+      "description": "Lokasi file SQLite di volume persisten. Default data/bot.db.",
+      "env_variable": "DB_PATH",
+      "default_value": "data/bot.db",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "DRY_RUN",
+      "description": "true = order tidak dikirim ke provider (uji coba alur).",
+      "env_variable": "DRY_RUN",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
     {
       "name": "Token Bot Telegram",
       "description": "Token dari @BotFather.",

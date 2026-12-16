@@ -1,0 +1,17 @@
+[Unit]
+Description=Topup Store Rust Worker (opsional, default mati)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/telgaram/rust-worker
+EnvironmentFile=/opt/telgaram/.env
+ExecStart=/opt/telgaram/rust-worker/target/release/rust-worker
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
