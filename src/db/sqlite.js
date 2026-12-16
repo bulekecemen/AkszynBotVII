@@ -4,6 +4,7 @@
 // bawaan Node (22.13+ tanpa flag; backup() butuh 22.16+) dengan pembungkus
 // API yang mirip better-sqlite3.
 import { createRequire } from 'node:module';
+import { config } from '../config.js';
 
 const require = createRequire(import.meta.url);
 
@@ -11,7 +12,7 @@ let nodeSqlite;
 let nodeSqliteLoaded = false;
 
 function loadBetterSqlite() {
-  if (process.env.SQLITE_DRIVER === 'node') return null;
+  if (config.sqliteDriver === 'node') return null;
   try {
     const mod = require('better-sqlite3');
     const BetterSqlite = mod.default || mod;
@@ -129,7 +130,7 @@ export function openDatabase(filename, options = {}) {
     }
     return new NodeSqliteCompat(filename, options);
   }
-  if (process.env.SQLITE_DRIVER === 'node') {
+  if (config.sqliteDriver === 'node') {
     throw new Error(
       'SQLITE_DRIVER=node dipaksa, tetapi node:sqlite tidak tersedia. Butuh Node 22.13+ ' +
         '(tanpa flag) atau Node 22.5+ dengan --experimental-sqlite.',

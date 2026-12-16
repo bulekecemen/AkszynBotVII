@@ -16,10 +16,10 @@ function connText() {
   const set = storeSettings();
   return [
     '🔌 <b>Koneksi API</b>',
-    `<blockquote>Mode: ${config.webhookUrl ? 'Webhook' : 'Long Polling'}\nDRY_RUN: ${config.dryRun ? 'AKTIF (order tidak dikirim ke provider)' : 'nonaktif'}\nAPI key SekaliPay: ${maskSecret(config.sekalipayApiKey)} (dari .env)\nSecret webhook SekaliPay: ${maskSecret(config.sekalipayWebhookSecret)} (dari .env)\nAPI merchant: ${maskSecret(process.env.MERCHANT_API_KEY)} · secret merchant: ${maskSecret(process.env.MERCHANT_SECRET_KEY)}\nURL publik: ${escapeHtml(set.publicUrlOverride || config.publicUrl || '-')}\nWebhook bot: ${escapeHtml(config.webhookUrl || '-')}\nDeposit tersedia: ${deposit.available === null ? 'belum ada snapshot' : rupiah(deposit.available)}${deposit.at ? ` (${formatDate(deposit.at)})` : ''}\nRust worker: ${config.useRustWorker ? `aktif (${worker.alive ? 'heartbeat hidup' : 'heartbeat mati'})` : 'nonaktif (Node langsung)'}\nIsi saldo otomatis: ${isAutoTopupEnabled() ? `aktif (${config.qrisProvider})` : 'nonaktif'}</blockquote>`,
+    `<blockquote>Mode: ${config.webhookUrl ? 'Webhook' : 'Long Polling'}\nDRY_RUN: ${config.dryRun ? 'AKTIF (order tidak dikirim ke provider)' : 'nonaktif'}\nAPI key SekaliPay: ${maskSecret(config.sekalipayApiKey)} (dari .env/panel)\nSecret webhook SekaliPay: ${maskSecret(config.sekalipayWebhookSecret)} (dari .env/panel)\nAPI merchant: ${maskSecret(config.merchantApiKey)} · secret merchant: ${maskSecret(config.merchantSecretKey)}\nURL publik: ${escapeHtml(set.publicUrlOverride || config.publicUrl || '-')}\nWebhook bot: ${escapeHtml(config.webhookUrl || '-')}\nDeposit tersedia: ${deposit.available === null ? 'belum ada snapshot' : rupiah(deposit.available)}${deposit.at ? ` (${formatDate(deposit.at)})` : ''}\nRust worker: ${config.useRustWorker ? `aktif (${worker.alive ? 'heartbeat hidup' : 'heartbeat mati'})` : 'nonaktif (Node langsung)'}\nIsi saldo otomatis: ${isAutoTopupEnabled() ? `aktif (${config.qrisProvider})` : 'nonaktif'}</blockquote>`,
     '🔐 <b>Backup SQLite</b>',
     `<blockquote>${escapeHtml(backupInfoText())}\nBackup terakhir: ${escapeHtml(backupSummary().lastText)}</blockquote>`,
-    '<i>API key dan secret hanya disimpan di .env, tidak pernah ditampilkan penuh.</i>',
+    '<i>API key dan secret bisa diatur di .env atau Panel → Pengaturan .env (disimpan di database), dan tidak pernah ditampilkan penuh.</i>',
   ].join('\n');
 }
 
@@ -43,9 +43,9 @@ export async function handleConnectionAdmin(ctx, session, rest) {
   }
   if (action === 'reset') {
     if (!isOwnerCtx(ctx)) return answerCb(ctx, 'Hanya OWNER yang bisa mengembalikan pengaturan ke .env.', true);
-    await answerCb(ctx, 'Semua pengaturan panel dikembalikan ke .env.');
     resetPanelSettings();
     logAdmin(ctx.from.id, 'settings_reset_env', 'settings', 'panel');
+    await answerCb(ctx, 'Pengaturan panel dan .env dikembalikan ke file .env.');
     return viewConnectionAdmin(ctx);
   }
   if (action === 'deposit') {

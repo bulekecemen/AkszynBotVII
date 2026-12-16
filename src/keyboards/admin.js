@@ -4,7 +4,7 @@ export function adminHomeKeyboard() {
   return keyboard([
     [button('🛒 Katalog & Harga', 'adm:cat'), button('👥 Pengguna & Saldo', 'adm:usr')],
     [button('🎨 Tampilan Toko', 'adm:look'), button('🔌 Koneksi API', 'adm:conn')],
-    [button('📊 Laporan', 'adm:rep')],
+    [button('📊 Laporan', 'adm:rep'), button('⚙️ Pengaturan .env', 'adm:env')],
     [button('🏠 Menu Utama', 'm:main')],
   ]);
 }
@@ -48,7 +48,8 @@ export function receiptAdminKeyboard() {
 export function connectionAdminKeyboard() {
   return keyboard([
     [button('✏️ URL Publik', 'adm:conn:public_url'), button('🛡️ Verifikasi User', 'adm:v:menu')],
-    [button('♻️ Kembalikan ke .env', 'adm:conn:reset'), button('🔄 Cek Deposit', 'adm:conn:deposit')],
+    [button('⚙️ Pengaturan .env', 'adm:env'), button('🔄 Cek Deposit', 'adm:conn:deposit')],
+    [button('♻️ Kembalikan ke .env', 'adm:conn:reset')],
     [button('◀️ Kembali', 'adm:home'), button('🏠 Menu Utama', 'm:main')],
   ]);
 }

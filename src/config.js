@@ -16,7 +16,7 @@ function int(value, fallback) {
 
 function bool(value, fallback = false) {
   if (value === undefined || value === null || value === '') return fallback;
-  return /^(1|true|yes|on|ya)$/i.test(String(value).trim());
+  return /^(1|true|yes|on|ya|aktif)$/i.test(String(value).trim());
 }
 
 function idList(value) {
@@ -30,11 +30,12 @@ function trimSlash(url) {
   return String(url || '').replace(/\/+$/, '');
 }
 
+const baseAdminIds = idList(process.env.ADMIN_IDS);
 const ownerIds = idList(process.env.OWNER_IDS);
 const operatorIds = idList(process.env.OPERATOR_IDS);
-const adminIds = [...new Set([...idList(process.env.ADMIN_IDS), ...ownerIds, ...operatorIds])];
 
-export const config = {
+/** Nilai default dari env saat boot. */
+const envDefaults = {
   // Bot
   botToken: str(process.env.BOT_TOKEN),
   botUsername: str(process.env.BOT_USERNAME).replace(/^@/, ''),
@@ -48,11 +49,12 @@ export const config = {
 
   // Database
   dbPath: str(process.env.DB_PATH, 'data/bot.db'),
+  sqliteDriver: str(process.env.SQLITE_DRIVER, '').toLowerCase(),
 
   // Admin & backup
   ownerIds,
   operatorIds,
-  adminIds,
+  adminIds: [...new Set([...baseAdminIds, ...ownerIds, ...operatorIds])],
   adminGroupId: str(process.env.ADMIN_GROUP_ID, str(process.env.ADMIN_CHAT_ID)),
   backupChannelId: str(process.env.BACKUP_CHANNEL_ID),
   backupEnabled: bool(process.env.BACKUP_ENABLED, true),
@@ -78,6 +80,8 @@ export const config = {
   ),
   sekalipayApiKey: str(process.env.SEKALIPAY_API_KEY),
   sekalipayWebhookSecret: str(process.env.SEKALIPAY_WEBHOOK_SECRET),
+  merchantApiKey: str(process.env.MERCHANT_API_KEY),
+  merchantSecretKey: str(process.env.MERCHANT_SECRET_KEY),
   depositMinAlert: int(process.env.DEPOSIT_MIN_ALERT, 100_000),
   providerTimeoutSecs: Math.max(3, int(process.env.PROVIDER_TIMEOUT_SECS, 15)),
   maxRetries: Math.max(0, int(process.env.MAX_RETRIES, 5)),
@@ -140,6 +144,54 @@ export const config = {
   useRustWorker: bool(process.env.USE_RUST_WORKER, false),
   rustBindAddr: str(process.env.RUST_BIND_ADDR, '127.0.0.1:8080'),
 };
+
+/** Override dari panel admin (disimpan di tabel settings). */
+const overrides = {};
+
+function resolve(key) {
+  if (key === 'adminIds') {
+    const base = Object.prototype.hasOwnProperty.call(overrides, 'adminIds') ? overrides.adminIds : baseAdminIds;
+    return [...new Set([...base, ...resolve('ownerIds'), ...resolve('operatorIds')])];
+  }
+  return Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : envDefaults[key];
+}
+
+export const config = {};
+for (const key of Object.keys(envDefaults)) {
+  Object.defineProperty(config, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return resolve(key);
+    },
+    set(value) {
+      envDefaults[key] = value;
+    },
+  });
+}
+
+/** Terapkan override yang sudah di-parse ke config aktif. */
+export function applyConfigOverrides(map = {}) {
+  for (const [key, value] of Object.entries(map)) {
+    if (Object.prototype.hasOwnProperty.call(envDefaults, key)) overrides[key] = value;
+  }
+}
+
+export function clearConfigOverride(key) {
+  delete overrides[key];
+}
+
+export function clearAllConfigOverrides() {
+  for (const key of Object.keys(overrides)) delete overrides[key];
+}
+
+export function getEnvDefault(key) {
+  return envDefaults[key];
+}
+
+export function isConfigOverridden(key) {
+  return Object.prototype.hasOwnProperty.call(overrides, key);
+}
 
 export function isOwner(id) {
   return id !== undefined && id !== null && config.ownerIds.includes(String(id));

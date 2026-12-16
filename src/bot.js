@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Telegraf } from 'telegraf';
 import { config, validateConfig, isAdmin, isAiEnabled } from './config.js';
+import { loadEnvValues } from './services/envSettings.js';
 import { ensureUser, getUserById } from './db/users.js';
 import { closeDb } from './db/index.js';
 import { setSetting } from './db/settings.js';
@@ -237,6 +238,7 @@ function startSweeps(bot) {
 }
 
 async function main() {
+  loadEnvValues();
   const problems = validateConfig();
   if (problems.length) {
     console.error('[config] Konfigurasi belum lengkap. Isi .env lalu jalankan ulang:');

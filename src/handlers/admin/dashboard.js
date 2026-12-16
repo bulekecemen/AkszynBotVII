@@ -17,6 +17,7 @@ import { handleReceiptAdmin, handleReceiptAdminText, handleReceiptAdminPhoto } f
 import { handleVerifyAdmin, handleVerifyAdminText } from './verifyAdmin.js';
 import { handleTopupAdminCallback, handleOrderAdminCallback } from '../../scenes/adminConfirmTopup.js';
 import { handleAdminBalanceText } from '../../scenes/adminBalance.js';
+import { handleEnvAdmin, handleEnvAdminText } from './envAdmin.js';
 
 export async function showAdminPanel(ctx) {
   const db = getDb();
@@ -45,6 +46,7 @@ export async function handleAdminCallback(ctx, session, rest) {
   if (section === 'look') return handleLookAdmin(ctx, session, args);
   if (section === 'rcpt') return handleReceiptAdmin(ctx, session, args);
   if (section === 'conn') return handleConnectionAdmin(ctx, session, args);
+  if (section === 'env') return handleEnvAdmin(ctx, session, args);
   if (section === 'v') return handleVerifyAdmin(ctx, session, args);
   if (section === 'usr') return handleUsersAdmin(ctx, session, args);
   if (section === 'rep') return handleReportAdmin(ctx, session, args);
@@ -62,6 +64,7 @@ export async function handleAdminText(ctx, session, admin, text) {
   if (admin.action.startsWith('look:')) return handleLookAdminText(ctx, session, admin, text);
   if (admin.action.startsWith('rcpt:')) return handleReceiptAdminText(ctx, session, admin, text);
   if (admin.action.startsWith('conn:')) return handleConnectionAdminText(ctx, session, admin, text);
+  if (admin.action.startsWith('env:')) return handleEnvAdminText(ctx, session, admin, text);
   if (admin.action.startsWith('v:')) return handleVerifyAdminText(ctx, session, admin, text);
   if (admin.action.startsWith('usr:')) return handleUsersAdminText(ctx, session, admin, text);
   if (admin.action.startsWith('bcast')) return handleBroadcastAdminText(ctx, session, admin, text);

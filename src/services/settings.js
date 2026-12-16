@@ -1,6 +1,6 @@
 import { getSetting, setSetting } from '../db/settings.js';
 import { getDb } from '../db/index.js';
-import { config } from '../config.js';
+import { config, clearAllConfigOverrides } from '../config.js';
 
 export function storeName() {
   return getSetting('store_name', config.storeName) || config.storeName;
@@ -44,5 +44,8 @@ export const PANEL_KEYS = [
 
 export function resetPanelSettings() {
   const placeholders = PANEL_KEYS.map(() => '?').join(',');
-  getDb().prepare(`DELETE FROM settings WHERE key IN (${placeholders})`).run(...PANEL_KEYS);
+  const db = getDb();
+  db.prepare(`DELETE FROM settings WHERE key IN (${placeholders})`).run(...PANEL_KEYS);
+  db.prepare("DELETE FROM settings WHERE key LIKE 'env:%'").run();
+  clearAllConfigOverrides();
 }
