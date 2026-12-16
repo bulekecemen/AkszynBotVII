@@ -17,7 +17,26 @@ export function itemEmoji(variant) {
   return cat?.emoji || '🛒';
 }
 
+/** Nama singkat item game, contoh: "1.045 Diamonds (indonesia)" -> "DIAMOND 1.045". */
+export function shortGameName(variant) {
+  const raw = String(variant.name || variant.productName || '').trim();
+  const cleaned = raw
+    .replace(/\s*\([^)]*\)/g, ' ')
+    .replace(/\s*\[[^\]]*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const source = cleaned || raw;
+  const diamonds =
+    source.match(/(\d[\d.,]*(?:\s*\+\s*\d+)?)\s*diamonds?\b/i) ||
+    source.match(/\bdiamonds?\s*(\d[\d.,]*(?:\s*\+\s*\d+)?)\b/i);
+  if (diamonds) return `DIAMOND ${diamonds[1].replace(/[.,]+$/, '').replace(/\s+/g, '')}`;
+  return source.toUpperCase();
+}
+
 export function itemButton(variant, suffix = '') {
+  if (variant.categoryKey === 'game') {
+    return button(truncateButton(`${itemEmoji(variant)} ${shortGameName(variant)}`, 60), `svc:${variant.id}`);
+  }
   const price = ` — ${rupiah(variant.sellPrice)}${suffix}`;
   const prefix = `${itemEmoji(variant)} `;
   const name = truncateButton(itemName(variant), Math.max(10, 62 - prefix.length - price.length));
@@ -48,7 +67,7 @@ export function detailKeyboard(variant, { maintenance = false } = {}) {
   const rows = [];
   const available = variant.listed !== false && variant.active !== false && !maintenance;
   if (available) rows.push([button('🛒 Beli Sekarang', `b:start:${variant.id}`)]);
-  rows.push([button('◀️ Kembali', 'nav:back'), button('🏠 Menu Utama', 'm:main')]);
+  rows.push([button('◀️ Kembali', 'nav:list'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);
 }
 

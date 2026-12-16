@@ -157,7 +157,7 @@ export async function startBuy(ctx, user, serviceId) {
   if (!serviceAvailable(row)) {
     return ctx.reply(`${t(langOf(user), 'unavailable')}\n<blockquote>${escapeHtml(variant.name)} — ${escapeHtml(variant.productName || '')}</blockquote>`, {
       parse_mode: 'HTML',
-      reply_markup: keyboard([[button('◀️ Kembali', 'nav:back'), button('🏠 Menu Utama', 'm:main')]]).reply_markup,
+      reply_markup: keyboard([[button('◀️ Kembali', 'nav:list'), button('🏠 Menu Utama', 'm:main')]]).reply_markup,
     });
   }
   const session = ctx.session;

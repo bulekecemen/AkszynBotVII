@@ -470,7 +470,6 @@ export function filtersFor(catKey, variants = []) {
   if (catKey === 'game') {
     add({ key: 'game', label: 'Game', options: productOptions(variants) });
     add(regionDef(variants));
-    add({ key: 'jenis', label: 'Jenis', options: presentOptions(variants, 'gameType', { diamond: 'Diamond', membership: 'Membership' }) });
     return defs;
   }
   if (catKey === 'digital') {
@@ -532,23 +531,34 @@ export function defaultFilters(catKey, filters = {}) {
 export function listVariants(catKey, filters = {}, search = '') {
   let rows = listServices({ categoryKey: catKey === 'semua' ? 'semua' : catKey, limit: 5000 });
   let defs = [];
+  let stage = null;
+  let choice = null;
 
   if (catKey === 'game') {
     const gameDef = { key: 'game', label: 'Game', options: productOptions(rows) };
     const game = filters.game;
     const chosen = Boolean(game && game !== 'all' && game !== 'semua');
-    if (chosen) {
-      const opt = gameDef.options.find((o) => o.value === game);
-      if (opt?.match) rows = rows.filter(opt.match);
+    // Tahap 1: pilih game. Daftar game tidak diulang dan nominal belum ditampilkan.
+    if (!chosen) {
+      return { rows: [], total: 0, pages: 1, defs: [gameDef], stage: 'game', choice: null };
     }
-    const restDefs = chosen ? filtersFor(catKey, rows).filter((def) => def.key !== 'game') : [];
-    defs = [gameDef, ...restDefs];
-    for (const def of restDefs) {
-      const value = filters[def.key];
-      if (!value || value === 'all' || value === 'semua') continue;
-      const opt = def.options.find((o) => o.value === value);
-      if (opt?.match) rows = rows.filter(opt.match);
+    const gameOpt = gameDef.options.find((o) => o.value === game);
+    if (gameOpt?.match) rows = rows.filter(gameOpt.match);
+    choice = gameOpt?.label || game;
+    // Tahap 2: jika game punya beberapa region, tampilkan menu region saja.
+    const regions = regionDef(rows);
+    if (regions) {
+      const region = filters.region;
+      const regionChosen = typeof region === 'string' && region !== '';
+      if (!regionChosen) {
+        return { rows: [], total: 0, pages: 1, defs: [regions], stage: 'region', choice };
+      }
+      const regionOpt = regions.options.find((o) => o.value === region);
+      if (regionOpt?.match) rows = rows.filter(regionOpt.match);
     }
+    // Tahap 3: daftar diamond, urut dari termurah ke termahal.
+    defs = [];
+    stage = 'items';
   } else {
     const first = filtersFor(catKey, rows)[0];
     if (first) {
@@ -573,11 +583,13 @@ export function listVariants(catKey, filters = {}, search = '') {
     rows = rows.filter((v) => `${v.productName} ${v.name} ${v.sku || ''} ${v.categoryName || ''}`.toLowerCase().includes(q));
   }
 
-  rows = [...rows].sort(
-    (a, b) => a.productName.localeCompare(b.productName, 'id') || a.name.localeCompare(b.name, 'id') || a.id - b.id,
+  rows = [...rows].sort((a, b) =>
+    catKey === 'game'
+      ? (Number(a.sellPrice) || 0) - (Number(b.sellPrice) || 0) || a.name.localeCompare(b.name, 'id') || a.id - b.id
+      : a.productName.localeCompare(b.productName, 'id') || a.name.localeCompare(b.name, 'id') || a.id - b.id,
   );
   const pages = Math.max(1, Math.ceil(rows.length / config.pageSize));
-  return { rows, total: rows.length, pages, defs };
+  return { rows, total: rows.length, pages, defs, stage, choice };
 }
 
 export function pageOf(catKey, filters, page, search = '') {

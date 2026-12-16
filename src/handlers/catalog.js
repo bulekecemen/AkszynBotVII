@@ -16,15 +16,31 @@ export async function showCategory(ctx, session, catKey, page = 1) {
   session.filters[catKey] = filters;
   const result = pageOf(catKey, filters, page, '');
   const category = CATEGORY_MAP.get(catKey);
-  const lines = [
-    `<b>${escapeHtml(category.title)}</b> — ${escapeHtml(category.hint)}`,
-    `<blockquote>Total: ${result.total} layanan\nHalaman ${result.page} / ${result.pages}${isMaintenance() ? '\n🚧 Maintenance: pembelian sementara nonaktif' : ''}</blockquote>`,
-  ];
-  const filterText = activeFiltersText(catKey, filters, result.rows);
-  if (filterText) lines.push(`Filter: ${escapeHtml(filterText)}`);
+  const maint = isMaintenance() ? '\n🚧 Maintenance: pembelian sementara nonaktif' : '';
+  let lines;
+  if (catKey === 'game' && result.stage === 'game') {
+    lines = [
+      `<b>${escapeHtml(category.title)}</b> — Pilih game`,
+      `<blockquote>Pilih game dulu untuk melihat pilihan nominal.${maint}</blockquote>`,
+    ];
+  } else if (catKey === 'game' && result.stage === 'region') {
+    lines = [
+      `<b>${escapeHtml(category.title)}</b> — ${escapeHtml(result.choice || 'Pilih region')}`,
+      `<blockquote>Pilih region untuk melihat daftar diamond.${maint}</blockquote>`,
+    ];
+  } else {
+    lines = [
+      `<b>${escapeHtml(category.title)}</b> — ${escapeHtml(category.hint)}`,
+      `<blockquote>Total: ${result.total} layanan\nHalaman ${result.page} / ${result.pages}${maint}</blockquote>`,
+    ];
+    const filterText = activeFiltersText(catKey, filters, result.rows);
+    if (filterText) lines.push(`Filter: ${escapeHtml(filterText)}`);
+    if (catKey === 'game') lines.push('Urut: termurah → termahal');
+  }
 
   const rows = [];
-  if (!result.items.length) rows.push([button('🔎 Cari', `cari:${catKey}`)]);
+  const stepMenu = catKey === 'game' && result.stage !== 'items';
+  if (!result.items.length && !stepMenu) rows.push([button('🔎 Cari', `cari:${catKey}`)]);
   rows.push(...chipsKeyboard(catKey, result.defs, filters, result.page));
   rows.push(...result.items.map((v) => [itemButton(v)]));
   rows.push(...listNavKeyboard(catKey, result.page, result.pages));
@@ -72,7 +88,11 @@ export async function handleCatalogCallback(ctx, session, user, parts, ns) {
     const next = { ...(session.filters[catKey] || {}), [key]: value };
     const primary = catKey === 'game' ? 'game' : catKey === 'digital' ? 'jenis' : 'produk';
     if (key === primary) {
-      for (const k of Object.keys(next)) if (k !== key) next[k] = 'all';
+      for (const k of Object.keys(next)) {
+        if (k === key) continue;
+        if (catKey === 'game') delete next[k];
+        else next[k] = 'all';
+      }
     }
     session.filters[catKey] = next;
     return showCategory(ctx, session, catKey, Number(page) || 1);
@@ -83,7 +103,17 @@ export async function handleCatalogCallback(ctx, session, user, parts, ns) {
   }
   if (ns === 'nav') {
     await answerCb(ctx);
-    if (session.lastList) return showCategory(ctx, session, session.lastList.catKey, session.lastList.page);
+    const lastCat = session.lastList?.catKey || 'semua';
+    const lastPage = session.lastList?.page || 1;
+    if (parts[1] === 'list') return showCategory(ctx, session, lastCat, lastPage);
+    if (lastCat === 'game') {
+      const f = { ...(session.filters.game || {}) };
+      if (f.region !== undefined) delete f.region;
+      else if (f.game && f.game !== 'all') delete f.game;
+      session.filters.game = f;
+      return showCategory(ctx, session, 'game', 1);
+    }
+    if (session.lastList) return showCategory(ctx, session, lastCat, lastPage);
     return showCategory(ctx, session, 'semua', 1);
   }
   if (ns === 'cari') {
