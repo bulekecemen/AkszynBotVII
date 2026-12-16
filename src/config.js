@@ -150,12 +150,20 @@ const envDefaults = {
 /** Override dari panel admin (disimpan di tabel settings). */
 const overrides = {};
 
+/** ID grup contoh dari .env.example; dianggap belum diatur. */
+export function isPlaceholderGroupId(value) {
+  const text = String(value ?? '').trim();
+  return text === '-1001234567890' || text === '1001234567890';
+}
+
 function resolve(key) {
   if (key === 'adminIds') {
     const base = Object.prototype.hasOwnProperty.call(overrides, 'adminIds') ? overrides.adminIds : baseAdminIds;
     return [...new Set([...base, ...resolve('ownerIds'), ...resolve('operatorIds')])];
   }
-  return Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : envDefaults[key];
+  const value = Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : envDefaults[key];
+  if (key === 'adminGroupId' && isPlaceholderGroupId(value)) return '';
+  return value;
 }
 
 export const config = {};
