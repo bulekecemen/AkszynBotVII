@@ -36,49 +36,26 @@ export function memberLines(user, { admin = false } = {}) {
   return rows;
 }
 
-/** Lebar tampilan teks di font monospace (emoji lebar = 2, variation selector = 0). */
-function displayWidth(text) {
-  let width = 0;
-  for (const ch of String(text)) {
-    const code = ch.codePointAt(0);
-    if (code === 0xfe0f || code === 0xfe0e || code === 0x200d) continue;
-    if (code >= 0x1100 && (code <= 0x115f || code === 0x2329 || code === 0x232a || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe6f) || (code >= 0xff00 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x1f000 && code <= 0x1faff) || (code >= 0x2600 && code <= 0x27bf))) {
-      width += 2;
-    } else {
-      width += 1;
-    }
-  }
-  return width;
-}
-
-function padWidth(text, width) {
-  return `${text}${' '.repeat(Math.max(1, width - displayWidth(text)))}`;
-}
-
 export function memberBlock(user, options = {}) {
   return [
     '📊 <b>Info Member</b>',
     '<blockquote>',
-    ...memberLines(user, options).map((row) => `${row.icon} ${row.label}: ${row.value}`),
+    ...memberLines(user, options).map((row) => `${row.icon} ${escapeHtml(row.label)}: ${row.raw ? row.value : escapeHtml(row.value)}`),
     '</blockquote>',
   ].join('\n');
 }
 
-/** Tabel teks (fallback bila server/klien menolak rich message). */
+/**
+ * Tabel teks (dipakai caption foto & fallback rich message).
+ * Sengaja tanpa garis tabel monospace: lebar emoji berbeda di tiap HP sehingga
+ * kolom ASCII selalu bergeser. Format baris "label: nilai" tetap rapi di semua klien.
+ */
 export function memberTableBlock(user, options = {}) {
-  const rows = memberLines(user, options).map((row) => [
-    `${row.icon} ${row.label}`,
-    truncate(row.plain, 34),
-  ]);
-  const width = Math.max(...rows.map((r) => displayWidth(r[0])), displayWidth('Info')) + 2;
-  const detailWidth = Math.max(...rows.map((r) => displayWidth(r[1])), displayWidth('Detail'));
-  const line = (a, b) => `${padWidth(a, width)}│ ${b}`;
-  const table = [
-    line('Info', 'Detail'),
-    `${'─'.repeat(width)}┼${'─'.repeat(detailWidth + 1)}`,
-    ...rows.map(([a, b]) => line(a, b)),
-  ].join('\n');
-  return ['📊 <b>Info Member</b>', `<pre>${escapeHtml(table)}</pre>`].join('\n');
+  const lines = memberLines(user, options).map((row) => {
+    const value = row.raw ? row.value : escapeHtml(truncate(row.plain, 34));
+    return `${row.icon} ${escapeHtml(row.label)}: ${value}`;
+  });
+  return ['📊 <b>Info Member</b>', '<blockquote>', ...lines, '</blockquote>'].join('\n');
 }
 
 /** HTML rich message: tabel Info/Detail dalam bagian lipat. */
