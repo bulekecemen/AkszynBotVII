@@ -9,7 +9,7 @@ import { userOrders } from '../services/orders.js';
 import { escapeHtml, formatDateShort, formatUptime, rupiah, truncate } from '../ui/format.js';
 import { langOf, menuHeading, t } from '../ui/messages.js';
 import { mainMenuKeyboard } from '../keyboards/mainMenu.js';
-import { respondRich } from '../ui/respond.js';
+import { respondPhoto, respondRich } from '../ui/respond.js';
 
 export function memberLines(user) {
   const orders = userOrders(user.id, 500);
@@ -109,6 +109,32 @@ export async function showMainMenu(ctx) {
   const totalActive = getDb().prepare('SELECT COUNT(*) AS n FROM services WHERE active = 1').get().n;
   const catCounts = { ...counts(), semua: totalActive };
   const kb = mainMenuKeyboard({ counts: catCounts, admin, lang: session?.userLang || lang, maintenance });
+  // Bila foto menu terpasang, kirim sebagai foto (file_id tidak bisa dipakai di rich message)
+  // dengan caption berisi tabel info member. Tanpa foto, pakai rich message.
+  if (banner.photo) {
+    const sections = [
+      ['text', banner.text ? `📝 ${escapeHtml(banner.text)}` : ''],
+      ['maint', maintenance ? `🚧 <b>${escapeHtml(t(lang, 'maintenance'))}</b>` : ''],
+      ['announce', banner.announcement ? `📢 ${escapeHtml(banner.announcement)}` : ''],
+      ['about', banner.about ? `📄 <b>Tentang ${escapeHtml(banner.storeName)}</b>\n<blockquote>${escapeHtml(banner.about)}</blockquote>` : ''],
+      ['support', banner.supportContact ? `☎️ Bantuan: ${escapeHtml(banner.supportContact)}` : ''],
+    ];
+    const buildCaption = (active) => [
+      menuHeading(banner.storeName, lang),
+      ...sections.filter(([k, v]) => v && active.has(k)).map(([, v]) => `\n${v}`),
+      `\n${memberTableBlock(user)}`,
+      `\n${escapeHtml(t(lang, 'chooseCategory'))}`,
+    ].join('');
+    const active = new Set(['text', 'maint', 'announce', 'about', 'support']);
+    let caption = buildCaption(active);
+    for (const key of ['about', 'announce', 'support', 'text', 'maint']) {
+      if (caption.length <= 1000) break;
+      active.delete(key);
+      caption = buildCaption(active);
+    }
+    return respondPhoto(ctx, banner.photo, truncate(caption, 1000), kb);
+  }
+
   const richHtml = buildMainMenuRich({ user, banner, lang, maintenance });
 
   const lines = [menuHeading(banner.storeName, lang), ''];
