@@ -63,14 +63,15 @@ const CATEGORY_PATTERNS = [
   ['nokos', /nokos|nomor virtual|virtual number|otp/i],
   ['voucher', /voucher|gift\s?card|redeem|kode/i],
   ['ewallet', /e-?wallet|dompet|uang elektronik|emoney|e-money/i],
-  ['digital', /pulsa|paket data|digital service|\btop ?up\b(?!\s*game)|operator|seluler|\bsms\b|telepon/i],
+  ['digital', /pulsa|paket data|digital service|\btop ?up\b(?!\s*game)|operator|seluler|\bsms\b|telepon|roaming/i],
   ['game', /\bgame\b|gaming/i],
   ['aplikasi', /aplikasi|premium|apk|software|langganan/i],
 ];
 
 const TAGIHAN_HINTS = /bpjs|pln|indihome|biznet|first media|iconnet|cbn|comet|pdam|tagihan|\btelkom\b|speedy|tv kabel|gas pgn|internet/i;
 const EWALLET_HINTS = /\bdana\b|gopay|go pay|ovo|shopeepay|astra ?pay|brizzi|flazz|e-?money|tapcash|linkaja|jenius|sakuku/i;
-const DIGITAL_HINTS = /pulsa|paket data|\bdata\b|telkomsel|indosat|smartfren|by\.?u|\bxl\b|\baxis\b|\btri\b|three|sms|telepon|voice/i;
+const DIGITAL_HINTS = /pulsa|paket data|\bdata\b|telkomsel|indosat|smartfren|by\.?u|\bxl\b|\baxis\b|\btri\b|three|sms|telepon|voice|roaming/i;
+const ROAMING_HINTS = /roaming|international|internasional|luar negeri|foreign/i;
 const VOUCHER_HINTS = /voucher|gift ?card|redeem|steam wallet|google play|itunes/i;
 const NOKOS_HINTS = /nokos|nomor virtual|virtual number|\botp\b/i;
 const UNAVAILABLE_STATUS = /^(off|inactive|disabled|sold[_ -]?out|habis|empty|unavailable|not[_ ]?ready|deposit_low)$/i;
@@ -99,6 +100,30 @@ const REGION_RULES = [
   ['russia', /russia/i],
   ['singapore', /singapore/i],
   ['turkey', /turkey|türkiye/i],
+  ['thailand', /thailand|thai/i],
+  ['vietnam', /vietnam/i],
+  ['india', /\bindia\b/i],
+  ['china', /china|tiongkok/i],
+  ['japan', /japan|jepang/i],
+  ['korea', /korea/i],
+  ['taiwan', /taiwan/i],
+  ['hongkong', /hong ?kong/i],
+  ['usa', /\busa\b|united states/i],
+  ['canada', /canada/i],
+  ['australia', /australia/i],
+  ['saudi', /saudi|arab/i],
+  ['uae', /\buae\b|emirates|dubai/i],
+  ['uk', /\buk\b|united kingdom|england/i],
+  ['germany', /germany|jerman/i],
+  ['france', /france|prancis/i],
+  ['netherlands', /netherlands|belanda/i],
+  ['myanmar', /myanmar/i],
+  ['cambodia', /cambodia|kamboja/i],
+  ['laos', /laos/i],
+  ['brunei', /brunei/i],
+  ['pakistan', /pakistan/i],
+  ['bangladesh', /bangladesh/i],
+  ['nigeria', /nigeria/i],
 ];
 
 const REGION_LABELS = {
@@ -111,6 +136,30 @@ const REGION_LABELS = {
   russia: 'Russia',
   singapore: 'Singapore',
   turkey: 'Turkey',
+  thailand: 'Thailand',
+  vietnam: 'Vietnam',
+  india: 'India',
+  china: 'China',
+  japan: 'Japan',
+  korea: 'Korea',
+  taiwan: 'Taiwan',
+  hongkong: 'Hong Kong',
+  usa: 'USA',
+  canada: 'Canada',
+  australia: 'Australia',
+  saudi: 'Saudi Arabia',
+  uae: 'UAE',
+  uk: 'United Kingdom',
+  germany: 'Germany',
+  france: 'France',
+  netherlands: 'Netherlands',
+  myanmar: 'Myanmar',
+  cambodia: 'Cambodia',
+  laos: 'Laos',
+  brunei: 'Brunei',
+  pakistan: 'Pakistan',
+  bangladesh: 'Bangladesh',
+  nigeria: 'Nigeria',
 };
 
 function regionOf(name) {
@@ -136,6 +185,7 @@ function smmTypeOf(name) {
 
 export function digitalKindOf(variant) {
   const text = `${variant.productName || ''} ${variant.name || ''}`;
+  if (ROAMING_HINTS.test(text)) return 'roaming';
   if (/\bsms\b|telepon|voice|nelpon/i.test(text)) return 'sms';
   if (/paket data|kuota|\bdata\b|internet|\bomb\b|\bmb\b|\bgb\b/i.test(text)) return 'data';
   return 'pulsa';
@@ -245,7 +295,7 @@ function mapVariant(apiCategory, product, variant, markup) {
       apiCategory: apiCategory?.name || '',
       apiCategoryId: apiCategory?.id ?? null,
       productId: product?.id ?? null,
-      region: regionOf(name),
+      region: regionOf(`${productName} ${name}`),
       gameType: gameTypeOf(name),
       smmType: smmTypeOf(`${productName} ${name}`),
       digitalKind: digitalKindOf(base),
@@ -436,12 +486,18 @@ function regionDef(variants) {
   return options.length > 1 ? { key: 'region', label: 'Negara', options } : null;
 }
 
+const DIGITAL_KINDS = [
+  ['pulsa', '📱 Pulsa Biasa'],
+  ['data', '🌐 Data Internet / Paket'],
+  ['sms', '📞 SMS & Telepon'],
+  ['roaming', '✈️ Roaming'],
+];
+
 function digitalJenisDef(variants) {
-  const options = [option('all', 'Semua', null)];
-  if (variants.some((v) => v.digitalKind === 'pulsa')) options.push(option('pulsa', '📱 Pulsa', (v) => v.digitalKind === 'pulsa'));
-  if (variants.some((v) => v.digitalKind === 'data')) options.push(option('data', '🌐 Data', (v) => v.digitalKind === 'data'));
-  if (variants.some((v) => v.digitalKind === 'sms')) options.push(option('sms', '📞 SMS & Telepon', (v) => v.digitalKind === 'sms'));
-  return { key: 'jenis', label: 'Jenis', options };
+  const options = DIGITAL_KINDS
+    .filter(([kind]) => variants.some((v) => v.digitalKind === kind))
+    .map(([kind, label]) => option(kind, label, (v) => v.digitalKind === kind));
+  return options.length ? { key: 'jenis', label: 'Jenis', options } : null;
 }
 
 function digitalTipeDef(variants) {
@@ -474,7 +530,6 @@ export function filtersFor(catKey, variants = []) {
   }
   if (catKey === 'digital') {
     add(digitalJenisDef(variants));
-    add(digitalTipeDef(variants));
     add(regionDef(variants));
     return defs;
   }
@@ -529,7 +584,10 @@ export function defaultFilters(catKey, filters = {}) {
 }
 
 export function listVariants(catKey, filters = {}, search = '') {
-  let rows = listServices({ categoryKey: catKey === 'semua' ? 'semua' : catKey, limit: 5000 });
+  // Menu Top Up & Digital juga memuat layanan pulsa agar tombol Pulsa Biasa tersedia.
+  let rows = catKey === 'digital'
+    ? [...listServices({ categoryKey: 'digital', limit: 5000 }), ...listServices({ categoryKey: 'pulsa', limit: 5000 })]
+    : listServices({ categoryKey: catKey === 'semua' ? 'semua' : catKey, limit: 5000 });
   let defs = [];
   let stage = null;
   let choice = null;
@@ -540,7 +598,8 @@ export function listVariants(catKey, filters = {}, search = '') {
     const chosen = Boolean(game && game !== 'all' && game !== 'semua');
     // Tahap 1: pilih game. Daftar game tidak diulang dan nominal belum ditampilkan.
     if (!chosen) {
-      return { rows: [], total: 0, pages: 1, defs: [gameDef], stage: 'game', choice: null };
+      const choices = { ...gameDef, options: gameDef.options.filter((o) => o.value !== 'all') };
+      return { rows: [], total: 0, pages: 1, defs: [choices], stage: 'game', choice: null };
     }
     const gameOpt = gameDef.options.find((o) => o.value === game);
     if (gameOpt?.match) rows = rows.filter(gameOpt.match);
@@ -557,6 +616,57 @@ export function listVariants(catKey, filters = {}, search = '') {
       if (regionOpt?.match) rows = rows.filter(regionOpt.match);
     }
     // Tahap 3: daftar diamond, urut dari termurah ke termahal.
+    defs = [];
+    stage = 'items';
+  } else if (catKey === 'digital') {
+    // Tahap 1: pilih jenis layanan saja (Pulsa Biasa / Data / SMS / Roaming).
+    const jenisDef = digitalJenisDef(rows);
+    const jenis = filters.jenis;
+    const jenisChosen = Boolean(jenisDef && jenis && jenis !== 'all' && jenis !== 'semua' && jenisDef.options.some((o) => o.value === jenis));
+    if (!jenisChosen) {
+      return { rows: [], total: 0, pages: 1, defs: jenisDef ? [jenisDef] : [], stage: 'jenis', choice: null };
+    }
+    const jenisOpt = jenisDef.options.find((o) => o.value === jenis);
+    rows = rows.filter(jenisOpt.match);
+    choice = jenisOpt.label;
+    // Tahap 2: khusus Roaming, pilih negara/region dulu.
+    if (jenis === 'roaming') {
+      const regions = regionDef(rows);
+      if (regions) {
+        const region = filters.region;
+        const regionChosen = typeof region === 'string' && region !== '';
+        if (!regionChosen) {
+          return { rows: [], total: 0, pages: 1, defs: [regions], stage: 'region', choice };
+        }
+        const regionOpt = regions.options.find((o) => o.value === region);
+        if (regionOpt?.match) rows = rows.filter(regionOpt.match);
+      }
+    }
+    // Tahap 3: daftar item, urut dari termurah ke termahal.
+    defs = [];
+    stage = 'items';
+  } else if (catKey === 'pulsa') {
+    // Tahap 1: pilih operator/produk, lalu region bila ada.
+    const produkDef = { key: 'produk', label: 'Operator', options: productOptions(rows) };
+    const produk = filters.produk;
+    const produkChosen = Boolean(produk && produk !== 'all' && produk !== 'semua');
+    if (!produkChosen) {
+      const choices = { ...produkDef, options: produkDef.options.filter((o) => o.value !== 'all') };
+      return { rows: [], total: 0, pages: 1, defs: [choices], stage: 'produk', choice: null };
+    }
+    const produkOpt = produkDef.options.find((o) => o.value === produk);
+    if (produkOpt?.match) rows = rows.filter(produkOpt.match);
+    choice = produkOpt?.label || produk;
+    const regions = regionDef(rows);
+    if (regions) {
+      const region = filters.region;
+      const regionChosen = typeof region === 'string' && region !== '';
+      if (!regionChosen) {
+        return { rows: [], total: 0, pages: 1, defs: [regions], stage: 'region', choice };
+      }
+      const regionOpt = regions.options.find((o) => o.value === region);
+      if (regionOpt?.match) rows = rows.filter(regionOpt.match);
+    }
     defs = [];
     stage = 'items';
   } else {
@@ -583,8 +693,9 @@ export function listVariants(catKey, filters = {}, search = '') {
     rows = rows.filter((v) => `${v.productName} ${v.name} ${v.sku || ''} ${v.categoryName || ''}`.toLowerCase().includes(q));
   }
 
+  const priceFirst = catKey === 'game' || catKey === 'digital' || catKey === 'pulsa';
   rows = [...rows].sort((a, b) =>
-    catKey === 'game'
+    priceFirst
       ? (Number(a.sellPrice) || 0) - (Number(b.sellPrice) || 0) || a.name.localeCompare(b.name, 'id') || a.id - b.id
       : a.productName.localeCompare(b.productName, 'id') || a.name.localeCompare(b.name, 'id') || a.id - b.id,
   );

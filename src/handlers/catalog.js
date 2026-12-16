@@ -36,10 +36,25 @@ export async function showCategory(ctx, session, catKey, page = 1) {
       `<b>${escapeHtml(category.title)}</b> — Pilih game`,
       `<blockquote>Pilih game dulu untuk melihat pilihan nominal.${maint}</blockquote>`,
     ];
-  } else if (catKey === 'game' && result.stage === 'region') {
+  } else if (catKey === 'digital' && result.stage === 'jenis') {
+    lines = [
+      `<b>${escapeHtml(category.title)}</b> — Pilih jenis layanan`,
+      `<blockquote>Pilih Pulsa Biasa, Data Internet/Paket, SMS, atau Roaming dulu.${maint}</blockquote>`,
+    ];
+  } else if (catKey === 'pulsa' && result.stage === 'produk') {
+    lines = [
+      `<b>${escapeHtml(category.title)}</b> — Pilih operator`,
+      `<blockquote>Pilih operator dulu untuk melihat pilihan nominal.${maint}</blockquote>`,
+    ];
+  } else if (result.stage === 'region') {
+    const sub = catKey === 'digital'
+      ? 'Pilih negara untuk layanan roaming.'
+      : catKey === 'game'
+        ? 'Pilih region untuk melihat daftar diamond.'
+        : 'Pilih negara/region layanan.';
     lines = [
       `<b>${escapeHtml(category.title)}</b> — ${escapeHtml(result.choice || 'Pilih region')}`,
-      `<blockquote>Pilih region untuk melihat daftar diamond.${maint}</blockquote>`,
+      `<blockquote>${sub}${maint}</blockquote>`,
     ];
   } else {
     lines = [
@@ -48,12 +63,12 @@ export async function showCategory(ctx, session, catKey, page = 1) {
     ];
     const filterText = activeFiltersText(catKey, filters, result.rows);
     if (filterText) lines.push(`Filter: ${escapeHtml(filterText)}`);
-    if (catKey === 'game') lines.push('Urut: termurah → termahal');
+    if (['game', 'digital', 'pulsa'].includes(catKey)) lines.push('Urut: termurah → termahal');
   }
 
   const gameLabels = catKey === 'game' ? gameItemLabels(result.items) : null;
   const rows = [];
-  const stepMenu = catKey === 'game' && result.stage !== 'items';
+  const stepMenu = ['game', 'digital', 'pulsa'].includes(catKey) && result.stage !== 'items';
   if (!result.items.length && !stepMenu) rows.push([button('🔎 Cari', `cari:${catKey}`)]);
   rows.push(...chipsKeyboard(catKey, result.defs, filters, result.page));
   rows.push(...result.items.map((v) => [itemButton(v, '', gameLabels ? gameLabels.get(v.id) : '')]));
@@ -115,7 +130,7 @@ export async function handleCatalogCallback(ctx, session, user, parts, ns) {
     if (key === primary) {
       for (const k of Object.keys(next)) {
         if (k === key) continue;
-        if (catKey === 'game') delete next[k];
+        if (['game', 'digital', 'pulsa'].includes(catKey)) delete next[k];
         else next[k] = 'all';
       }
     }
