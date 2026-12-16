@@ -15,7 +15,6 @@ import { isAdminCtx } from './middlewares/adminGuard.js';
 import { bindBot, notifyAdmin } from './services/notify.js';
 import { isAmbiguousNetError } from './services/netRetry.js';
 import { needsVerification } from './services/verify.js';
-import { requireMembership } from './handlers/verify.js';
 import { catalogStatus, startCatalogSync, syncCatalog } from './services/catalog.js';
 import { refreshDeposit } from './services/deposit.js';
 import { expireStaleOrders, pollProcessingOrders, finalizeRustJobs } from './services/orders.js';
@@ -44,7 +43,7 @@ import { pollQrisOrders } from './services/gateway/qris.js';
 import { openAiChat, handleAiText, handleAiCallback } from './handlers/aiChat.js';
 import { showLeaderboard, handleLeaderboardCallback } from './handlers/leaderboard.js';
 import { showLangMenu, handleLangCallback } from './handlers/lang.js';
-import { showVerification, handleVerifyText, handleVerifyCallback } from './handlers/verify.js';
+import { showVerification, handleVerifyText, handleVerifyCallback, requireMembership } from './handlers/verify.js';
 import {
   handleAdminCallback,
   handleAdminText,
@@ -83,7 +82,9 @@ export function createBot() {
   // Tanpa keep-alive: koneksi idle di jaringan seluler/Termux bisa diputus diam-diam,
   // lalu request upload (sendPhoto) memakai socket mati dan gagal "socket hang up".
   const telegramAgent = new https.Agent({ keepAlive: false, timeout: 60_000 });
-  const bot = new Telegraf(config.botToken, { telegram: { agent: telegramAgent } });
+  // handlerTimeout dinaikkan agar kirim gambar yang lambat di jaringan HP tidak memicu
+  // TimeoutError fatal dari Telegraf sebelum fallback selesai.
+  const bot = new Telegraf(config.botToken, { telegram: { agent: telegramAgent }, handlerTimeout: 150000 });
   bindBot(bot);
   bot.use(sessionMiddleware());
   bot.use(async (ctx, next) => {

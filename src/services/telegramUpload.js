@@ -55,7 +55,7 @@ function requestOnce(pathname, body, boundary, timeoutMs) {
           }
           if (data?.ok) return resolve(data.result);
           const description = data?.description || raw.slice(0, 200) || `HTTP ${res.statusCode}`;
-          const err = new Error(description);
+          const err = new Error(`${res.statusCode || ''} ${description}`.trim());
           err.description = description;
           err.statusCode = res.statusCode;
           return reject(err);
@@ -83,23 +83,28 @@ export async function sendPhotoBuffer(chatId, buffer, options = {}) {
     parse_mode = 'HTML',
     reply_markup,
     retries = 2,
-    timeoutMs = 30000,
-    delayMs = 1500,
+    timeoutMs = 15000,
+    delayMs = 1200,
+    totalTimeoutMs = 45000,
   } = options;
   const token = config.botToken;
   if (!token) throw new Error('BOT_TOKEN belum diisi.');
   const fields = { chat_id: chatId, caption, parse_mode, reply_markup };
   const { boundary, body } = buildMultipart(fields, 'photo', filename, contentType, buffer);
   const pathname = `/bot${token}/sendPhoto`;
+  const deadline = Date.now() + totalTimeoutMs;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 500) break;
     try {
-      return await requestOnce(pathname, body, boundary, timeoutMs);
+      return await requestOnce(pathname, body, boundary, Math.min(timeoutMs, remaining));
     } catch (err) {
       lastErr = err;
-      if (attempt >= retries || !retryable(err)) throw err;
-      await sleep(delayMs * (attempt + 1));
+      const waitMs = delayMs * (attempt + 1);
+      if (attempt >= retries || !retryable(err) || Date.now() + waitMs >= deadline) throw err;
+      await sleep(waitMs);
     }
   }
-  throw lastErr;
+  throw lastErr || Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' });
 }

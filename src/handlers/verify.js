@@ -38,7 +38,12 @@ async function sendCaptcha(ctx, verify, captionPrefix = '') {
   const image = renderCaptchaImage(verify.captcha.code);
   if (image) {
     try {
-      return await respondPhoto(ctx, { source: image, filename: 'captcha.jpg' }, lines.join('\n'), verifyKeyboard(cfg));
+      return await respondPhoto(ctx, { source: image, filename: 'captcha.jpg' }, lines.join('\n'), verifyKeyboard(cfg), {
+        retries: 1,
+        timeoutMs: 10000,
+        delayMs: 700,
+        totalTimeoutMs: 22000,
+      });
     } catch (err) {
       console.warn('[captcha] gagal kirim gambar, pakai kode teks:', err?.message || err);
     }

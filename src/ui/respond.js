@@ -39,16 +39,7 @@ export async function respondText(ctx, view) {
 /** Ganti foto di tempat bila pesan lama berupa foto; jangan hapus pesan lama. */
 export async function respondPhoto(ctx, photo, caption, keyboard, options = {}) {
   const extra = { caption, parse_mode: 'HTML', ...(keyboard || {}) };
-  if (ctx.callbackQuery) {
-    try {
-      const media = { type: 'photo', media: photo, caption, parse_mode: 'HTML' };
-      await retryNet(() => ctx.editMessageMedia(media, keyboard?.reply_markup ? { reply_markup: keyboard.reply_markup } : undefined), { idempotent: true });
-      return;
-    } catch (err) {
-      if (/message is not modified/i.test(errText(err))) return;
-    }
-  }
-  // Buffer lokal diunggah dengan multipart ber-Content-Length + retry (lebih tahan putus di jaringan HP).
+  // Buffer lokal selalu lewat pengunggah ber-Content-Length (hindari multipart streaming Telegraf).
   if (photo && typeof photo === 'object' && Buffer.isBuffer(photo.source)) {
     const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id ?? ctx.message?.chat?.id;
     return sendPhotoBuffer(chatId, photo.source, {
@@ -58,7 +49,19 @@ export async function respondPhoto(ctx, photo, caption, keyboard, options = {}) 
       parse_mode: 'HTML',
       reply_markup: keyboard?.reply_markup,
       retries: options.retries ?? 2,
+      timeoutMs: options.timeoutMs,
+      delayMs: options.delayMs,
+      totalTimeoutMs: options.totalTimeoutMs,
     });
+  }
+  if (ctx.callbackQuery) {
+    try {
+      const media = { type: 'photo', media: photo, caption, parse_mode: 'HTML' };
+      await retryNet(() => ctx.editMessageMedia(media, keyboard?.reply_markup ? { reply_markup: keyboard.reply_markup } : undefined), { idempotent: true });
+      return;
+    } catch (err) {
+      if (/message is not modified/i.test(errText(err))) return;
+    }
   }
   await retryNet(() => ctx.replyWithPhoto(photo, extra));
 }
