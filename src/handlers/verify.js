@@ -9,6 +9,7 @@ import {
   verifyConfig,
 } from '../services/verify.js';
 import { renderCaptchaImage } from '../services/captchaImage.js';
+import { isAmbiguousNetError } from '../services/netRetry.js';
 import { verifyKeyboard, verifyPendingKeyboard } from '../keyboards/verify.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
 import { answerCb, respondPhoto, respondText } from '../ui/respond.js';
@@ -38,6 +39,8 @@ async function sendCaptcha(ctx, verify, captionPrefix = '') {
     try {
       return await respondPhoto(ctx, { source: image, filename: 'captcha.png' }, lines.join('\n'), verifyKeyboard(cfg));
     } catch (err) {
+      // Bila koneksi putus setelah kirim, foto mungkin sudah sampai: jangan kirim teks kedua.
+      if (isAmbiguousNetError(err)) throw err;
       console.warn('[captcha] gagal kirim gambar, pakai kode teks:', err?.message || err);
     }
   }

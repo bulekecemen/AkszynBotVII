@@ -15,7 +15,7 @@ export async function respondText(ctx, view) {
   const extra = extraOf(view);
   if (ctx.callbackQuery) {
     try {
-      await retryNet(() => ctx.editMessageText(view.text, extra));
+      await retryNet(() => ctx.editMessageText(view.text, extra), { idempotent: true });
       return;
     } catch (err) {
       const desc = errText(err);
@@ -24,7 +24,7 @@ export async function respondText(ctx, view) {
       if (/no text in the message|caption/i.test(desc)) {
         try {
           const { parse_mode, ...rest } = extra;
-          await retryNet(() => ctx.editMessageCaption(view.text, { parse_mode, ...rest }));
+          await retryNet(() => ctx.editMessageCaption(view.text, { parse_mode, ...rest }), { idempotent: true });
           return;
         } catch (err2) {
           if (/message is not modified/i.test(errText(err2))) return;
@@ -41,7 +41,7 @@ export async function respondPhoto(ctx, photo, caption, keyboard) {
   if (ctx.callbackQuery) {
     try {
       const media = { type: 'photo', media: photo, caption, parse_mode: 'HTML' };
-      await retryNet(() => ctx.editMessageMedia(media, keyboard?.reply_markup ? { reply_markup: keyboard.reply_markup } : undefined));
+      await retryNet(() => ctx.editMessageMedia(media, keyboard?.reply_markup ? { reply_markup: keyboard.reply_markup } : undefined), { idempotent: true });
       return;
     } catch (err) {
       if (/message is not modified/i.test(errText(err))) return;
