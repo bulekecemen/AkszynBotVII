@@ -21,6 +21,8 @@ import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchT
 import { sendReceipt, receiptText } from './receipt.js';
 import { validateVoucher, redeemVoucher } from './voucher.js';
 import { payReferralCommission } from './referral.js';
+import { addPoints, pointsForOrder, tierDiscountFor } from './membership.js';
+import { pushOrderStatus } from './orderStatus.js';
 import { isMaintenance } from './settings.js';
 import { escapeHtml, paymentMethodLabel, rupiah, truncate } from '../ui/format.js';
 
@@ -58,7 +60,7 @@ export function serviceDisplayName(service) {
   return `${name} — ${product}`;
 }
 
-export function calcOrderTotals(service, flowData = {}) {
+export function calcOrderTotals(service, flowData = {}, userId = null) {
   const qty = quantityOf(service, flowData);
   const baseAmount = Math.round((Number(service.sellPrice) || 0) * qty);
   const costAmount = Math.round((Number(service.costAmount) || 0) * qty);
@@ -70,7 +72,20 @@ export function calcOrderTotals(service, flowData = {}) {
     voucher = check.voucher;
     discount = check.discount;
   }
-  return { qty, baseAmount, sellAmount: Math.max(1, baseAmount - discount), costAmount, discount, voucher };
+  // Harga khusus tier member dihitung setelah diskon voucher.
+  const afterVoucher = Math.max(1, baseAmount - discount);
+  const tierDiscount = tierDiscountFor(userId, afterVoucher);
+  const totalDiscount = Math.min(baseAmount - 1, discount + tierDiscount);
+  return {
+    qty,
+    baseAmount,
+    sellAmount: Math.max(1, baseAmount - totalDiscount),
+    costAmount,
+    discount: totalDiscount,
+    voucherDiscount: discount,
+    tierDiscount,
+    voucher,
+  };
 }
 
 export function serviceAvailable(serviceRow) {
@@ -84,7 +99,7 @@ export function serviceAvailable(serviceRow) {
 /* ------------------------------------------------------------------ */
 
 export function createOrderForFlow({ user, service, flowData = {}, chatId = null, messageId = null }) {
-  const totals = calcOrderTotals(service, flowData);
+  const totals = calcOrderTotals(service, flowData, user?.id);
   const order = createOrder({
     code: newOrderCode(),
     userId: user.id,
@@ -182,8 +197,9 @@ export async function rejectManualOrder(adminId, orderId, reason = 'Pembayaran t
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (!['awaiting_payment', 'awaiting_confirmation'].includes(order.status)) return { ok: false, reason: `Status order: ${order.status}` };
-  updateOrder(order.id, { status: 'cancelled', error: reason });
+  const cancelled = updateOrder(order.id, { status: 'cancelled', error: reason });
   releaseOrderDeposit(order.code);
+  await pushOrderStatus(cancelled).catch(() => {});
   logAdmin(adminId, 'order_reject_payment', 'order', order.code, reason);
   const user = getUserById(order.user_id);
   notifyUser(user?.telegram_id, `❌ <b>Pembayaran order #${order.id} ditolak</b>\nAlasan: ${escapeHtml(reason)}\nHubungi admin bila Anda sudah transfer.`).catch(() => {});
@@ -292,6 +308,20 @@ async function submitToProvider({ order, serviceRow, variant, providerCode, refI
 }
 
 /** Terapkan hasil submit provider ke order (completed / failed / masih diproses). */
+async function notifyAdminProcessing(order) {
+  await notifyAdmin(
+    `🔄 <b>Order sedang diproses</b>\n<blockquote>Order: #${order.id} (${escapeHtml(order.code)})\nUser: #${order.user_id}\nLayanan: ${escapeHtml(order.service_name)}\nTujuan: ${escapeHtml(order.destination)}\nTotal: ${rupiah(order.sell_amount)}</blockquote>Tandai selesai atau gagal secara manual bila perlu:`,
+    {
+      reply_markup: {
+        inline_keyboard: [[
+          { text: '✅ Selesai', callback_data: `adm:ord:done:${order.id}`, style: 'success' },
+          { text: '❌ Gagal', callback_data: `adm:ord:fail:${order.id}`, style: 'danger' },
+        ]],
+      },
+    },
+  ).catch(() => {});
+}
+
 async function finishProviderResult(orderId, { trx, providerRef, mapped }, extraPatch = {}) {
   const order = updateOrder(orderId, {
     ...extraPatch,
@@ -304,6 +334,8 @@ async function finishProviderResult(orderId, { trx, providerRef, mapped }, extra
     await failOrder(order.id, trx.message || trx.error || 'Provider menolak pesanan.');
     return getOrder(order.id);
   }
+  await pushOrderStatus(order);
+  await notifyAdminProcessing(order);
   return getOrder(order.id);
 }
 
@@ -373,6 +405,7 @@ export async function processOrder(orderId) {
   // Layanan manual katalog (tanpa provider), atau mode DRY_RUN.
   if (serviceRow.manual === 1 || config.dryRun) {
     updateOrder(order.id, { status: 'processing', provider_status: 'dry_run', provider_ref: order.code });
+    await pushOrderStatus(getOrder(order.id));
     return completeOrder(order.id, { note: config.dryRun ? 'DRY_RUN' : 'Layanan manual' });
   }
 
@@ -389,7 +422,10 @@ export async function processOrder(orderId) {
         idempotencyKey: `${order.code}:${serviceRow.id}`,
       });
       updateOrder(order.id, { status: 'processing', provider_status: 'queued' });
-      return getOrder(order.id);
+      const queued = getOrder(order.id);
+      await pushOrderStatus(queued);
+      await notifyAdminProcessing(queued);
+      return queued;
     } catch (err) {
       await failOrder(order.id, 'Gagal membuat job provider.');
       return getOrder(order.id);
@@ -473,6 +509,13 @@ export async function completeOrder(orderId, { detail = null, note = '' } = {}) 
   } catch (err) {
     console.error('[order] gagal catat komisi referral:', err.message);
   }
+  try {
+    addPoints(order.user_id, pointsForOrder(order.sell_amount));
+  } catch (err) {
+    console.error('[order] gagal tambah poin:', err.message);
+  }
+  // Update pesan status di chat user menjadi Sukses, lalu kirim struk.
+  await pushOrderStatus(order).catch(() => {});
   // Kirim struk (gambar/teks) + arsip ke channel.
   try {
     await sendReceipt(order);
@@ -498,6 +541,7 @@ export async function failOrder(orderId, reason = 'Pesanan gagal diproses.') {
   const fresh = updateOrder(order.id, { status: 'failed', profit: 0, error: String(reason), provider_status: order.provider_status || 'failed' });
   const job = getDb().prepare('SELECT id FROM provider_jobs WHERE order_id = ? ORDER BY id DESC LIMIT 1').get(order.code);
   if (job) updateJob(job.id, { status: 'failed', last_error: String(reason) });
+  await pushOrderStatus(fresh).catch(() => {});
   const user = getUserById(order.user_id);
   notifyUser(
     user?.telegram_id,
@@ -508,6 +552,10 @@ export async function failOrder(orderId, reason = 'Pesanan gagal diproses.') {
     {
       reply_markup: {
         inline_keyboard: [
+          [
+            { text: '✅ Selesai', callback_data: `adm:ord:done:${order.id}`, style: 'success' },
+            { text: '❌ Gagal', callback_data: `adm:ord:fail:${order.id}`, style: 'danger' },
+          ],
           [
             { text: '💼 Mutasi ke Saldo', callback_data: `adm:ord:balance:${order.id}`, style: 'success' },
             { text: '🔁 Coba Ulang', callback_data: `adm:ord:retry:${order.id}`, style: 'primary' },
@@ -610,8 +658,9 @@ export async function cancelOrderByUser(orderId, userId) {
     return { ok: false, reason: 'Order sudah diproses dan tidak bisa dibatalkan.' };
   }
   releaseOrderDeposit(order.code);
-  updateOrder(order.id, { status: 'cancelled', unique_amount: null });
-  return { ok: true, order: getOrder(order.id) };
+  const cancelled = updateOrder(order.id, { status: 'cancelled', unique_amount: null });
+  await pushOrderStatus(cancelled).catch(() => {});
+  return { ok: true, order: cancelled };
 }
 
 /** Job sweep: order unpaid lewat TTL menjadi expired + lepas hold modal. */
@@ -621,8 +670,9 @@ export async function expireStaleOrders() {
   let count = 0;
   for (const order of rows) {
     if (new Date(order.created_at).getTime() > new Date(cutoff).getTime()) continue;
-    updateOrder(order.id, { status: 'expired', unique_amount: null });
+    const expired = updateOrder(order.id, { status: 'expired', unique_amount: null });
     releaseOrderDeposit(order.code);
+    await pushOrderStatus(expired).catch(() => {});
     count += 1;
     const user = getUserById(order.user_id);
     notifyUser(user?.telegram_id, `⌛ <b>Order #${order.id} kedaluwarsa</b>\nOrder ${escapeHtml(order.service_name)} dibatalkan karena tidak ada pembayaran dalam ${config.topupTtlHours} jam.`).catch(() => {});

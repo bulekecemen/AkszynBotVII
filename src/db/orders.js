@@ -4,7 +4,7 @@ const ALLOWED = [
   'service_id', 'service_name', 'destination', 'qty', 'sell_amount', 'cost_amount', 'profit', 'discount_amount',
   'payment_method', 'refund_type', 'status', 'provider_ref', 'fallback_used', 'receipt_file_id', 'paid_at',
   'completed_at', 'note', 'chat_id', 'message_id', 'unique_amount', 'voucher_code', 'flow_data',
-  'provider_status', 'error', 'updated_at',
+  'provider_status', 'error', 'updated_at', 'invoice_ref', 'expires_at',
 ];
 
 export function createOrder(data) {
@@ -32,6 +32,11 @@ export function getOrder(id) {
 
 export function getOrderByCode(code) {
   const row = getDb().prepare('SELECT * FROM orders WHERE code = ?').get(String(code));
+  return row ? withFlow(row) : null;
+}
+
+export function getOrderByInvoiceRef(ref) {
+  const row = getDb().prepare('SELECT * FROM orders WHERE invoice_ref = ?').get(String(ref));
   return row ? withFlow(row) : null;
 }
 

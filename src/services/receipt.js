@@ -496,18 +496,83 @@ export function receiptKeyboard(order, { archive = false } = {}) {
   if (!config.receiptButtonsEnabled) return undefined;
   const settings = storeSettings();
   const rows = [];
-  const buyUrl = receiptDeepLink(order.service_id);
-  if (buyUrl && !(archive && settings.archiveHideBuy)) rows.push([{ text: '🛒 Beli di Sini', url: buyUrl }]);
-  const join1 = settings.join1Url || config.join1Url;
-  if (join1) rows.push([{ text: '📢 Join Channel', url: join1 }]);
-  const join2 = settings.join2Url || config.join2Url;
-  if (join2) rows.push([{ text: '👥 Join Kedua', url: join2 }]);
-  // Gabungkan tombol URL agar maksimal 2 per baris.
-  if (rows.length >= 2 && rows[0].length === 1 && rows[1].length === 1) {
-    const merged = [[rows[0][0], rows[1][0]]];
-    return { inline_keyboard: [...merged, ...rows.slice(2)] };
+  // Tombol aksi langsung di struk user: beli ulang paket yang sama & unduh PDF.
+  if (!archive && order.id) {
+    rows.push([
+      { text: '🔁 Beli Lagi', callback_data: `b:again:${order.id}` },
+      { text: '🧾 Struk PDF', callback_data: `hist:pdf:${order.id}` },
+    ]);
   }
+  const urlButtons = [];
+  const buyUrl = receiptDeepLink(order.service_id);
+  if (buyUrl && !(archive && settings.archiveHideBuy)) urlButtons.push({ text: '🛒 Beli di Sini', url: buyUrl });
+  const join1 = settings.join1Url || config.join1Url;
+  if (join1) urlButtons.push({ text: '📢 Join Channel', url: join1 });
+  const join2 = settings.join2Url || config.join2Url;
+  if (join2) urlButtons.push({ text: '👥 Join Kedua', url: join2 });
+  // Maksimal 2 tombol URL per baris.
+  for (let i = 0; i < urlButtons.length; i += 2) rows.push(urlButtons.slice(i, i + 2));
   return rows.length ? { inline_keyboard: rows } : undefined;
+}
+
+function buildImagePdf(jpeg, width, height) {
+  const pageW = 595;
+  const pageH = 842;
+  const margin = 24;
+  const scale = Math.min((pageW - margin * 2) / width, (pageH - margin * 2) / height);
+  const dw = width * scale;
+  const dh = height * scale;
+  const x = (pageW - dw) / 2;
+  const y = (pageH - dh) / 2;
+  const content = `q\n${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm\n/Im0 Do\nQ\n`;
+  const objs = [];
+  objs[1] = Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  objs[2] = Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+  objs[3] = Buffer.from(`3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`);
+  objs[4] = Buffer.concat([
+    Buffer.from(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`),
+    jpeg,
+    Buffer.from('\nendstream\nendobj\n'),
+  ]);
+  objs[5] = Buffer.from(`5 0 obj\n<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}endstream\nendobj\n`);
+  const chunks = [Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')];
+  const offsets = [0];
+  let pos = chunks[0].length;
+  for (let i = 1; i <= 5; i += 1) {
+    offsets[i] = pos;
+    chunks.push(objs[i]);
+    pos += objs[i].length;
+  }
+  let xref = 'xref\n0 6\n0000000000 65535 f \n';
+  for (let i = 1; i <= 5; i += 1) xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  xref += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${pos}\n%%EOF\n`;
+  chunks.push(Buffer.from(xref));
+  return Buffer.concat(chunks);
+}
+
+/** Struk PDF (gambar struk JPEG di dalam halaman A4). */
+export async function receiptPdf(order) {
+  const canvas = loadCanvas();
+  if (!canvas) return null;
+  try {
+    const settings = storeSettings();
+    const logoBuffer = await resolveLogoBuffer(settings);
+    const png = renderReceiptImage({ order, settings, logoBuffer });
+    if (!png) return null;
+    const img = new canvas.Image();
+    img.src = png;
+    const width = img.width || 1080;
+    const height = img.height || 1350;
+    const sheet = canvas.createCanvas(width, height);
+    const cx = sheet.getContext('2d');
+    cx.fillStyle = '#ffffff';
+    cx.fillRect(0, 0, width, height);
+    cx.drawImage(img, 0, 0, width, height);
+    return buildImagePdf(sheet.toBuffer('image/jpeg', 85), width, height);
+  } catch (err) {
+    console.warn('[receipt] gagal buat PDF:', err.message);
+    return null;
+  }
 }
 
 async function resolveLogoBuffer(settings) {

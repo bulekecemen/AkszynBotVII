@@ -4,8 +4,8 @@ export function adminHomeKeyboard() {
   return keyboard([
     [button('🛒 Katalog & Harga', 'adm:cat'), button('👥 Pengguna & Saldo', 'adm:usr')],
     [button('🎨 Tampilan Toko', 'adm:look'), button('🔌 Koneksi API', 'adm:conn')],
-    [button('📊 Laporan', 'adm:rep'), button('⚙️ Pengaturan .env', 'adm:env')],
-    [button('🏠 Menu Utama', 'm:main')],
+    [button('📊 Laporan', 'adm:rep'), button('🎟️ Voucher', 'adm:vcr:list')],
+    [button('⚙️ Pengaturan .env', 'adm:env'), button('🏠 Menu Utama', 'm:main')],
   ]);
 }
 

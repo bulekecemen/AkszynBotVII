@@ -18,6 +18,7 @@ import { button, keyboard } from '../keyboards/mainMenu.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { escapeHtml, formatDate, minutesLeft, paymentMethodLabel, rupiah, statusLabel } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
+import { memberText } from '../services/membership.js';
 
 const TYPE_LABEL = {
   topup: 'Isi saldo',
@@ -49,6 +50,8 @@ export function saldoText(user) {
   } else {
     lines.push('Belum ada mutasi saldo.');
   }
+  const lvl = memberText(user);
+  if (lvl) lines.push('', lvl);
   if (config.topupBonusEnabled) {
     lines.push('🎁 Bonus isi saldo aktif untuk nominal tertentu.');
   }

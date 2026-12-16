@@ -29,7 +29,7 @@ import { registerStart } from './handlers/start.js';
 import { showMainMenu } from './handlers/menu.js';
 import { promptSearch, runSearch, handleSearchCallback } from './handlers/search.js';
 import { handleCatalogCallback } from './handlers/catalog.js';
-import { showHistory, handleHistoryCallback } from './handlers/order.js';
+import { showHistory, showOrderByInput, handleHistoryCallback } from './handlers/order.js';
 import { handleBuyCallback, handleBuyText, handleVoucherText } from './scenes/buyWizard.js';
 import { handleBalanceCb, handleBalancePhoto, handleBalanceText, showBalance } from './handlers/balance.js';
 import { showNokos } from './handlers/nokos.js';
@@ -37,7 +37,9 @@ import { showGuide, handleGuideCallback } from './handlers/panduan.js';
 import { showId } from './handlers/id.js';
 import { handleCancel } from './handlers/cancel.js';
 import { showReferral, handleReferralCallback } from './handlers/referral.js';
-import { handleReviewCallback } from './handlers/review.js';
+import { handleReviewCallback, handleReviewCommentText } from './handlers/review.js';
+import { showSpin, handleSpinCallback } from './handlers/spin.js';
+import { pollQrisOrders } from './services/gateway/qris.js';
 import { openAiChat, handleAiText, handleAiCallback } from './handlers/aiChat.js';
 import { showLeaderboard, handleLeaderboardCallback } from './handlers/leaderboard.js';
 import { showLangMenu, handleLangCallback } from './handlers/lang.js';
@@ -57,8 +59,13 @@ const COMMANDS = [
   { command: 'search', description: 'Cari layanan' },
   { command: 'nokos', description: 'Nomor virtual & OTP' },
   { command: 'panduan', description: 'Panduan & FAQ' },
-  { command: 'saldo', description: 'Saldo & isi saldo' },
+  { command: 'saldo', description: 'Saldo, level member & isi saldo' },
+  { command: 'deposit', description: 'Saldo & isi saldo' },
   { command: 'riwayat', description: 'Riwayat pesanan' },
+  { command: 'history', description: 'Riwayat pesanan' },
+  { command: 'order', description: 'Detail order: /order <id>' },
+  { command: 'spin', description: 'Spin hadiah harian' },
+  { command: 'ref', description: 'Link referral & komisi' },
   { command: 'id', description: 'Info akun Anda' },
   { command: 'cancel', description: 'Batalkan proses berjalan' },
 ];
@@ -91,7 +98,12 @@ export function createBot() {
   bot.command('nokos', (ctx) => guard(ctx, (user) => showNokos(ctx, user)));
   bot.command('panduan', (ctx) => showGuide(ctx));
   bot.command('saldo', (ctx) => guard(ctx, (user) => showBalance(ctx, user)));
+  bot.command('deposit', (ctx) => guard(ctx, (user) => showBalance(ctx, user)));
   bot.command('riwayat', (ctx) => guard(ctx, (user) => showHistory(ctx, user)));
+  bot.command('history', (ctx) => guard(ctx, (user) => showHistory(ctx, user)));
+  bot.command('order', (ctx) => guard(ctx, (user) => showOrderByInput(ctx, user, ctx.message?.text?.split(/\s+/)[1])));
+  bot.command('spin', (ctx) => guard(ctx, (user) => showSpin(ctx, user)));
+  bot.command('ref', (ctx) => guard(ctx, (user) => showReferral(ctx, user)));
   bot.command('id', (ctx) => guard(ctx, (user) => showId(ctx, user)));
   bot.command('cancel', (ctx) => handleCancel(ctx, ctx.state.user, ctx.session));
   bot.command('lang', (ctx) => showLangMenu(ctx));
@@ -138,6 +150,7 @@ export function createBot() {
       if (ns === 'panduan') return await handleGuideCallback(ctx);
       if (ns === 'ref') return await handleReferralCallback(ctx, user, data.split(':'));
       if (ns === 'rev') return await handleReviewCallback(ctx, user, data.split(':'));
+      if (ns === 'spin') return await handleSpinCallback(ctx, session, user, data.split(':'));
       if (ns === 'ai') return await handleAiCallback(ctx, session, data.split(':'));
       if (ns === 'lb') return await handleLeaderboardCallback(ctx, user, data.split(':'));
       if (ns === 'lang') return await handleLangCallback(ctx, user, data.split(':'));
@@ -166,6 +179,7 @@ export function createBot() {
       }
       if (session.awaiting === 'search') return await runSearch(ctx, session, text);
       if (session.awaiting === 'voucher') return await handleVoucherText(ctx, session, user, text);
+      if (session.awaiting === 'review_comment') return await handleReviewCommentText(ctx, session, user, text);
       if (session.awaiting === 'topup_amount' || session.awaiting === 'topup_auto_amount') {
         return await handleBalanceText(ctx, session, user, text);
       }
@@ -227,6 +241,7 @@ function startSweeps(bot) {
       Promise.resolve()
         .then(() => expireStaleOrders())
         .then(() => expireTopups())
+        .then(() => pollQrisOrders())
         .then(() => runDueBroadcasts())
         .catch((err) => console.error('[sweep] gagal:', err.message));
     }, 60_000),

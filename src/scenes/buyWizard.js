@@ -20,6 +20,12 @@ import { answerCb, respondText } from '../ui/respond.js';
 import { escapeHtml, rupiah } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
 import { isPostpaid } from '../services/resellerApi.js';
+import { createOrderInvoice, isQrisActive } from '../services/gateway/qris.js';
+import { retryNet } from '../services/netRetry.js';
+import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
+import { formatDate } from '../ui/format.js';
+import { api } from '../api/client.js';
+import { tierDiscountFor } from '../services/membership.js';
 
 export function stepsFor(variant) {
   if (isPostpaid(variant)) return ['tagihan_target', 'confirm'];
@@ -27,6 +33,12 @@ export function stepsFor(variant) {
   if (variant.orderProcess === 'smm') return ['smm_target', 'confirm'];
   const steps = [];
   if (['auto', 'manual'].includes(variant.orderProcess)) steps.push('quantity');
+  // Game/akun dengan validasi butuh User ID (customer_id) sebelum Server ID.
+  const noteRequired = (variant.requiredFields || []).some((f) => f.key === 'note' && f.required);
+  const hasValidation = Boolean(variant.validation?.available || variant.validation?.requiresZoneId);
+  if (hasValidation && !variant.providerMeta?.openDenom && variant.orderProcess !== 'smm' && variant.orderProcess !== 'manual' && !noteRequired && !['h2h', 'vip'].includes(variant.orderProcess)) {
+    steps.push('target');
+  }
   if (variant.validation?.requiresZoneId) steps.push('zone');
   if (variant.orderProcess === 'manual') steps.push('note_optional');
   else if (['h2h', 'smm', 'vip'].includes(variant.orderProcess) || (variant.requiredFields || []).some((f) => f.key === 'note' && f.required)) {
@@ -73,6 +85,10 @@ async function promptStep(ctx, session) {
   }
   if (step === 'zone') {
     const label = fieldLabel(variant, 'zone_id', 'Server ID / Zone ID');
+    return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b> akun tujuan.`, cancelKb());
+  }
+  if (step === 'target' && (variant.validation?.requiresZoneId || variant.categoryKey === 'game')) {
+    const label = fieldLabel(variant, 'customer_id', 'User ID akun');
     return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b> akun tujuan.`, cancelKb());
   }
   if (step === 'note') {
@@ -137,8 +153,12 @@ export async function promptConfirm(ctx, session, user) {
     return respondText(ctx, { text: 'Order tidak ditemukan.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   }
   const balance = getBalance(user.id);
+  const accountLine = flow.data?.account_name
+    ? `Akun: <b>${escapeHtml(flow.data.account_name)}</b>${flow.data.zone_id ? ` • Zone ${escapeHtml(flow.data.zone_id)}` : ''}`
+    : null;
   const text = [
     orderSummaryText(order),
+    ...(accountLine ? ['', accountLine] : []),
     '',
     balance >= order.sell_amount
       ? `Saldo Anda cukup (${rupiah(balance)}). Pilih metode pembayaran di bawah.`
@@ -169,6 +189,41 @@ export async function startBuy(ctx, user, serviceId) {
   }
   session.flow = { type: 'buy', serviceId: Number(serviceId), steps: stepsFor(variant), i: 0, data: { quantity: 1 }, orderId: null };
   return promptStep(ctx, session);
+}
+
+async function verifyAccountLookup(ctx, variant, data, step) {
+  if (!(variant.validation?.available || variant.validation?.requiresZoneId)) return true;
+  const customerId = data.target || data.note;
+  if (!customerId) return true;
+  if (variant.validation?.requiresZoneId && !data.zone_id) return true;
+  try {
+    const res = await api.validate({
+      item_id: variant.id,
+      customer_id: String(customerId),
+      ...(data.zone_id ? { zone_id: String(data.zone_id) } : {}),
+    });
+    const d = res?.data || {};
+    const display = d.display_name || [d.account_name, d.region].filter(Boolean).join(' • ') || null;
+    if (display) {
+      data.account_name = display;
+      await ctx.reply(`✅ Akun ditemukan: <b>${escapeHtml(display)}</b>${data.zone_id ? ` • Zone ${escapeHtml(data.zone_id)}` : ''}`, { parse_mode: 'HTML' }).catch(() => {});
+    } else {
+      delete data.account_name;
+    }
+    return true;
+  } catch (err) {
+    const code = `${err?.code || ''} ${err?.message || ''}`;
+    if (/NOT_FOUND|TIDAK_DITEMUKAN/i.test(code)) {
+      await ctx.reply('❌ Akun tidak ditemukan. Periksa kembali User ID / Zone ID lalu kirim ulang.').catch(() => {});
+      if (step === 'zone') delete data.zone_id;
+      if (step === 'target') delete data.target;
+      delete data.account_name;
+      return false;
+    }
+    // Validasi tidak tersedia / gangguan provider: lanjut tanpa nickname.
+    delete data.account_name;
+    return true;
+  }
 }
 
 async function advance(ctx, session, user) {
@@ -212,6 +267,7 @@ export async function handleBuyText(ctx, session, user, text) {
   if (step === 'zone') {
     if (!/^[0-9A-Za-z_-]{1,30}$/.test(value)) return ctx.reply('Server ID tidak valid (huruf/angka, maksimal 30 karakter).');
     flow.data.zone_id = value;
+    if (!(await verifyAccountLookup(ctx, variant, flow.data, 'zone'))) return;
     return advance(ctx, session, user);
   }
   if (step === 'note' || step === 'note_optional') {
@@ -223,6 +279,7 @@ export async function handleBuyText(ctx, session, user, text) {
   if (step === 'target') {
     if (!/^[0-9A-Za-z._:\/-]{3,120}$/.test(value)) return ctx.reply('Target tidak valid. Periksa kembali nomor/ID tujuan.');
     flow.data.target = value;
+    if (!(await verifyAccountLookup(ctx, variant, flow.data, 'target'))) return;
     return advance(ctx, session, user);
   }
   if (step === 'smm_target') {
@@ -283,6 +340,28 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       await answerCb(ctx);
       return startBuy(ctx, user, parts[2]);
     }
+    if (action === 'again') {
+      await answerCb(ctx);
+      const old = getOrder(Number(parts[2]));
+      if (!old || Number(old.user_id) !== Number(user.id)) return answerCb(ctx, 'Order tidak ditemukan.', true);
+      if (isMaintenance()) {
+        return respondText(ctx, { text: t(langOf(user), 'maintenance'), keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
+      }
+      const row = getServiceRow(old.service_id);
+      const variant = row ? rowToVariant(row) : null;
+      if (!row || !variant || !serviceAvailable(row)) {
+        return respondText(ctx, {
+          text: '❌ Paket ini sudah tidak tersedia di katalog. Silakan pilih layanan lain.',
+          keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+        });
+      }
+      session.awaiting = null;
+      session.admin = null;
+      const data = { ...(old.flowData || {}), quantity: old.flowData?.quantity || old.qty || 1 };
+      delete data.voucherCode;
+      session.flow = { type: 'buy', serviceId: Number(old.service_id), steps: ['confirm'], i: 0, data, orderId: null };
+      return promptConfirm(ctx, session, user);
+    }
     return answerCb(ctx);
   }
 
@@ -317,6 +396,65 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       session.flow = null;
       const updated = startManualPayment(order.id, { chatId: ctx.chat?.id, messageId: ctx.callbackQuery?.message?.message_id });
       return respondText(ctx, { text: manualPaymentText(updated), keyboard: manualPaymentKeyboard(updated.id) });
+    }
+    if (method === 'qris') {
+      await answerCb(ctx, 'Membuat invoice QRIS...');
+      if (!isQrisActive()) return answerCb(ctx, 'Pembayaran QRIS otomatis nonaktif.', true);
+      const created = await createOrderInvoice(order);
+      if (!created.ok) {
+        return respondText(ctx, {
+          text: `❌ ${escapeHtml(created.reason)}`,
+          keyboard: confirmKeyboard(order, { balance: getBalance(user.id), voucherEnabled: config.voucherEnabled }),
+        });
+      }
+      session.flow = null;
+      const inv = created.order;
+      const lines = [
+        `🧾 <b>Invoice QRIS Order #${inv.id}</b>`,
+        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nTotal bayar: <b>${rupiah(inv.sell_amount)}</b>\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))} (± 15 menit)</blockquote>`,
+        'Scan QRIS di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.',
+      ].join('\n');
+      const kb = keyboard([
+        [button('🔄 Cek Status Bayar', `pay:check:${inv.id}`)],
+        [button('❌ Batalkan Order', `order:cancel:${inv.id}`)],
+      ]);
+      if (created.qrImage) {
+        try {
+          const sent = await retryNet(() => ctx.replyWithPhoto(created.qrImage, { caption: lines, parse_mode: 'HTML', ...kb }));
+          if (sent?.message_id) updateOrder(inv.id, { chat_id: sent.chat?.id || ctx.chat?.id, message_id: sent.message_id });
+          return;
+        } catch {
+          /* kirim teks invoice */
+        }
+      }
+      const sent = await retryNet(() => ctx.reply(lines, { parse_mode: 'HTML', ...kb }));
+      if (sent?.message_id) updateOrder(inv.id, { chat_id: sent.chat?.id || ctx.chat?.id, message_id: sent.message_id });
+      return;
+    }
+    if (method === 'check') {
+      const fresh = getOrder(order.id);
+      if (!fresh || Number(fresh.user_id) !== Number(user.id)) return answerCb(ctx, 'Order tidak ditemukan.', true);
+      await answerCb(ctx, 'Mengecek status pembayaran...');
+      if (fresh.payment_method === 'qris' && fresh.status === 'awaiting_payment' && fresh.invoice_ref) {
+        try {
+          const { api } = await import('../api/client.js');
+          const { payOrderFromQrisInvoice } = await import('../services/gateway/qris.js');
+          const res = await api.trxDetail(fresh.invoice_ref);
+          const status = String(res?.data?.status || '').toLowerCase();
+          if (['paid', 'completed', 'success', 'settled'].includes(status)) {
+            await payOrderFromQrisInvoice(fresh.invoice_ref, 'Cek status QRIS manual');
+          }
+        } catch {
+          /* status belum bisa dicek */
+        }
+      }
+      const latest = getOrder(order.id);
+      const cbMsg = ctx.callbackQuery?.message;
+      if (cbMsg?.message_id) updateOrder(order.id, { chat_id: cbMsg.chat?.id || ctx.chat?.id, message_id: cbMsg.message_id });
+      return respondText(ctx, {
+        text: orderStatusText(latest || fresh),
+        keyboard: orderUserKeyboard(latest || fresh),
+      });
     }
     return answerCb(ctx);
   }
@@ -370,10 +508,15 @@ export async function handleVoucherText(ctx, session, user, text) {
     session.flow = { type: 'buy', serviceId: order.service_id, steps: ['confirm'], i: 0, data: order.flowData || {}, orderId: order.id };
     return respondText(ctx, { text: `❌ Voucher gagal: ${escapeHtml(check.reason)}`, keyboard: confirmKeyboard(order, { balance: getBalance(user.id), voucherEnabled: true }) });
   }
+  // Voucher + diskon tier member digabung, bukan saling menimpa.
+  const afterVoucher = Math.max(1, baseAmount - check.discount);
+  const tierDiscount = tierDiscountFor(user.id, afterVoucher);
+  const totalDiscount = Math.min(baseAmount - 1, check.discount + tierDiscount);
   const updated = updateOrder(order.id, {
-    sell_amount: Math.max(1, baseAmount - check.discount),
-    discount_amount: check.discount,
+    sell_amount: Math.max(1, baseAmount - totalDiscount),
+    discount_amount: totalDiscount,
     voucher_code: check.voucher.code,
+    flow_data: { ...(order.flowData || {}), voucherCode: check.voucher.code },
   });
   session.flow = { type: 'buy', serviceId: updated.service_id, steps: ['confirm'], i: 0, data: updated.flowData || {}, orderId: updated.id };
   return respondText(ctx, {

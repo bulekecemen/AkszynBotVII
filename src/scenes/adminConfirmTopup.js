@@ -1,6 +1,8 @@
 import { confirmTopup, rejectTopup, getTopup } from '../services/topup.js';
 import {
   closeOrder,
+  completeOrder,
+  failOrder,
   confirmManualOrder,
   refundOrderManual,
   refundOrderToBalance,
@@ -62,6 +64,20 @@ export async function handleOrderAdminCallback(ctx, parts) {
     const result = await confirmManualOrder(adminId, orderId);
     await answerCb(ctx, result.ok ? 'Pembayaran dikonfirmasi.' : result.reason, !result.ok);
     return editOrReply(ctx, result.ok ? `✅ <b>Order #${orderId} dikonfirmasi</b>\nPesanan dikirim ke provider.` : `ℹ️ ${escapeHtml(result.reason)}`);
+  }
+  if (action === 'done') {
+    if (order.status === 'completed') return answerCb(ctx, 'Order sudah selesai.');
+    await answerCb(ctx, 'Menandai selesai...');
+    const done = await completeOrder(order.id, { note: 'Ditandai selesai oleh admin' });
+    return editOrReply(ctx, `✅ <b>Order #${orderId} ditandai selesai</b>\nStatus: ${escapeHtml(done?.status || '-')}\nStruk dikirim ke user.`);
+  }
+  if (action === 'fail') {
+    if (['completed', 'failed', 'refunded_to_balance', 'refunded_manual', 'cancelled', 'expired'].includes(order.status)) {
+      return answerCb(ctx, `Status order sudah final: ${order.status}`, true);
+    }
+    await answerCb(ctx, 'Menandai gagal...');
+    const failed = await failOrder(order.id, 'Ditandai gagal oleh admin');
+    return editOrReply(ctx, `❌ <b>Order #${orderId} ditandai gagal</b>\nStatus: ${escapeHtml(failed?.status || '-')}\nUser sudah diberi tahu.`);
   }
   if (action === 'reject') {
     const result = await rejectManualOrder(adminId, orderId, 'Pembayaran tidak ditemukan');

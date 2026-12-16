@@ -2,11 +2,12 @@ import { button, keyboard } from './mainMenu.js';
 import { isAutoTopupEnabled } from '../config.js';
 import { rupiah } from '../ui/format.js';
 
-/** Keyboard ringkasan checkout: saldo (bila cukup) + transfer manual. */
+/** Keyboard ringkasan checkout: saldo (bila cukup) + transfer manual + QRIS. */
 export function confirmKeyboard(order, { balance = 0, voucherEnabled = false } = {}) {
   const rows = [];
   const enough = Number(balance) >= Number(order.sell_amount);
   if (enough) rows.push([button(`💳 Bayar dengan Saldo (${rupiah(order.sell_amount)})`, `pay:bal:${order.id}`)]);
+  if (isAutoTopupEnabled()) rows.push([button(`📱 Bayar QRIS (${rupiah(order.sell_amount)})`, `pay:qris:${order.id}`)]);
   rows.push([button('💸 Transfer Manual', `pay:manual:${order.id}`)]);
   if (voucherEnabled && !order.voucher_code) rows.push([button('🎟️ Pakai Voucher', `voucher:use:${order.id}`)]);
   rows.push([button('❌ Batalkan Order', `order:cancel:${order.id}`)]);
@@ -30,7 +31,8 @@ export function orderHistoryKeyboard(orders) {
 
 export function orderDetailKeyboard(order) {
   const rows = [];
-  if (order.status === 'completed' && order.service_id) rows.push([button('🔁 Beli Lagi', `b:start:${order.service_id}`)]);
+  if (order.status === 'completed' && order.service_id) rows.push([button('🔁 Beli Lagi', `b:again:${order.id}`), button('🧾 Struk PDF', `hist:pdf:${order.id}`)]);
+  else rows.push([button('🧾 Struk PDF', `hist:pdf:${order.id}`)]);
   if (['awaiting_payment', 'awaiting_confirmation'].includes(order.status)) rows.push([button('❌ Batalkan Order', `order:cancel:${order.id}`)]);
   rows.push([button('◀️ Riwayat', 'hist:list'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);
@@ -39,7 +41,7 @@ export function orderDetailKeyboard(order) {
 export function balanceMenuKeyboard({ auto = false } = {}) {
   const rows = [[button('➕ Isi Saldo Manual', 'bal:manual')]];
   if (auto || isAutoTopupEnabled()) rows.push([button('⚡ Isi Saldo Otomatis (QRIS)', 'bal:auto')]);
-  rows.push([button('🧾 Mutasi Terakhir', 'bal:tx')]);
+  rows.push([button('🧾 Mutasi Terakhir', 'bal:tx'), button('🎁 Spin Harian', 'spin:menu')]);
   rows.push([button('◀️ Kembali', 'm:main'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);
 }

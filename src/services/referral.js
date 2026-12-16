@@ -17,7 +17,8 @@ export function registerReferral(newUserId, referrerTelegramId) {
 /** Komisi referral dari omzet order completed (type=referral_commission). */
 export function payReferralCommission(order) {
   if (!config.referralEnabled) return 0;
-  const referral = getDb().prepare("SELECT * FROM referrals WHERE referee_id = ? AND status = 'pending'").get(Number(order.user_id));
+  // Komisi dibayarkan untuk setiap order selesai dari teman yang direferensikan.
+  const referral = getDb().prepare('SELECT * FROM referrals WHERE referee_id = ?').get(Number(order.user_id));
   if (!referral) return 0;
   const commission = Math.max(0, Math.round(((Number(order.sell_amount) || 0) * config.referralCommissionPercent) / 100));
   tx(() => {
