@@ -8,9 +8,10 @@ import {
   needsVerification,
   verifyConfig,
 } from '../services/verify.js';
+import { renderCaptchaImage } from '../services/captchaImage.js';
 import { verifyKeyboard, verifyPendingKeyboard } from '../keyboards/verify.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
-import { answerCb, respondText } from '../ui/respond.js';
+import { answerCb, respondPhoto, respondText } from '../ui/respond.js';
 import { escapeHtml } from '../ui/format.js';
 import { showMainMenu } from './menu.js';
 
@@ -20,18 +21,39 @@ function ensureVerify(session) {
   return session.verify;
 }
 
+function captchaInputHint(verify) {
+  return 'Ketik kode pada gambar captcha. Huruf besar dan kecil dianggap sama.';
+}
+
+async function sendCaptcha(ctx, verify, captionPrefix = '') {
+  const cfg = verifyConfig();
+  const lines = [
+    '🔐 <b>Verifikasi User Baru</b>',
+    `<blockquote>Gabung dulu ke channel/grup berikut:\n1️⃣ ${escapeHtml(cfg.join1Name)}${cfg.join1Id ? '' : ' (belum diatur admin)'}\n2️⃣ ${escapeHtml(cfg.join2Name)}${cfg.join2Id ? '' : ' (belum diatur admin)'}</blockquote>`,
+  ];
+  if (captionPrefix) lines.push(captionPrefix);
+  lines.push(captchaInputHint(verify));
+  const image = renderCaptchaImage(verify.captcha.code);
+  if (image) {
+    return respondPhoto(ctx, { source: image, filename: 'captcha.png' }, lines.join('\n'), verifyKeyboard(cfg));
+  }
+  lines.push(`Kode: <b>${escapeHtml(verify.captcha.code)}</b>`);
+  return respondText(ctx, { text: lines.join('\n'), keyboard: verifyKeyboard(cfg) });
+}
+
 export async function showVerification(ctx, user) {
   const session = ctx.session;
   const cfg = verifyConfig();
   const verify = ensureVerify(session);
-  const lines = [
-    '🔐 <b>Verifikasi User Baru</b>',
-    `<blockquote>Gabung dulu ke channel/grup berikut:\n1️⃣ ${escapeHtml(cfg.join1Name)}${cfg.join1Id ? '' : ' (belum diatur admin)'}\n2️⃣ ${escapeHtml(cfg.join2Name)}${cfg.join2Id ? '' : ' (belum diatur admin)'}</blockquote>`,
-    verify.captchaOk
-      ? '✅ Captcha benar. Tekan <b>Saya Sudah Gabung</b> untuk cek keanggotaan.'
-      : `Jawab pertanyaan ini dengan membalas angka:\n<b>${escapeHtml(verify.captcha.question)}</b>`,
-  ];
-  return respondText(ctx, { text: lines.join('\n'), keyboard: verifyKeyboard(cfg) });
+  if (verify.captchaOk) {
+    const lines = [
+      '🔐 <b>Verifikasi User Baru</b>',
+      `<blockquote>Gabung dulu ke channel/grup berikut:\n1️⃣ ${escapeHtml(cfg.join1Name)}${cfg.join1Id ? '' : ' (belum diatur admin)'}\n2️⃣ ${escapeHtml(cfg.join2Name)}${cfg.join2Id ? '' : ' (belum diatur admin)'}</blockquote>`,
+      '✅ Captcha benar. Tekan <b>Saya Sudah Gabung</b> untuk cek keanggotaan.',
+    ];
+    return respondText(ctx, { text: lines.join('\n'), keyboard: verifyKeyboard(cfg) });
+  }
+  return sendCaptcha(ctx, verify);
 }
 
 export async function handleVerifyText(ctx, user, text) {
@@ -50,13 +72,12 @@ export async function handleVerifyText(ctx, user, text) {
     });
   }
   if (check.reason === 'cooldown') {
-    return ctx.reply('Terlalu banyak jawaban salah. Tunggu 10 detik lalu jawab soal baru.');
+    return sendCaptcha(ctx, verify, '❌ Terlalu banyak jawaban salah. Tunggu 10 detik lalu jawab kode baru.');
   }
   if (check.reason === 'expired') {
-    verify.captcha = createCaptcha();
-    return ctx.reply(`Soal baru: Berapa ${verify.captcha.a} + ${verify.captcha.b}?`);
+    return sendCaptcha(ctx, verify, '⏰ Captcha kadaluwarsa. Ini kode baru.');
   }
-  return ctx.reply(`❌ Jawaban salah. Sisa kesempatan: ${check.remaining}\nSoal: Berapa ${verify.captcha.a} + ${verify.captcha.b}?`);
+  return sendCaptcha(ctx, verify, `❌ Jawaban salah. Sisa kesempatan: ${check.remaining}`);
 }
 
 export async function handleVerifyCallback(ctx, session, user, parts) {
@@ -64,10 +85,7 @@ export async function handleVerifyCallback(ctx, session, user, parts) {
     const verify = ensureVerify(session);
     if (!verify.captchaOk) {
       await answerCb(ctx, 'Jawab captcha dulu.', true);
-      return respondText(ctx, {
-        text: `Jawab dulu: Berapa ${verify.captcha.a} + ${verify.captcha.b}?`,
-        keyboard: verifyKeyboard(verifyConfig()),
-      });
+      return showVerification(ctx, user);
     }
     await answerCb(ctx, 'Mengecek keanggotaan...');
     const join = await checkJoin(ctx.telegram, user.telegram_id);

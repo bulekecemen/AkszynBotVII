@@ -22,15 +22,19 @@ export function needsVerification(user) {
   return !user.verified_at;
 }
 
-/** Buat soal captcha angka sederhana (tanpa layanan eksternal). */
+// Tanpa karakter mirip (0/O/o, 1/I/l) agar mudah dibaca user.
+const CAPTCHA_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+const CAPTCHA_LENGTH = 5;
+
+/** Buat captcha acak: angka dan huruf besar/kecil. */
 export function createCaptcha() {
-  const a = 2 + Math.floor(Math.random() * 8);
-  const b = 1 + Math.floor(Math.random() * 9);
+  let code = '';
+  for (let i = 0; i < CAPTCHA_LENGTH; i += 1) {
+    code += CAPTCHA_ALPHABET[Math.floor(Math.random() * CAPTCHA_ALPHABET.length)];
+  }
   return {
-    a,
-    b,
-    answer: a + b,
-    question: `Berapa ${a} + ${b}?`,
+    code,
+    answer: code.toLowerCase(),
     expiresAt: Date.now() + config.captchaExpireMins * 60_000,
     wrong: 0,
     cooldownUntil: 0,
@@ -45,8 +49,8 @@ export function checkCaptcha(verify, text) {
     verify.captcha = createCaptcha();
     return { ok: false, reason: 'expired' };
   }
-  const value = Number(String(text).trim());
-  if (value === verify.captcha.answer) {
+  const value = String(text || '').replace(/\s+/g, '').toLowerCase();
+  if (value === String(verify.captcha.answer || '').toLowerCase()) {
     verify.captchaOk = true;
     return { ok: true };
   }
