@@ -27,6 +27,36 @@ export async function respondPhoto(ctx, photo, caption, keyboard) {
   await ctx.replyWithPhoto(photo, extra);
 }
 
+export async function respondRich(ctx, { html, fallbackText, keyboard }) {
+  const reply_markup = keyboard?.reply_markup;
+  const extra = reply_markup ? { reply_markup } : {};
+  const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
+  if (ctx.callbackQuery?.message) {
+    try {
+      await ctx.telegram.callApi('editMessageText', {
+        chat_id: ctx.callbackQuery.message.chat.id,
+        message_id: ctx.callbackQuery.message.message_id,
+        rich_message: { html },
+        ...extra,
+      });
+      return;
+    } catch (err) {
+      if (/message is not modified/i.test(err?.description || err?.message || '')) return;
+    }
+  }
+  try {
+    await ctx.telegram.callApi('sendRichMessage', {
+      chat_id: chatId,
+      rich_message: { html },
+      ...extra,
+    });
+    return;
+  } catch (err) {
+    console.error('[rich] gagal kirim rich message:', err?.description || err?.message || err);
+  }
+  if (fallbackText) return respondText(ctx, { text: fallbackText, keyboard });
+}
+
 export async function answerCb(ctx, text, alert = false) {
   try {
     await ctx.answerCbQuery(text, alert ? { show_alert: true } : undefined);
