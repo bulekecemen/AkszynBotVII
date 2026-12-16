@@ -116,6 +116,17 @@ export function buildMainMenuRich({ user, banner, lang, maintenance, admin = fal
   return parts.join('\n');
 }
 
+/** Saat maintenance, user biasa hanya melihat teks maintenance (tanpa menu/tombol). */
+export async function showMaintenanceOnly(ctx) {
+  const session = ctx.session;
+  if (session) {
+    session.history = [];
+    session.currentList = null;
+    session.lastList = null;
+  }
+  return respondText(ctx, { text: maintenanceBannerText() });
+}
+
 export async function showMainMenu(ctx) {
   const user = ctx.state.user;
   const session = ctx.session;
@@ -125,12 +136,7 @@ export async function showMainMenu(ctx) {
   const maintenance = isMaintenance();
   // Saat maintenance, user biasa hanya melihat teks maintenance (tanpa menu).
   if (maintenance && !admin) {
-    if (session) {
-      session.history = [];
-      session.currentList = null;
-      session.lastList = null;
-    }
-    return respondText(ctx, { text: maintenanceBannerText() });
+    return showMaintenanceOnly(ctx);
   }
 
   // Menu utama adalah akar navigasi: kosongkan riwayat Kembali.

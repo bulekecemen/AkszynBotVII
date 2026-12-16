@@ -26,7 +26,8 @@ import { answerCb, respondText } from './ui/respond.js';
 import { escapeHtml, truncate } from './ui/format.js';
 import { button, keyboard } from './keyboards/mainMenu.js';
 import { registerStart } from './handlers/start.js';
-import { showMainMenu } from './handlers/menu.js';
+import { showMainMenu, showMaintenanceOnly } from './handlers/menu.js';
+import { isMaintenance } from './services/settings.js';
 import { promptSearch, runSearch, handleSearchCallback } from './handlers/search.js';
 import { handleCatalogCallback } from './handlers/catalog.js';
 import { showHistory, showOrderByInput, handleHistoryCallback } from './handlers/order.js';
@@ -94,6 +95,19 @@ export function createBot() {
   bot.use(rateLimitMiddleware());
 
   registerStart(bot);
+
+  // Saat maintenance, semua tombol dan pesan user biasa tidak dapat ditekan:
+  // setiap update dari non-admin dijawab dengan teks maintenance saja.
+  bot.use(async (ctx, next) => {
+    if (!isMaintenance()) return next();
+    if (isAdmin(ctx.from?.id ?? ctx.chat?.id)) return next();
+    if (ctx.callbackQuery) {
+      await answerCb(ctx, 'Sistem sedang dalam perbaikan maintenance.', true);
+      return showMaintenanceOnly(ctx);
+    }
+    if (ctx.message) return showMaintenanceOnly(ctx);
+    return next();
+  });
 
   bot.command('search', (ctx) =>
     guard(ctx, () => promptSearch(ctx, ctx.session, 'semua')),
