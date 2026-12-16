@@ -1,7 +1,7 @@
 # Topup Store Bot — Telegraf v4 ESM · SQLite · Deposit SekaliPay · Struk Gambar
 
 Bot Telegram reseller/top-up (game, aplikasi premium, SMM, voucher, nomor virtual, tagihan)
-berbasis **Node.js 18+ + Telegraf v4 ES Modules** dengan penyimpanan **SQLite**, backup
+berbasis **Node.js 22.13+ + Telegraf v4 ES Modules** dengan penyimpanan **SQLite**, backup
 terjadwal ke channel Telegram privat, model **deposit modal SekaliPay + markup**, saldo user
 opsional, struk digital bergambar gaya Canva (fallback teks), serta fitur opsional yang
 **default mati**.
@@ -15,11 +15,11 @@ dipertahankan dan dipindahkan ke struktur baru.
 
 ```
 .
-├── package.json                 # "type": "module"; engines.node >=18
+├── package.json                 # "type": "module"; engines.node >=22.13
 ├── package-lock.json
 ├── .env.example                 # daftar env contoh; .env asli di-.gitignore
 ├── .gitignore                   # .env, node_modules/, data/*.db, backup/, preview/
-├── ecosystem.config.js          # pm2 (bot + contoh worker opsional)
+├── ecosystem.config.cjs         # pm2 (bot + contoh worker opsional)
 ├── systemd/
 │   ├── bot.service
 │   └── rust-worker.service
@@ -254,7 +254,7 @@ Cron memakai timezone eksplisit `Asia/Jakarta`.
 | Lingkungan | Kegunaan | Perintah inti |
 |---|---|---|
 | **Termux** (Android) | Uji coba di HP | `pkg install nodejs git sqlite` → `npm install` → `node src/bot.js` (tmux) |
-| **VPS Ubuntu/Debian** | Produksi 24 jam | `pm2 start ecosystem.config.js` / `systemd/bot.service`; cron backup |
+| **VPS Ubuntu/Debian** | Produksi 24 jam | `pm2 start ecosystem.config.cjs` / `systemd/bot.service`; cron backup |
 | **Pterodactyl** | Hosting panel, restart otomatis | Egg `egg-telgaram-store.json`, startup `node src/bot.js` |
 
 Catatan umum:
@@ -301,7 +301,7 @@ PM2:
 
 ```bash
 sudo npm i -g pm2
-pm2 start ecosystem.config.js
+pm2 start ecosystem.config.cjs
 pm2 save && pm2 startup
 ```
 

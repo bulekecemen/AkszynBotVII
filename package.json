@@ -6,7 +6,7 @@
   "type": "module",
   "main": "src/bot.js",
   "engines": {
-    "node": ">=18.17"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node src/bot.js",

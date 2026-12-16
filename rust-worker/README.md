@@ -27,7 +27,7 @@ Worker membaca `.env` yang sama dengan bot (`DB_PATH`, `SEKALIPAY_API_URL`,
 `PROVIDER_TIMEOUT_SECS`, `MAX_RETRIES`, `RUST_BIND_ADDR`).
 
 Lalu di `.env` bot: `USE_RUST_WORKER=true`, dan jalankan worker sebagai service
-terpisah (lihat `systemd/rust-worker.service` atau `ecosystem.config.js`).
+terpisah (lihat `systemd/rust-worker.service` atau `ecosystem.config.cjs`).
 
 Node dan worker memakai `DB_PATH` yang sama (SQLite WAL). Bila heartbeat worker mati,
 panel **Koneksi API** menampilkan peringatan dan Node tidak lagi mengirim job baru

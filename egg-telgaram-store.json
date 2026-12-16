@@ -10,8 +10,7 @@
   "description": "Bot Telegram Topup Store (Node.js + Telegraf + SQLite) dengan katalog, saldo, struk gambar, backup ke channel, dan server webhook SekaliPay di port alokasi panel. Variabel egg dipakai langsung sebagai environment variable, jadi .env tidak wajib. Webhook butuh URL publik HTTPS: pakai reverse proxy atau Cloudflare Tunnel.",
   "features": null,
   "docker_images": {
-    "Node.js 22": "ghcr.io/pterodactyl/yolks:nodejs_22",
-    "Node.js 20": "ghcr.io/pterodactyl/yolks:nodejs_20"
+    "Node.js 22": "ghcr.io/pterodactyl/yolks:nodejs_22"
   },
   "file_denylist": [],
   "startup": "if [[ -d .git ]] && [[ \"{{AUTO_UPDATE}}\" == \"1\" ]]; then git pull --ff-only || true; fi; if [[ ! -d node_modules ]]; then /usr/local/bin/npm install --omit=dev; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/bot.js",
@@ -150,9 +149,19 @@
       "field_type": "text"
     },
     {
-      "name": "Markup Harga (%)",
-      "description": "Harga jual = harga API + persen ini. 0 berarti sama dengan harga API.",
-      "env_variable": "MARKUP_PERCENT",
+      "name": "Mode Markup",
+      "description": "flat = tambah nominal Rupiah; percent = tambah persen.",
+      "env_variable": "MARKUP_MODE",
+      "default_value": "flat",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:flat,percent",
+      "field_type": "text"
+    },
+    {
+      "name": "Nilai Markup",
+      "description": "Nilai markup sesuai mode (Rp atau %). 0 berarti sama dengan harga API.",
+      "env_variable": "MARKUP_VALUE",
       "default_value": "0",
       "user_viewable": true,
       "user_editable": true,
@@ -247,6 +256,546 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "required|string|in:0,1",
+      "field_type": "text"
+    },
+    {
+      "name": "Username Bot Telegram",
+      "description": "Username bot tanpa @; dipakai tombol di struk.",
+      "env_variable": "BOT_USERNAME",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Operator IDs",
+      "description": "Telegram user ID operator, pisahkan koma (opsional).",
+      "env_variable": "OPERATOR_IDS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Backup Otomatis",
+      "description": "true = backup SQLite terjadwal ke channel.",
+      "env_variable": "BACKUP_ENABLED",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Jadwal Backup (cron)",
+      "description": "Ekspresi cron backup, timezone Asia/Jakarta.",
+      "env_variable": "BACKUP_CRON",
+      "default_value": "0 3 * * *",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Simpan Backup Terakhir",
+      "description": "Jumlah backup terbaru yang disimpan; sisanya dihapus.",
+      "env_variable": "BACKUP_KEEP_LAST",
+      "default_value": "14",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Password Enkripsi Backup",
+      "description": "Kosongkan bila arsip backup tidak perlu di-zip berpassword.",
+      "env_variable": "BACKUP_ENCRYPT_PASSWORD",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Zona Waktu",
+      "description": "Timezone proses dan cron, default Asia/Jakarta.",
+      "env_variable": "TZ",
+      "default_value": "Asia/Jakarta",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Mode Maintenance",
+      "description": "true = tombol beli dinonaktifkan dan banner maintenance tampil.",
+      "env_variable": "MAINTENANCE_MODE",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Webhook URL Bot",
+      "description": "Kosongkan = long polling. Isi https://domain.com untuk webhook Telegram.",
+      "env_variable": "WEBHOOK_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Webhook Secret Bot",
+      "description": "Secret header webhook Telegram (bila WEBHOOK_URL diisi).",
+      "env_variable": "WEBHOOK_SECRET",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Jam Laporan Harian",
+      "description": "Jam laporan harian otomatis ke grup admin (WIB), format HH:MM.",
+      "env_variable": "JAM_LAPORAN",
+      "default_value": "08:00",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Info Pembayaran Manual",
+      "description": "Teks instruksi pembayaran manual ke user.",
+      "env_variable": "PAYMENT_MANUAL_INFO",
+      "default_value": "Transfer ke rekening toko yang diberikan admin. Cantumkan nominal unik persis seperti tertera.",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "API URL SekaliPay",
+      "description": "Opsional; bila diisi menimpa Base URL API.",
+      "env_variable": "SEKALIPAY_API_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Ambang Alert Deposit",
+      "description": "Alert ke grup admin saat deposit di bawah nilai ini (Rupiah).",
+      "env_variable": "DEPOSIT_MIN_ALERT",
+      "default_value": "100000",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Timeout Provider (detik)",
+      "description": "Batas waktu permintaan ke provider, minimal 3.",
+      "env_variable": "PROVIDER_TIMEOUT_SECS",
+      "default_value": "15",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Maksimal Percobaan Ulang",
+      "description": "Jumlah retry dengan idempotency key yang sama.",
+      "env_variable": "MAX_RETRIES",
+      "default_value": "5",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Minimal Top Up",
+      "description": "Nominal top up saldo minimal (Rupiah).",
+      "env_variable": "TOPUP_MIN",
+      "default_value": "1000",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Maksimal Top Up",
+      "description": "Nominal top up saldo maksimal (Rupiah).",
+      "env_variable": "TOPUP_MAX",
+      "default_value": "5000000",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Batas Waktu Top Up (jam)",
+      "description": "Top up atau order unpaid lewat batas ini menjadi expired.",
+      "env_variable": "TOPUP_TTL_HOURS",
+      "default_value": "24",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Isi Saldo Otomatis QRIS",
+      "description": "true = aktifkan top up QRIS otomatis (butuh QRIS_PROVIDER dan QRIS_API_KEY).",
+      "env_variable": "PAYMENT_AUTO_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Provider QRIS",
+      "description": "Contoh: sekalipay. Kosongkan untuk menonaktifkan QRIS otomatis.",
+      "env_variable": "QRIS_PROVIDER",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "API Key QRIS",
+      "description": "API key QRIS; juga dipakai verifikasi signature callback.",
+      "env_variable": "QRIS_API_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Fitur Referral",
+      "description": "true = aktifkan referral dan komisi.",
+      "env_variable": "REFERRAL_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Komisi Referral (%)",
+      "description": "Persentase komisi referral.",
+      "env_variable": "REFERRAL_COMMISSION_PERCENT",
+      "default_value": "2",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "Fitur Voucher",
+      "description": "true = aktifkan voucher.",
+      "env_variable": "VOUCHER_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Bonus Top Up",
+      "description": "true = aktifkan bonus top up saldo.",
+      "env_variable": "TOPUP_BONUS_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Fitur Review",
+      "description": "true = aktifkan ulasan user.",
+      "env_variable": "REVIEW_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Asisten AI",
+      "description": "true = aktifkan chat asisten AI (butuh AI_API_KEY).",
+      "env_variable": "AI_ASSISTANT_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Mode AI Gratis",
+      "description": "true = utamakan provider gratis.",
+      "env_variable": "AI_FREE_MODE",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Provider AI",
+      "description": "gemini | groq | openrouter | openai | anthropic",
+      "env_variable": "AI_PROVIDER",
+      "default_value": "gemini",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "API Key AI",
+      "description": "Kosongkan = asisten memakai FAQ tanpa biaya.",
+      "env_variable": "AI_API_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Model AI",
+      "description": "Nama model sesuai provider.",
+      "env_variable": "AI_MODEL",
+      "default_value": "gemini-2.0-flash",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Suhu AI",
+      "description": "Nilai temperature model AI.",
+      "env_variable": "AI_TEMPERATURE",
+      "default_value": "0.3",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "Maks Token AI",
+      "description": "Batas token jawaban AI, minimal 50.",
+      "env_variable": "AI_MAX_TOKENS",
+      "default_value": "500",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Riwayat Chat AI",
+      "description": "Jumlah pesan riwayat yang dikirim ke AI.",
+      "env_variable": "AI_HISTORY_MESSAGES",
+      "default_value": "6",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Jeda Rate Limit AI (detik)",
+      "description": "Jeda minimal antar permintaan AI per user.",
+      "env_variable": "AI_RATE_LIMIT_SECS",
+      "default_value": "3",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "AI Jawab Pesan Bebas",
+      "description": "true = pesan bebas non-command juga dijawab asisten.",
+      "env_variable": "TEXT_AI_FALLBACK",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "System Prompt AI",
+      "description": "Instruksi dasar untuk asisten AI.",
+      "env_variable": "AI_SYSTEM_PROMPT",
+      "default_value": "Kamu asisten toko top-up Telegram. Jawab hanya seputar toko, bahasa Indonesia, singkat dan sopan; jangan menyebut modal/biaya provider; arahkan ke kontak bantuan di luar topik.",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Leaderboard",
+      "description": "true = aktifkan papan peringkat.",
+      "env_variable": "LEADERBOARD_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Failover Provider",
+      "description": "true = coba fallback_provider_code bila provider utama gagal.",
+      "env_variable": "PROVIDER_FAILOVER_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Struk Gambar",
+      "description": "true = kirim struk gambar (fallback teks bila render gagal).",
+      "env_variable": "RECEIPT_IMAGE_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Tombol Struk",
+      "description": "true = tampilkan tombol beli dan join channel di struk.",
+      "env_variable": "RECEIPT_BUTTONS_ENABLED",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Tema Menu",
+      "description": "true = banner dan ikon kategori dinamis dari panel.",
+      "env_variable": "MENU_THEME_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Toggle Bahasa",
+      "description": "true = aktifkan pilihan Bahasa ID/EN.",
+      "env_variable": "LANG_TOGGLE_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Bahasa Default",
+      "description": "id atau en.",
+      "env_variable": "DEFAULT_LANG",
+      "default_value": "id",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:id,en",
+      "field_type": "text"
+    },
+    {
+      "name": "Verifikasi User Baru",
+      "description": "true = wajib captcha dan join channel/grup.",
+      "env_variable": "VERIFY_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Join 1 ID",
+      "description": "ID channel/grup pertama untuk syarat verifikasi.",
+      "env_variable": "JOIN_1_ID",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Join 1 URL",
+      "description": "Link undangan channel/grup pertama.",
+      "env_variable": "JOIN_1_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Join 2 ID",
+      "description": "ID channel/grup kedua untuk syarat verifikasi.",
+      "env_variable": "JOIN_2_ID",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Join 2 URL",
+      "description": "Link undangan channel/grup kedua.",
+      "env_variable": "JOIN_2_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Masa Berlaku Captcha (menit)",
+      "description": "Batas waktu captcha verifikasi.",
+      "env_variable": "CAPTCHA_EXPIRE_MINS",
+      "default_value": "5",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Rust Worker",
+      "description": "true = pakai worker Rust terpisah; default false (Node langsung).",
+      "env_variable": "USE_RUST_WORKER",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Alamat Bind Rust Worker",
+      "description": "Alamat health check worker Rust lokal.",
+      "env_variable": "RUST_BIND_ADDR",
+      "default_value": "127.0.0.1:8080",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Driver SQLite",
+      "description": "Kosongkan = otomatis (better-sqlite3 lalu node:sqlite); node = paksa node:sqlite bawaan Node.",
+      "env_variable": "SQLITE_DRIVER",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:node",
       "field_type": "text"
     }
   ]

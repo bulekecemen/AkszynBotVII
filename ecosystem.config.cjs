@@ -1,4 +1,5 @@
-// PM2: pm2 start ecosystem.config.js && pm2 save && pm2 startup
+// PM2: pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
+// File .cjs dipakai karena package.json memakai "type": "module".
 module.exports = {
   apps: [
     {
