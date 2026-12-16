@@ -115,6 +115,8 @@ export function createBot() {
         if (!isAdminCtx(ctx)) return answerCb(ctx, 'Panel ini khusus admin toko.', true);
         return await handleAdminCallback(ctx, session, data.split(':').slice(1));
       }
+      // Tombol pengguna membatalkan prompt admin yang masih menggantung.
+      if (ns !== 'noop') session.admin = null;
       if (needsVerification(user)) {
         await answerCb(ctx, 'Verifikasi dulu.', true);
         return showVerification(ctx, user);
@@ -152,10 +154,7 @@ export function createBot() {
       if (!user) return undefined;
 
       if (needsVerification(user) && !isAdmin(user.telegram_id)) return await handleVerifyText(ctx, user, text);
-      if (session.admin?.action) {
-        const handled = await handleAdminText(ctx, session, session.admin, text);
-        if (handled !== false) return handled;
-      }
+      // Alur belanja & input pengguna didahulukan dari prompt admin yang tersisa.
       if (session.awaiting === 'ai') {
         session.awaiting = null;
         return await handleAiText(ctx, session, user, text);
@@ -166,6 +165,10 @@ export function createBot() {
         return await handleBalanceText(ctx, session, user, text);
       }
       if (session.flow?.type === 'buy') return await handleBuyText(ctx, session, user, text);
+      if (session.admin?.action) {
+        const handled = await handleAdminText(ctx, session, session.admin, text);
+        if (handled !== false) return handled;
+      }
       if (config.textAiFallback && isAiEnabled()) return await handleAiText(ctx, session, user, text);
       return respondText(ctx, {
         text: 'Ketik /start untuk membuka menu utama.',

@@ -162,6 +162,7 @@ export async function startBuy(ctx, user, serviceId) {
   }
   const session = ctx.session;
   session.awaiting = null;
+  session.admin = null;
   if (session.flow?.orderId) {
     const old = getOrder(session.flow.orderId);
     if (old && old.status === 'draft') updateOrder(old.id, { status: 'cancelled', error: 'Ditinggalkan user' });

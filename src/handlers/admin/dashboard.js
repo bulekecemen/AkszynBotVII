@@ -36,6 +36,8 @@ export async function showAdminPanel(ctx) {
 /** Router callback adm:<section>:<...>. */
 export async function handleAdminCallback(ctx, session, rest) {
   const [section, ...args] = rest;
+  // Setiap tombol panel memulai aksi baru; prompt teks lama dibuang.
+  session.admin = null;
   if (!section || section === 'home' || section === 'menu') {
     await answerCb(ctx);
     return showAdminPanel(ctx);
