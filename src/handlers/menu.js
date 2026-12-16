@@ -9,7 +9,7 @@ import { userOrders } from '../services/orders.js';
 import { escapeHtml, formatDateShort, formatUptime, rupiah, truncate } from '../ui/format.js';
 import { langOf, menuHeading, t } from '../ui/messages.js';
 import { mainMenuKeyboard } from '../keyboards/mainMenu.js';
-import { respondPhoto, respondRich } from '../ui/respond.js';
+import { respondPhoto, respondRich, respondText } from '../ui/respond.js';
 
 export function memberLines(user, { admin = false } = {}) {
   const orders = userOrders(user.id, 500);
