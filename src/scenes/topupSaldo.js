@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { retryNet } from '../services/netRetry.js';
 import { getSetting } from '../db/settings.js';
 import { getBalance, listTransactions } from '../db/balance.js';
 import { getUserById } from '../db/users.js';
@@ -210,12 +211,12 @@ export async function handleTopupText(ctx, session, user, text) {
     ]);
     if (result.qrImage) {
       try {
-        return ctx.replyWithPhoto(result.qrImage, { caption: lines, parse_mode: 'HTML', ...kb });
+        return await retryNet(() => ctx.replyWithPhoto(result.qrImage, { caption: lines, parse_mode: 'HTML', ...kb }));
       } catch {
         /* kirim teks */
       }
     }
-    return ctx.reply(lines, { parse_mode: 'HTML', ...kb });
+    return retryNet(() => ctx.reply(lines, { parse_mode: 'HTML', ...kb }));
   }
   return null;
 }

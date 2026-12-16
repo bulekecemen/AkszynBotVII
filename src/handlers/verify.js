@@ -35,7 +35,11 @@ async function sendCaptcha(ctx, verify, captionPrefix = '') {
   lines.push(captchaInputHint(verify));
   const image = renderCaptchaImage(verify.captcha.code);
   if (image) {
-    return respondPhoto(ctx, { source: image, filename: 'captcha.png' }, lines.join('\n'), verifyKeyboard(cfg));
+    try {
+      return await respondPhoto(ctx, { source: image, filename: 'captcha.png' }, lines.join('\n'), verifyKeyboard(cfg));
+    } catch (err) {
+      console.warn('[captcha] gagal kirim gambar, pakai kode teks:', err?.message || err);
+    }
   }
   lines.push(`Kode: <b>${escapeHtml(verify.captcha.code)}</b>`);
   return respondText(ctx, { text: lines.join('\n'), keyboard: verifyKeyboard(cfg) });

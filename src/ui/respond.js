@@ -1,3 +1,5 @@
+import { retryNet } from '../services/netRetry.js';
+
 const DEFAULT_TOAST = '⏳ Memuat…';
 
 function errText(err) {
@@ -13,7 +15,7 @@ export async function respondText(ctx, view) {
   const extra = extraOf(view);
   if (ctx.callbackQuery) {
     try {
-      await ctx.editMessageText(view.text, extra);
+      await retryNet(() => ctx.editMessageText(view.text, extra));
       return;
     } catch (err) {
       const desc = errText(err);
@@ -22,7 +24,7 @@ export async function respondText(ctx, view) {
       if (/no text in the message|caption/i.test(desc)) {
         try {
           const { parse_mode, ...rest } = extra;
-          await ctx.editMessageCaption(view.text, { parse_mode, ...rest });
+          await retryNet(() => ctx.editMessageCaption(view.text, { parse_mode, ...rest }));
           return;
         } catch (err2) {
           if (/message is not modified/i.test(errText(err2))) return;
@@ -30,7 +32,7 @@ export async function respondText(ctx, view) {
       }
     }
   }
-  await ctx.reply(view.text, extra);
+  await retryNet(() => ctx.reply(view.text, extra));
 }
 
 /** Ganti foto di tempat bila pesan lama berupa foto; jangan hapus pesan lama. */
@@ -39,13 +41,13 @@ export async function respondPhoto(ctx, photo, caption, keyboard) {
   if (ctx.callbackQuery) {
     try {
       const media = { type: 'photo', media: photo, caption, parse_mode: 'HTML' };
-      await ctx.editMessageMedia(media, keyboard?.reply_markup ? { reply_markup: keyboard.reply_markup } : undefined);
+      await retryNet(() => ctx.editMessageMedia(media, keyboard?.reply_markup ? { reply_markup: keyboard.reply_markup } : undefined));
       return;
     } catch (err) {
       if (/message is not modified/i.test(errText(err))) return;
     }
   }
-  await ctx.replyWithPhoto(photo, extra);
+  await retryNet(() => ctx.replyWithPhoto(photo, extra));
 }
 
 export async function respondRich(ctx, { html, fallbackText, keyboard }) {
