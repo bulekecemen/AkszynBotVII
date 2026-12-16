@@ -15,6 +15,7 @@ import { isAdminCtx } from './middlewares/adminGuard.js';
 import { bindBot, notifyAdmin } from './services/notify.js';
 import { isAmbiguousNetError } from './services/netRetry.js';
 import { needsVerification } from './services/verify.js';
+import { requireMembership } from './handlers/verify.js';
 import { catalogStatus, startCatalogSync, syncCatalog } from './services/catalog.js';
 import { refreshDeposit } from './services/deposit.js';
 import { expireStaleOrders, pollProcessingOrders, finalizeRustJobs } from './services/orders.js';
@@ -70,10 +71,11 @@ const COMMANDS = [
   { command: 'cancel', description: 'Batalkan proses berjalan' },
 ];
 
-function guard(ctx, fn) {
+async function guard(ctx, fn) {
   const user = ctx.state.user;
   if (!user) return undefined;
   if (needsVerification(user)) return showVerification(ctx, user);
+  if (!(await requireMembership(ctx, user))) return undefined;
   return fn(user);
 }
 
@@ -138,6 +140,7 @@ export function createBot() {
         await answerCb(ctx, 'Verifikasi dulu.', true);
         return showVerification(ctx, user);
       }
+      if (ns !== 'v' && !(await requireMembership(ctx, user))) return undefined;
       if (ns === 'm' || ns === 'menu') {
         await answerCb(ctx);
         return showMainMenu(ctx);
@@ -172,6 +175,7 @@ export function createBot() {
       if (!user) return undefined;
 
       if (needsVerification(user) && !isAdmin(user.telegram_id)) return await handleVerifyText(ctx, user, text);
+      if (!(await requireMembership(ctx, user))) return undefined;
       // Alur belanja & input pengguna didahulukan dari prompt admin yang tersisa.
       if (session.awaiting === 'ai') {
         session.awaiting = null;
@@ -209,6 +213,7 @@ export function createBot() {
         if (handled) return;
         return undefined;
       }
+      if (user && !(await requireMembership(ctx, user))) return undefined;
       if (await handleBalancePhoto(ctx, session)) return;
       if (user) {
         return respondText(ctx, { text: 'Foto diterima. Untuk bukti transfer, buka menu Isi Saldo lalu tekan 📎 Bukti.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
@@ -217,6 +222,21 @@ export function createBot() {
     } catch (err) {
       console.error('[bot] photo error:', err);
       return respondText(ctx, { text: 'Terjadi kesalahan saat memproses foto.' });
+    }
+  });
+
+  // Admin bisa mengirim gambar sebagai dokumen (mis. "Send as file") untuk foto menu/logo struk.
+  bot.on('document', async (ctx) => {
+    try {
+      const session = ctx.session;
+      if (!isAdmin(ctx.from?.id) || !session.admin?.action) return undefined;
+      if (!/^image\//i.test(String(ctx.message?.document?.mime_type || ''))) return undefined;
+      const handled = await handleAdminPhoto(ctx, session, session.admin);
+      if (!handled) return undefined;
+      return undefined;
+    } catch (err) {
+      console.error('[bot] document error:', err);
+      return respondText(ctx, { text: 'Terjadi kesalahan saat memproses gambar.' });
     }
   });
 

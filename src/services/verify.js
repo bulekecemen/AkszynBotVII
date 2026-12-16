@@ -87,3 +87,47 @@ export function completeVerification(user, verify, join) {
   verify.done = true;
   return pass;
 }
+
+const membershipCache = new Map();
+
+export function clearMembershipCache(telegramId) {
+  if (telegramId === undefined || telegramId === null) membershipCache.clear();
+  else membershipCache.delete(String(telegramId));
+}
+
+/** Status anggota: true = masih gabung, false = keluar/dikeluarkan, null = tidak bisa dicek. */
+async function activeMemberState(bot, chatId, telegramId) {
+  if (!chatId) return true;
+  try {
+    const res = await bot.telegram.getChatMember(chatId, Number(telegramId));
+    const status = String(res?.status || '').toLowerCase();
+    if (['member', 'administrator', 'creator'].includes(status)) return true;
+    if (['left', 'kicked'].includes(status)) return false;
+    return null;
+  } catch (err) {
+    // Error API (mis. bot bukan admin) tidak dianggap keluar agar user tidak diblokir palsu.
+    console.warn('[verify] cek anggota gagal:', err?.description || err?.message);
+    return null;
+  }
+}
+
+/** Cek ulang user yang sudah terverifikasi: bila keluar dari channel/grup, kembalikan daftar yang kurang. */
+export async function checkActiveMembership(bot, telegramId, { force = false } = {}) {
+  const key = String(telegramId);
+  const cached = membershipCache.get(key);
+  const ttl = cached?.ok ? 30_000 : 15_000;
+  if (!force && cached && Date.now() - cached.at < ttl) return cached;
+  const cfg = verifyConfig();
+  const missing = [];
+  if (cfg.join1Id) {
+    const state = await activeMemberState(bot, cfg.join1Id, telegramId);
+    if (state === false) missing.push(cfg.join1Name);
+  }
+  if (cfg.join2Id) {
+    const state = await activeMemberState(bot, cfg.join2Id, telegramId);
+    if (state === false) missing.push(cfg.join2Name);
+  }
+  const result = { ok: missing.length === 0, missing, at: Date.now() };
+  membershipCache.set(key, result);
+  return result;
+}

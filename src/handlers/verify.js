@@ -1,8 +1,10 @@
-import { config } from '../config.js';
+import { config, isAdmin } from '../config.js';
 import { getUserById } from '../db/users.js';
 import {
+  checkActiveMembership,
   checkCaptcha,
   checkJoin,
+  clearMembershipCache,
   completeVerification,
   createCaptcha,
   needsVerification,
@@ -43,6 +45,24 @@ async function sendCaptcha(ctx, verify, captionPrefix = '') {
   }
   lines.push(`Kode: <b>${escapeHtml(verify.captcha.code)}</b>`);
   return respondText(ctx, { text: lines.join('\n'), keyboard: verifyKeyboard(cfg) });
+}
+
+/** User terverifikasi yang sudah keluar dari channel/grup wajib join lagi sebelum memakai bot. */
+export async function requireMembership(ctx, user) {
+  if (!config.verifyEnabled || !user?.telegram_id || isAdmin(user.telegram_id) || !user.verified_at) return true;
+  const result = await checkActiveMembership(ctx.telegram, user.telegram_id);
+  if (result.ok) return true;
+  const cfg = verifyConfig();
+  const names = result.missing.map(escapeHtml).join(', ');
+  if (ctx.callbackQuery) await answerCb(ctx, 'Anda telah keluar dari channel. Harap join kembali.', true);
+  await respondText(ctx, {
+    text: [
+      '⚠️ <b>Anda telah keluar dari channel/grup</b>',
+      `<blockquote>Anda telah keluar dari ${names}. Harap join kembali untuk melakukan pembelian.</blockquote>`,
+    ].join('\n'),
+    keyboard: verifyKeyboard(cfg),
+  });
+  return false;
 }
 
 export async function showVerification(ctx, user) {
@@ -87,22 +107,23 @@ export async function handleVerifyText(ctx, user, text) {
 export async function handleVerifyCallback(ctx, session, user, parts) {
   if (parts[1] === 'check') {
     const verify = ensureVerify(session);
-    if (!verify.captchaOk) {
+    // User baru wajib captcha dulu; user lama yang join ulang cukup cek keanggotaan.
+    if (!user.verified_at && !verify.captchaOk) {
       await answerCb(ctx, 'Jawab captcha dulu.', true);
       return showVerification(ctx, user);
     }
     await answerCb(ctx, 'Mengecek keanggotaan...');
+    clearMembershipCache(user.telegram_id);
     const join = await checkJoin(ctx.telegram, user.telegram_id);
     if (!cfgJoinOk(join)) {
       const cfg = verifyConfig();
       const missing = [!join.channel1Ok ? cfg.join1Name : null, !join.channel2Ok ? cfg.join2Name : null].filter(Boolean);
       return respondText(ctx, {
-        text: `❌ Belum terdeteksi bergabung di: ${missing.map(escapeHtml).join(', ')}.\nGabung dulu lalu tekan <b>Cek Lagi</b>.`,
+        text: `❌ Anda belum bergabung di: ${missing.map(escapeHtml).join(', ')}. Harap join kembali untuk melakukan pembelian.`,
         keyboard: verifyKeyboard(cfg),
       });
     }
-    // Simpan hasil check lalu tandai verified.
-    completeVerification(user, verify, join);
+    if (!user.verified_at) completeVerification(user, verify, join);
     const fresh = getUserById(user.id);
     ctx.state.user = fresh;
     const shown = await showMainMenu(ctx);

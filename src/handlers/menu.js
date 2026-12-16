@@ -1,6 +1,6 @@
 import { isAdmin } from '../config.js';
 import { counts } from '../services/catalog.js';
-import { menuBanner } from '../services/theme.js';
+import { menuBanner, maintenanceBannerText } from '../services/theme.js';
 import { isMaintenance } from '../services/settings.js';
 import { getDb } from '../db/index.js';
 import { countUsers } from '../db/users.js';
@@ -11,7 +11,7 @@ import { langOf, menuHeading, t } from '../ui/messages.js';
 import { mainMenuKeyboard } from '../keyboards/mainMenu.js';
 import { respondPhoto, respondRich } from '../ui/respond.js';
 
-export function memberLines(user) {
+export function memberLines(user, { admin = false } = {}) {
   const orders = userOrders(user.id, 500);
   const completed = orders.filter((o) => o.status === 'completed');
   const totalSpend = completed.reduce((sum, o) => sum + (Number(o.sell_amount) || 0), 0);
@@ -20,33 +20,59 @@ export function memberLines(user) {
   const memberCell = user.username
     ? `<a href="tg://user?id=${user.telegram_id}">@${escapeHtml(user.username)}</a>`
     : escapeHtml(name);
-  return [
+  const rows = [
     { icon: '👥', label: 'Member', value: memberCell, plain: name, raw: true },
     { icon: '🆔', label: 'User ID', value: String(user.telegram_id), plain: String(user.telegram_id) },
     { icon: '🧾', label: 'Total Pesanan', value: String(orders.filter((o) => o.status !== 'draft').length), plain: String(orders.filter((o) => o.status !== 'draft').length) },
     { icon: '💸', label: 'Total Transaksi', value: rupiah(totalSpend), plain: rupiah(totalSpend) },
     { icon: '📅', label: 'Bergabung', value: formatDateShort(user.created_at), plain: formatDateShort(user.created_at) },
-    { icon: '💰', label: 'Total Pendapatan Bot', value: rupiah(botRevenue), plain: rupiah(botRevenue) },
-    { icon: '👥', label: 'Total Member', value: String(countUsers()), plain: String(countUsers()) },
-    { icon: '⏱️', label: 'Runtime', value: formatUptime(process.uptime()), plain: formatUptime(process.uptime()) },
   ];
+  // Pendapatan bot hanya untuk admin toko.
+  if (admin) rows.push({ icon: '💰', label: 'Total Pendapatan Bot', value: rupiah(botRevenue), plain: rupiah(botRevenue) });
+  rows.push(
+    { icon: '👥', label: 'Total Member', value: String(countUsers()), plain: String(countUsers()) },
+    { icon: '🕒', label: 'Runtime', value: formatUptime(process.uptime()), plain: formatUptime(process.uptime()) },
+  );
+  return rows;
 }
 
-export function memberBlock(user) {
+/** Lebar tampilan teks di font monospace (emoji lebar = 2, variation selector = 0). */
+function displayWidth(text) {
+  let width = 0;
+  for (const ch of String(text)) {
+    const code = ch.codePointAt(0);
+    if (code === 0xfe0f || code === 0xfe0e || code === 0x200d) continue;
+    if (code >= 0x1100 && (code <= 0x115f || code === 0x2329 || code === 0x232a || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe6f) || (code >= 0xff00 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x1f000 && code <= 0x1faff) || (code >= 0x2600 && code <= 0x27bf))) {
+      width += 2;
+    } else {
+      width += 1;
+    }
+  }
+  return width;
+}
+
+function padWidth(text, width) {
+  return `${text}${' '.repeat(Math.max(1, width - displayWidth(text)))}`;
+}
+
+export function memberBlock(user, options = {}) {
   return [
     '📊 <b>Info Member</b>',
     '<blockquote>',
-    ...memberLines(user).map((row) => `${row.icon} ${row.label}: ${row.value}`),
+    ...memberLines(user, options).map((row) => `${row.icon} ${row.label}: ${row.value}`),
     '</blockquote>',
   ].join('\n');
 }
 
 /** Tabel teks (fallback bila server/klien menolak rich message). */
-export function memberTableBlock(user) {
-  const rows = memberLines(user).map((row) => [`${row.icon} ${row.label}`, row.plain]);
-  const width = Math.max(...rows.map((r) => r[0].length), 4) + 2;
-  const line = (a, b) => `${a}${' '.repeat(Math.max(1, width - a.length))}│ ${b}`;
-  const detailWidth = Math.min(34, Math.max(...rows.map((r) => r[1].length), 6));
+export function memberTableBlock(user, options = {}) {
+  const rows = memberLines(user, options).map((row) => [
+    `${row.icon} ${row.label}`,
+    truncate(row.plain, 34),
+  ]);
+  const width = Math.max(...rows.map((r) => displayWidth(r[0])), displayWidth('Info')) + 2;
+  const detailWidth = Math.max(...rows.map((r) => displayWidth(r[1])), displayWidth('Detail'));
+  const line = (a, b) => `${padWidth(a, width)}│ ${b}`;
   const table = [
     line('Info', 'Detail'),
     `${'─'.repeat(width)}┼${'─'.repeat(detailWidth + 1)}`,
@@ -56,8 +82,8 @@ export function memberTableBlock(user) {
 }
 
 /** HTML rich message: tabel Info/Detail dalam bagian lipat. */
-export function buildMainMenuRich({ user, banner, lang, maintenance }) {
-  const rows = memberLines(user)
+export function buildMainMenuRich({ user, banner, lang, maintenance, admin = false }) {
+  const rows = memberLines(user, { admin })
     .map((row) => {
       const value = row.raw ? row.value : escapeHtml(row.value);
       return `<tr><td align="left" valign="middle">${row.icon} ${escapeHtml(row.label)}</td><td align="left" valign="middle">${value}</td></tr>`;
@@ -97,6 +123,15 @@ export async function showMainMenu(ctx) {
   const banner = menuBanner();
   const admin = isAdmin(ctx.from?.id ?? ctx.chat?.id);
   const maintenance = isMaintenance();
+  // Saat maintenance, user biasa hanya melihat teks maintenance (tanpa menu).
+  if (maintenance && !admin) {
+    if (session) {
+      session.history = [];
+      session.currentList = null;
+      session.lastList = null;
+    }
+    return respondText(ctx, { text: maintenanceBannerText() });
+  }
 
   // Menu utama adalah akar navigasi: kosongkan riwayat Kembali.
   if (session) {
@@ -119,29 +154,42 @@ export async function showMainMenu(ctx) {
       ['about', banner.about ? `📄 <b>Tentang ${escapeHtml(banner.storeName)}</b>\n<blockquote>${escapeHtml(banner.about)}</blockquote>` : ''],
       ['support', banner.supportContact ? `☎️ Bantuan: ${escapeHtml(banner.supportContact)}` : ''],
     ];
-    const buildCaption = (active) => [
+    const buildCaption = (active, withTable = true) => [
       menuHeading(banner.storeName, lang),
       ...sections.filter(([k, v]) => v && active.has(k)).map(([, v]) => `\n${v}`),
-      `\n${memberTableBlock(user)}`,
+      withTable ? `\n${memberTableBlock(user, { admin })}` : '',
       `\n${escapeHtml(t(lang, 'chooseCategory'))}`,
     ].join('');
     const active = new Set(['text', 'maint', 'announce', 'about', 'support']);
-    let caption = buildCaption(active);
+    let withTable = true;
+    let caption = buildCaption(active, withTable);
     for (const key of ['about', 'announce', 'support', 'text', 'maint']) {
       if (caption.length <= 1000) break;
       active.delete(key);
-      caption = buildCaption(active);
+      caption = buildCaption(active, withTable);
     }
-    return respondPhoto(ctx, banner.photo, truncate(caption, 1000), kb);
+    // Caption foto Telegram maksimal 1024 karakter. Jangan potong HTML di tengah tag.
+    if (caption.length > 1000) {
+      withTable = false;
+      caption = buildCaption(active, withTable);
+    }
+    if (caption.length > 1000) {
+      caption = [menuHeading(banner.storeName, lang), escapeHtml(t(lang, 'chooseCategory'))].join('\n\n');
+    }
+    try {
+      return await respondPhoto(ctx, banner.photo, caption, kb);
+    } catch (err) {
+      console.warn('[menu] gagal kirim foto menu:', err?.description || err?.message || err);
+    }
   }
 
-  const richHtml = buildMainMenuRich({ user, banner, lang, maintenance });
+  const richHtml = buildMainMenuRich({ user, banner, lang, maintenance, admin });
 
   const lines = [menuHeading(banner.storeName, lang), ''];
   if (banner.text) lines.push(`📝 ${escapeHtml(banner.text)}`);
   if (maintenance) lines.push('', `🚧 <b>${escapeHtml(t(lang, 'maintenance'))}</b>`);
   if (banner.announcement) lines.push('', `📢 ${escapeHtml(banner.announcement)}`);
-  lines.push('', memberTableBlock(user));
+  lines.push('', memberTableBlock(user, { admin }));
   if (banner.about) lines.push('', `📄 <b>Tentang ${escapeHtml(banner.storeName)}</b>`, `<blockquote>${escapeHtml(banner.about)}</blockquote>`);
   if (banner.supportContact) lines.push(`☎️ Bantuan: ${escapeHtml(banner.supportContact)}`);
   lines.push('', escapeHtml(t(lang, 'chooseCategory')));

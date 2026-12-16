@@ -9,7 +9,7 @@ function voucherListText() {
   const rows = listVouchers();
   const lines = [
     '🎟️ <b>Voucher / Kupon</b>',
-    `<blockquote>Status fitur: ${config.voucherEnabled ? 'AKTIF' : 'NONAKTIF (aktifkan VOUCHER_ENABLED di ⚙️ Pengaturan .env)'}\nTotal voucher: ${rows.length}</blockquote>`,
+    `<blockquote>Status fitur: ${config.voucherEnabled ? 'AKTIF' : 'NONAKTIF (aktifkan di ✨ Aktivasi Fitur)'}\nTotal voucher: ${rows.length}</blockquote>`,
   ];
   if (!rows.length) {
     lines.push('Belum ada voucher. Tekan ➕ Tambah Voucher.\nContoh: <code>DISKON10 percent 10 100 7</code>');
@@ -99,7 +99,7 @@ export async function handleVoucherAdminText(ctx, session, admin, text) {
     logAdmin(ctx.from.id, 'voucher_create', 'voucher', voucher.code, `${mode} ${value} kuota ${maxUses} hari ${days}`);
     session.admin = null;
     return respondText(ctx, {
-      text: `✅ Voucher <b>${escapeHtml(voucher.code)}</b> dibuat.${config.voucherEnabled ? '' : '\n⚠️ Fitur voucher masih NONAKTIF; aktifkan VOUCHER_ENABLED di ⚙️ Pengaturan .env.'}`,
+      text: `✅ Voucher <b>${escapeHtml(voucher.code)}</b> dibuat.${config.voucherEnabled ? '' : '\n⚠️ Fitur voucher masih NONAKTIF; aktifkan di Panel Admin → ✨ Aktivasi Fitur.'}`,
       keyboard: keyboard([[button('🎟️ Daftar Voucher', 'adm:vcr:list')], [button('◀️ Panel Admin', 'adm:home')]]),
     });
   } catch (err) {

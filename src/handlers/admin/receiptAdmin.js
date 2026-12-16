@@ -4,7 +4,7 @@ import { getSetting, setSetting } from '../../db/settings.js';
 import { renderReceiptImage } from '../../services/receipt.js';
 import { storeSettings } from '../../services/settings.js';
 import { receiptAdminKeyboard } from '../../keyboards/admin.js';
-import { answerCb, respondText } from '../../ui/respond.js';
+import { answerCb, respondPhoto, respondText } from '../../ui/respond.js';
 import { escapeHtml } from '../../ui/format.js';
 
 function receiptStatusText() {
@@ -39,7 +39,7 @@ async function sendPreview(ctx) {
     return ctx.reply(`❌ Render pratinjau gagal: ${escapeHtml(err.message)}`);
   }
   if (!buffer) return ctx.reply('❌ Render gambar tidak tersedia di server ini. Struk teks tetap dipakai.');
-  return ctx.replyWithPhoto({ source: buffer, filename: 'pratinjau-struk.png' }, { caption: '🔄 Pratinjau struk dengan pengaturan saat ini.', reply_markup: receiptAdminKeyboard().reply_markup });
+  return respondPhoto(ctx, { source: buffer, filename: 'pratinjau-struk.png' }, '🔄 Pratinjau struk dengan pengaturan saat ini.', { reply_markup: receiptAdminKeyboard().reply_markup });
 }
 
 export async function handleReceiptAdmin(ctx, session, rest) {
@@ -101,7 +101,8 @@ export async function handleReceiptAdminText(ctx, session, admin, text) {
 export async function handleReceiptAdminPhoto(ctx, session, admin) {
   if (admin?.action !== 'rcpt:logo') return false;
   const photo = ctx.message?.photo;
-  const fileId = photo?.[photo.length - 1]?.file_id;
+  const doc = ctx.message?.document;
+  const fileId = photo?.[photo.length - 1]?.file_id || (doc?.file_id && /^image\//i.test(String(doc.mime_type || '')) ? doc.file_id : null);
   if (!fileId) return false;
   setSetting('receipt_logo', fileId);
   logAdmin(ctx.from.id, 'receipt_logo_update', 'settings', 'receipt_logo');

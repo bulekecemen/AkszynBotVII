@@ -1,4 +1,5 @@
 import { retryNet } from '../services/netRetry.js';
+import { sendPhotoBuffer } from '../services/telegramUpload.js';
 
 const DEFAULT_TOAST = '⏳ Memuat…';
 
@@ -36,7 +37,7 @@ export async function respondText(ctx, view) {
 }
 
 /** Ganti foto di tempat bila pesan lama berupa foto; jangan hapus pesan lama. */
-export async function respondPhoto(ctx, photo, caption, keyboard) {
+export async function respondPhoto(ctx, photo, caption, keyboard, options = {}) {
   const extra = { caption, parse_mode: 'HTML', ...(keyboard || {}) };
   if (ctx.callbackQuery) {
     try {
@@ -46,6 +47,18 @@ export async function respondPhoto(ctx, photo, caption, keyboard) {
     } catch (err) {
       if (/message is not modified/i.test(errText(err))) return;
     }
+  }
+  // Buffer lokal diunggah dengan multipart ber-Content-Length + retry (lebih tahan putus di jaringan HP).
+  if (photo && typeof photo === 'object' && Buffer.isBuffer(photo.source)) {
+    const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id ?? ctx.message?.chat?.id;
+    return sendPhotoBuffer(chatId, photo.source, {
+      filename: photo.filename || options.filename || 'photo.jpg',
+      contentType: options.contentType || 'image/jpeg',
+      caption,
+      parse_mode: 'HTML',
+      reply_markup: keyboard?.reply_markup,
+      retries: options.retries ?? 2,
+    });
   }
   await retryNet(() => ctx.replyWithPhoto(photo, extra));
 }

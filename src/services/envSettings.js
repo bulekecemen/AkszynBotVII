@@ -68,6 +68,8 @@ export const ENV_SCHEMA = [
   { env: 'VOUCHER_ENABLED', key: 'voucherEnabled', section: 'Fitur', label: 'Voucher diskon', type: 'bool' },
   { env: 'TOPUP_BONUS_ENABLED', key: 'topupBonusEnabled', section: 'Fitur', label: 'Bonus isi saldo', type: 'bool' },
   { env: 'REVIEW_ENABLED', key: 'reviewEnabled', section: 'Fitur', label: 'Rating order', type: 'bool' },
+  { env: 'REVIEW_CHANNEL_ID', key: 'reviewChannelId', section: 'Fitur', label: 'ID channel testimoni (-100... atau @username)' },
+  { env: 'SPIN_ENABLED', key: 'spinEnabled', section: 'Fitur', label: 'Spin hadiah harian', type: 'bool' },
   { env: 'LEADERBOARD_ENABLED', key: 'leaderboardEnabled', section: 'Fitur', label: 'Leaderboard', type: 'bool' },
   { env: 'PROVIDER_FAILOVER_ENABLED', key: 'providerFailoverEnabled', section: 'Fitur', label: 'Failover provider', type: 'bool' },
   { env: 'RECEIPT_IMAGE_ENABLED', key: 'receiptImageEnabled', section: 'Fitur', label: 'Struk gambar', type: 'bool' },

@@ -106,6 +106,8 @@ const envDefaults = {
   voucherEnabled: bool(process.env.VOUCHER_ENABLED, false),
   topupBonusEnabled: bool(process.env.TOPUP_BONUS_ENABLED, false),
   reviewEnabled: bool(process.env.REVIEW_ENABLED, false),
+  reviewChannelId: str(process.env.REVIEW_CHANNEL_ID),
+  spinEnabled: bool(process.env.SPIN_ENABLED, true),
 
   // Chat AI asisten (opsional)
   aiAssistantEnabled: bool(process.env.AI_ASSISTANT_ENABLED, false),

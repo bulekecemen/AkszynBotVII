@@ -5,7 +5,8 @@ export function adminHomeKeyboard() {
     [button('🛒 Katalog & Harga', 'adm:cat'), button('👥 Pengguna & Saldo', 'adm:usr')],
     [button('🎨 Tampilan Toko', 'adm:look'), button('🔌 Koneksi API', 'adm:conn')],
     [button('📊 Laporan', 'adm:rep'), button('🎟️ Voucher', 'adm:vcr:list')],
-    [button('⚙️ Pengaturan .env', 'adm:env'), button('🏠 Menu Utama', 'm:main')],
+    [button('✨ Aktivasi Fitur', 'adm:feat'), button('⚙️ Pengaturan .env', 'adm:env')],
+    [button('🏠 Menu Utama', 'm:main')],
   ]);
 }
 
@@ -27,11 +28,11 @@ export function catalogAdminKeyboard({ owner = false } = {}) {
 
 export function lookAdminKeyboard() {
   return keyboard([
-    [button('🏪 Nama Toko', 'adm:look:store_name'), button('📝 Teks Banner', 'adm:look:banner_text')],
-    [button('🖼️ Foto Menu', 'adm:look:menu_photo'), button('🔁 Banner On/Off', 'adm:look:banner_toggle')],
-    [button('ℹ️ Tentang Toko', 'adm:look:about'), button('📢 Pengumuman', 'adm:look:announcement')],
-    [button('☎️ Kontak Bantuan', 'adm:look:contact'), button('💸 Info Transfer', 'adm:look:manual_info')],
-    [button('🧾 Struk Digital', 'adm:rcpt'), button('🧠 Asisten & FAQ', 'adm:ai')],
+    [button('🖼️ Foto Menu', 'adm:look:menu_photo'), button('👁️ Tes Foto Menu', 'adm:look:menu_photo_test')],
+    [button('🔁 Banner On/Off', 'adm:look:banner_toggle'), button('📢 Pengumuman', 'adm:look:announcement')],
+    [button('ℹ️ Tentang Toko', 'adm:look:about'), button('☎️ Kontak Bantuan', 'adm:look:contact')],
+    [button('💸 Info Transfer', 'adm:look:manual_info'), button('🧾 Struk Digital', 'adm:rcpt')],
+    [button('🧠 Asisten & FAQ', 'adm:ai')],
     [button('◀️ Kembali', 'adm:home'), button('🏠 Menu Utama', 'm:main')],
   ]);
 }

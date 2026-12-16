@@ -1,5 +1,5 @@
 import { button, keyboard } from './mainMenu.js';
-import { isAutoTopupEnabled } from '../config.js';
+import { config, isAutoTopupEnabled } from '../config.js';
 import { rupiah } from '../ui/format.js';
 
 /** Keyboard ringkasan checkout: saldo (bila cukup) + transfer manual + QRIS. */
@@ -41,7 +41,7 @@ export function orderDetailKeyboard(order) {
 export function balanceMenuKeyboard({ auto = false } = {}) {
   const rows = [[button('➕ Isi Saldo Manual', 'bal:manual')]];
   if (auto || isAutoTopupEnabled()) rows.push([button('⚡ Isi Saldo Otomatis (QRIS)', 'bal:auto')]);
-  rows.push([button('🧾 Mutasi Terakhir', 'bal:tx'), button('🎁 Spin Harian', 'spin:menu')]);
+  rows.push(config.spinEnabled ? [button('🧾 Mutasi Terakhir', 'bal:tx'), button('🎁 Spin Harian', 'spin:menu')] : [button('🧾 Mutasi Terakhir', 'bal:tx')]);
   rows.push([button('◀️ Kembali', 'm:main'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);
 }

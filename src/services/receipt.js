@@ -6,7 +6,8 @@ import { config } from '../config.js';
 import { getSetting } from '../db/settings.js';
 import { getDb } from '../db/index.js';
 import { updateOrder } from '../db/orders.js';
-import { isAmbiguousNetError, retryNet } from './netRetry.js';
+import { isAmbiguousNetError } from './netRetry.js';
+import { sendPhotoBuffer } from './telegramUpload.js';
 import { storeSettings, storeName } from './settings.js';
 import { attachTopupProof } from './topup.js';
 import { escapeHtml, formatDate, formatReceiptDate, paymentMethodLabel, rupiah, statusLabel, truncate } from '../ui/format.js';
@@ -621,11 +622,13 @@ export async function sendReceipt(order, { caption = null } = {}) {
   if (imageBuffer) {
     try {
       const photoCaption = caption || `🧾 <b>Struk #${order.id}</b> · ${statusLabel(order.status)}`;
-      const sent = await retryNet(() => bot.telegram.sendPhoto(
-        Number(telegramId),
-        { source: imageBuffer, filename: `struk-${order.id}.png` },
-        { caption: truncate(photoCaption, 1000), parse_mode: 'HTML', reply_markup: kb },
-      ));
+      const sent = await sendPhotoBuffer(Number(telegramId), imageBuffer, {
+        filename: `struk-${order.id}.png`,
+        contentType: 'image/png',
+        caption: truncate(photoCaption, 1000),
+        parse_mode: 'HTML',
+        reply_markup: kb,
+      });
       const fileId = sent?.photo?.[sent.photo.length - 1]?.file_id || null;
       if (fileId) updateOrder(order.id, { receipt_file_id: fileId });
       getDb()
@@ -647,15 +650,13 @@ export async function sendReceipt(order, { caption = null } = {}) {
   if (config.backupChannelId) {
     try {
       if (imageBuffer) {
-        await retryNet(() => bot.telegram.sendPhoto(
-          config.backupChannelId,
-          { source: imageBuffer, filename: `arsip-struk-${order.code}.png` },
-          {
-            caption: `🗂️ Arsip struk #${order.id} · ${escapeHtml(order.service_name || '')} · ${rupiah(order.sell_amount)}`,
-            parse_mode: 'HTML',
-            reply_markup: receiptKeyboard(order, { archive: true }),
-          },
-        ));
+        await sendPhotoBuffer(config.backupChannelId, imageBuffer, {
+          filename: `arsip-struk-${order.code}.png`,
+          contentType: 'image/png',
+          caption: `🗂️ Arsip struk #${order.id} · ${escapeHtml(order.service_name || '')} · ${rupiah(order.sell_amount)}`,
+          parse_mode: 'HTML',
+          reply_markup: receiptKeyboard(order, { archive: true }),
+        });
       } else {
         await bot.telegram.sendMessage(config.backupChannelId, `🗂️ Arsip struk\n${text}`, {
           parse_mode: 'HTML',

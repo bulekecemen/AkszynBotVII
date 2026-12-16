@@ -387,7 +387,7 @@ export async function processOrder(orderId) {
   if (!order) return null;
   if (order.status !== 'awaiting_provider') return order;
   if (isMaintenance()) {
-    await failOrder(order.id, 'Toko sedang maintenance. Coba lagi nanti.');
+    await failOrder(order.id, 'Sistem sedang dalam perbaikan maintenance sampai waktu yang tidak ditentukan.');
     return getOrder(order.id);
   }
   const serviceRow = getServiceRow(order.service_id);

@@ -104,7 +104,7 @@ export async function handleReviewAdminCallback(ctx, args) {
   }
   if (action !== 'ok') return answerCb(ctx);
   if (review.approved === 1 && review.posted_at) return answerCb(ctx, 'Testimoni sudah diposting.');
-  const channelId = getSetting('review_channel_id', '') || config.backupChannelId || config.adminGroupId;
+  const channelId = config.reviewChannelId || getSetting('review_channel_id', '') || config.backupChannelId || config.adminGroupId;
   const name = review.username ? `@${review.username}` : review.first_name || 'Pelanggan';
   const caption = [
     `⭐ <b>Testimoni Pelanggan</b>`,
@@ -126,8 +126,8 @@ export async function handleReviewAdminCallback(ctx, args) {
   return respondText(ctx, {
     text: posted
       ? `✅ <b>Testimoni #${id} diposting</b> ke channel toko.`
-      : `⚠️ <b>Testimoni #${id} disetujui</b>, tetapi channel posting belum diatur (setting <code>review_channel_id</code> atau <code>BACKUP_CHANNEL_ID</code>) atau bot gagal mengirim.`,
-    keyboard: keyboard([[button('◀️ Panel Admin', 'adm:home')]]),
+      : `⚠️ <b>Testimoni #${id} disetujui</b>, tetapi channel posting belum diatur (atur REVIEW_CHANNEL_ID di Panel Admin → ✨ Aktivasi Fitur, atau isi BACKUP_CHANNEL_ID) atau bot gagal mengirim.`,
+    keyboard: keyboard([[button('📢 Atur Channel Testimoni', 'adm:env:edit:REVIEW_CHANNEL_ID')], [button('◀️ Panel Admin', 'adm:home')]]),
   });
 }
 

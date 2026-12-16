@@ -4,6 +4,7 @@ import { storeSettings, resetPanelSettings } from '../../services/settings.js';
 import { lookAdminKeyboard } from '../../keyboards/admin.js';
 import { answerCb, respondText } from '../../ui/respond.js';
 import { escapeHtml } from '../../ui/format.js';
+import { button, keyboard } from '../../keyboards/mainMenu.js';
 
 const TEXT_KEYS = {
   store_name: 'store_name',
@@ -56,6 +57,29 @@ export async function handleLookAdmin(ctx, session, rest) {
     await answerCb(ctx, 'Foto menu dihapus.');
     return viewLookAdmin(ctx);
   }
+  if (action === 'menu_photo_test') {
+    const photo = storeSettings().menuPhoto || storeSettings().bannerPhoto;
+    if (!photo) {
+      await answerCb(ctx, 'Belum ada foto menu. Tekan 🖼️ Foto Menu untuk memasang.', true);
+      return viewLookAdmin(ctx);
+    }
+    await answerCb(ctx, 'Mengirim tes foto menu...');
+    try {
+      const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
+      await ctx.telegram.sendPhoto(chatId, photo, {
+        caption: '🖼️ <b>Tes foto menu</b>\nJika foto ini tampil, foto menu siap dipakai di menu utama.',
+        parse_mode: 'HTML',
+      });
+    } catch (err) {
+      const reason = err?.description || err?.message || String(err);
+      logAdmin(ctx.from.id, 'menu_photo_test_fail', 'settings', 'menu_photo', reason.slice(0, 120));
+      return respondText(ctx, {
+        text: `❌ <b>Tes foto menu gagal</b>\n<blockquote>${escapeHtml(reason)}</blockquote>Kirim ulang foto menu (atau kirim URL gambar http/https) lewat tombol 🖼️ Foto Menu.`,
+        keyboard: lookAdminKeyboard(),
+      });
+    }
+    return viewLookAdmin(ctx);
+  }
   if (TEXT_KEYS[action] || action === 'menu_photo') {
     await answerCb(ctx);
     session.admin = { action: `look:${action}` };
@@ -71,7 +95,20 @@ export async function handleLookAdmin(ctx, session, rest) {
 export async function handleLookAdminText(ctx, session, admin, text) {
   if (!admin.action?.startsWith('look:')) return false;
   const key = admin.action.slice(5);
-  if (key === 'menu_photo') return false;
+  if (key === 'menu_photo') {
+    const value = String(text).trim();
+    if (!/^https?:\/\/\S+$/i.test(value)) {
+      return respondText(ctx, {
+        text: '❌ Kirim satu foto (bukan teks), atau kirim URL gambar yang diawali http:// atau https://.',
+        keyboard: keyboard([[button('❌ Batal', 'adm:look')]]),
+      });
+    }
+    setSetting('menu_photo_file_id', value);
+    setSetting('banner_menu_file_id', value);
+    logAdmin(ctx.from.id, 'menu_photo_update', 'settings', 'menu_photo_file_id', value.slice(0, 80));
+    session.admin = null;
+    return respondText(ctx, { text: `✅ URL foto menu disimpan.\n\n${lookText()}`, keyboard: lookAdminKeyboard() });
+  }
   const settingKey = TEXT_KEYS[key];
   if (!settingKey) return false;
   const value = String(text).trim().slice(0, 600);
@@ -87,17 +124,25 @@ export async function handleLookAdminText(ctx, session, admin, text) {
 
 export async function handleLookPhoto(ctx, session, admin) {
   if (admin?.action !== 'look:menu_photo') return false;
-  const photo = ctx.message?.photo;
-  const fileId = photo?.[photo.length - 1]?.file_id;
+  const fileId = mediaFileId(ctx.message);
   if (!fileId) return false;
   setSetting('menu_photo_file_id', fileId);
   setSetting('banner_menu_file_id', fileId);
   logAdmin(ctx.from.id, 'menu_photo_update', 'settings', 'menu_photo_file_id');
   session.admin = null;
-  await ctx.reply('✅ Foto menu disimpan. Foto tampil di menu utama saat banner aktif.', {
-    reply_markup: { inline_keyboard: [[{ text: '🖼️ Lihat Tampilan', callback_data: 'adm:look' }, { text: '🗑️ Hapus Foto', callback_data: 'adm:look:menu_photo_clear' }]] },
+  await ctx.reply('✅ Foto menu disimpan. Foto tampil di menu utama. Tekan 🖼️ Tes Foto Menu di Panel untuk mengecek.', {
+    reply_markup: { inline_keyboard: [[{ text: '🖼️ Tes Foto Menu', callback_data: 'adm:look:menu_photo_test' }, { text: '🗑️ Hapus Foto', callback_data: 'adm:look:menu_photo_clear' }]] },
   });
   return true;
+}
+
+/** Ambil file_id dari foto atau dokumen gambar yang dikirim admin. */
+export function mediaFileId(message) {
+  const photo = message?.photo;
+  if (Array.isArray(photo) && photo.length) return photo[photo.length - 1]?.file_id || null;
+  const doc = message?.document;
+  if (doc?.file_id && /^image\//i.test(String(doc.mime_type || ''))) return doc.file_id;
+  return null;
 }
 
 export { resetPanelSettings };

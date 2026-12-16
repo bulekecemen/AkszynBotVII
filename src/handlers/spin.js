@@ -1,3 +1,4 @@
+import { config } from '../config.js';
 import { spinCooldownLeft, spinDaily, lastSpin } from '../services/spin.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
@@ -11,6 +12,9 @@ function cooldownText(ms) {
 }
 
 export async function showSpin(ctx, user) {
+  if (!config.spinEnabled) {
+    return respondText(ctx, { text: 'Fitur spin harian sedang nonaktif.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
+  }
   const wait = spinCooldownLeft(user.id);
   const last = lastSpin(user.id);
   const lines = [
@@ -31,6 +35,7 @@ export async function showSpin(ctx, user) {
 }
 
 export async function handleSpinCallback(ctx, session, user, parts) {
+  if (!config.spinEnabled) return answerCb(ctx, 'Fitur spin harian nonaktif.', true);
   if (parts[1] !== 'go') {
     await answerCb(ctx);
     return showSpin(ctx, user);

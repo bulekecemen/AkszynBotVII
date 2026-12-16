@@ -28,5 +28,5 @@ export function categoryMenuItems() {
 }
 
 export function maintenanceBannerText() {
-  return '🚧 <b>Toko sedang maintenance</b>\n<blockquote>Pembelian sementara dinonaktifkan. Silakan kembali beberapa saat lagi.</blockquote>';
+  return '🚧 <b>Sistem sedang dalam perbaikan maintenance</b>\n<blockquote>Perbaikan berlangsung sampai waktu yang tidak ditentukan. Silakan kembali lagi nanti.</blockquote>';
 }

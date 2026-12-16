@@ -29,7 +29,7 @@ export async function showCategory(ctx, session, catKey, page = 1) {
   session.filters[catKey] = filters;
   const result = pageOf(catKey, filters, page, '');
   const category = CATEGORY_MAP.get(catKey);
-  const maint = isMaintenance() ? '\n🚧 Maintenance: pembelian sementara nonaktif' : '';
+  const maint = isMaintenance() ? '\n🚧 Sistem sedang dalam perbaikan maintenance sampai waktu yang tidak ditentukan.' : '';
   let lines;
   if (catKey === 'game' && result.stage === 'game') {
     lines = [
