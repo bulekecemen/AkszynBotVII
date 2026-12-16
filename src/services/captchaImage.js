@@ -67,8 +67,8 @@ export function renderCaptchaImage(code) {
   const canvas = loadCanvas();
   if (!canvas) return null;
   registerFonts();
-  const W = 900;
-  const H = 380;
+  const W = 760;
+  const H = 320;
   const canvasEl = canvas.createCanvas(W, H);
   const ctx = canvasEl.getContext('2d');
 
@@ -157,5 +157,6 @@ export function renderCaptchaImage(code) {
     ctx.restore();
   }
 
-  return canvasEl.toBuffer('image/png');
+  // JPEG kualitas 85: ukuran file kecil (puluhan KB) agar upload tidak mudah putus di koneksi HP.
+  return canvasEl.toBuffer('image/jpeg', 85);
 }

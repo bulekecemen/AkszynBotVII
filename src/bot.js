@@ -12,6 +12,7 @@ import { sessionMiddleware, resetSession } from './middlewares/session.js';
 import { rateLimitMiddleware } from './middlewares/rateLimit.js';
 import { isAdminCtx } from './middlewares/adminGuard.js';
 import { bindBot, notifyAdmin } from './services/notify.js';
+import { isAmbiguousNetError } from './services/netRetry.js';
 import { needsVerification } from './services/verify.js';
 import { catalogStatus, startCatalogSync, syncCatalog } from './services/catalog.js';
 import { refreshDeposit } from './services/deposit.js';
@@ -202,6 +203,10 @@ export function createBot() {
   });
 
   bot.catch((err, ctx) => {
+    if (isAmbiguousNetError(err)) {
+      console.warn('[bot] koneksi ke Telegram terputus:', err?.message || err);
+      return;
+    }
     console.error('[bot] fatal:', err);
     notifyAdmin(`⚠️ <b>Bot error</b>\n${escapeHtml(err?.message || String(err))}`).catch(() => {});
     ctx?.reply?.('Terjadi kesalahan. Coba lagi sebentar lagi.').catch?.(() => {});
