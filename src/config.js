@@ -1,32 +1,187 @@
 import 'dotenv/config';
 
+function str(value, fallback = '') {
+  const text = String(value ?? '').trim();
+  return text || fallback;
+}
+
 function num(value, fallback) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
-export const config = {
-  botToken: (process.env.BOT_TOKEN || '').trim(),
-  storeName: (process.env.STORE_NAME || 'Telgaram Store').trim(),
-  apiKey: (process.env.SEKALIPAY_API_KEY || '').trim(),
-  baseUrl: (process.env.SEKALIPAY_BASE_URL || 'https://sekalipay.com/api').replace(/\/+$/, ''),
-  webhookSecret: (process.env.SEKALIPAY_WEBHOOK_SECRET || '').trim(),
-  adminChatId: (process.env.ADMIN_CHAT_ID || '').trim(),
-  port: num(process.env.PORT, 3000),
-  publicUrl: (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, ''),
-  markupPercent: num(process.env.MARKUP_PERCENT, 0),
-  pageSize: Math.max(1, Math.min(10, num(process.env.PAGE_SIZE, 8))),
-  syncIntervalMs: Math.max(60_000, num(process.env.CATALOG_SYNC_INTERVAL_MS, 600_000)),
-  merchantApiKey: (process.env.MERCHANT_API_KEY || process.env.SEKALIPAY_API_KEY || '').trim(),
-  merchantSecretKey: (process.env.MERCHANT_SECRET_KEY || process.env.SEKALIPAY_MERCHANT_SECRET_KEY || '').trim(),
-  merchantBaseUrl: (process.env.MERCHANT_BASE_URL || 'https://sekalipay.com/api/v1/gateway').replace(/\/+$/, ''),
-  paymentCheckIntervalMs: Math.max(30_000, num(process.env.PAYMENT_CHECK_INTERVAL_MS, 120_000)),
-};
-
-export function isMerchantEnabled() {
-  return Boolean(config.merchantApiKey && config.merchantSecretKey);
+function int(value, fallback) {
+  return Math.trunc(num(value, fallback));
 }
 
-export function isAdmin(chatId) {
-  return Boolean(config.adminChatId) && String(chatId) === config.adminChatId;
+function bool(value, fallback = false) {
+  if (value === undefined || value === null || value === '') return fallback;
+  return /^(1|true|yes|on|ya)$/i.test(String(value).trim());
+}
+
+function idList(value) {
+  return String(value || '')
+    .split(/[,\s]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function trimSlash(url) {
+  return String(url || '').replace(/\/+$/, '');
+}
+
+const ownerIds = idList(process.env.OWNER_IDS);
+const operatorIds = idList(process.env.OPERATOR_IDS);
+const adminIds = [...new Set([...idList(process.env.ADMIN_IDS), ...ownerIds, ...operatorIds])];
+
+export const config = {
+  // Bot
+  botToken: str(process.env.BOT_TOKEN),
+  botUsername: str(process.env.BOT_USERNAME).replace(/^@/, ''),
+  storeName: str(process.env.STORE_NAME, 'Topup Store'),
+
+  // Server
+  port: int(process.env.PORT, 3000),
+  publicUrl: trimSlash(str(process.env.PUBLIC_URL)),
+  webhookUrl: trimSlash(str(process.env.WEBHOOK_URL)),
+  webhookSecret: str(process.env.WEBHOOK_SECRET),
+
+  // Database
+  dbPath: str(process.env.DB_PATH, 'data/bot.db'),
+
+  // Admin & backup
+  ownerIds,
+  operatorIds,
+  adminIds,
+  adminGroupId: str(process.env.ADMIN_GROUP_ID, str(process.env.ADMIN_CHAT_ID)),
+  backupChannelId: str(process.env.BACKUP_CHANNEL_ID),
+  backupEnabled: bool(process.env.BACKUP_ENABLED, true),
+  backupCron: str(process.env.BACKUP_CRON, '0 3 * * *'),
+  backupKeepLast: Math.max(1, int(process.env.BACKUP_KEEP_LAST, 14)),
+  backupEncryptPassword: str(process.env.BACKUP_ENCRYPT_PASSWORD),
+
+  // Operasional
+  dryRun: bool(process.env.DRY_RUN, false),
+  maintenanceMode: bool(process.env.MAINTENANCE_MODE, false),
+  jamLaporan: str(process.env.JAM_LAPORAN, '08:00'),
+  manualPaymentInfo: str(
+    process.env.PAYMENT_MANUAL_INFO,
+    'Transfer ke rekening toko yang diberikan admin. Cantumkan nominal unik persis seperti tertera.',
+  ),
+  timezone: str(process.env.TZ, 'Asia/Jakarta'),
+  pageSize: Math.max(1, Math.min(10, int(process.env.PAGE_SIZE, 8))),
+  syncIntervalMs: Math.max(60_000, int(process.env.CATALOG_SYNC_INTERVAL_MS, 600_000)),
+
+  // Provider SekaliPay (deposit modal owner)
+  sekalipayApiUrl: trimSlash(
+    str(process.env.SEKALIPAY_API_URL, str(process.env.SEKALIPAY_BASE_URL, 'https://sekalipay.com/api')),
+  ),
+  sekalipayApiKey: str(process.env.SEKALIPAY_API_KEY),
+  sekalipayWebhookSecret: str(process.env.SEKALIPAY_WEBHOOK_SECRET),
+  depositMinAlert: int(process.env.DEPOSIT_MIN_ALERT, 100_000),
+  providerTimeoutSecs: Math.max(3, int(process.env.PROVIDER_TIMEOUT_SECS, 15)),
+  maxRetries: Math.max(0, int(process.env.MAX_RETRIES, 5)),
+
+  // Markup default (bisa diubah dari panel admin)
+  markupMode: str(process.env.MARKUP_MODE, 'flat') === 'percent' ? 'percent' : 'flat',
+  markupValue: Math.max(0, num(process.env.MARKUP_VALUE, 0)),
+
+  // Saldo user
+  topupMin: Math.max(1, int(process.env.TOPUP_MIN, 1000)),
+  topupMax: Math.max(1, int(process.env.TOPUP_MAX, 5_000_000)),
+  topupTtlHours: Math.max(1, int(process.env.TOPUP_TTL_HOURS, 24)),
+
+  // Top-up saldo otomatis (opsional)
+  paymentAutoEnabled: bool(process.env.PAYMENT_AUTO_ENABLED, false),
+  qrisProvider: str(process.env.QRIS_PROVIDER),
+  qrisApiKey: str(process.env.QRIS_API_KEY),
+
+  // Fitur opsional (default mati)
+  referralEnabled: bool(process.env.REFERRAL_ENABLED, false),
+  referralCommissionPercent: Math.max(0, num(process.env.REFERRAL_COMMISSION_PERCENT, 2)),
+  voucherEnabled: bool(process.env.VOUCHER_ENABLED, false),
+  topupBonusEnabled: bool(process.env.TOPUP_BONUS_ENABLED, false),
+  reviewEnabled: bool(process.env.REVIEW_ENABLED, false),
+
+  // Chat AI asisten (opsional)
+  aiAssistantEnabled: bool(process.env.AI_ASSISTANT_ENABLED, false),
+  aiFreeMode: bool(process.env.AI_FREE_MODE, true),
+  aiProvider: str(process.env.AI_PROVIDER, 'gemini').toLowerCase(),
+  aiApiKey: str(process.env.AI_API_KEY),
+  aiModel: str(process.env.AI_MODEL, 'gemini-2.0-flash'),
+  aiTemperature: num(process.env.AI_TEMPERATURE, 0.3),
+  aiMaxTokens: Math.max(50, int(process.env.AI_MAX_TOKENS, 500)),
+  aiHistoryMessages: Math.max(0, int(process.env.AI_HISTORY_MESSAGES, 6)),
+  aiRateLimitSecs: Math.max(0, int(process.env.AI_RATE_LIMIT_SECS, 3)),
+  textAiFallback: bool(process.env.TEXT_AI_FALLBACK, false),
+  aiSystemPrompt: str(
+    process.env.AI_SYSTEM_PROMPT,
+    'Kamu asisten toko top-up Telegram. Jawab hanya seputar toko, bahasa Indonesia, singkat dan sopan; jangan menyebut modal/biaya provider; arahkan ke kontak bantuan di luar topik.',
+  ),
+
+  // Fitur bisnis, UX, keandalan (opsional)
+  leaderboardEnabled: bool(process.env.LEADERBOARD_ENABLED, false),
+  providerFailoverEnabled: bool(process.env.PROVIDER_FAILOVER_ENABLED, false),
+  receiptImageEnabled: bool(process.env.RECEIPT_IMAGE_ENABLED, false),
+  receiptButtonsEnabled: bool(process.env.RECEIPT_BUTTONS_ENABLED, true),
+  menuThemeEnabled: bool(process.env.MENU_THEME_ENABLED, false),
+  langToggleEnabled: bool(process.env.LANG_TOGGLE_ENABLED, false),
+  defaultLang: str(process.env.DEFAULT_LANG, 'id') === 'en' ? 'en' : 'id',
+
+  // Verifikasi user baru (opsional)
+  verifyEnabled: bool(process.env.VERIFY_ENABLED, false),
+  join1Id: str(process.env.JOIN_1_ID),
+  join1Url: str(process.env.JOIN_1_URL),
+  join2Id: str(process.env.JOIN_2_ID),
+  join2Url: str(process.env.JOIN_2_URL),
+  captchaExpireMins: Math.max(1, int(process.env.CAPTCHA_EXPIRE_MINS, 5)),
+
+  // Rust worker (opsional)
+  useRustWorker: bool(process.env.USE_RUST_WORKER, false),
+  rustBindAddr: str(process.env.RUST_BIND_ADDR, '127.0.0.1:8080'),
+};
+
+export function isOwner(id) {
+  return id !== undefined && id !== null && config.ownerIds.includes(String(id));
+}
+
+export function isOperator(id) {
+  return id !== undefined && id !== null && config.operatorIds.includes(String(id));
+}
+
+export function isAdmin(id) {
+  return id !== undefined && id !== null && config.adminIds.includes(String(id));
+}
+
+export function isAdminOrOperator(id) {
+  return isAdmin(id) || isOperator(id);
+}
+
+export function isAutoTopupEnabled() {
+  return Boolean(config.paymentAutoEnabled && config.qrisProvider && config.qrisApiKey);
+}
+
+export function isAiEnabled() {
+  return Boolean(config.aiAssistantEnabled && config.aiApiKey);
+}
+
+/** Validasi env wajib saat boot. Kembalikan daftar masalah. */
+export function validateConfig() {
+  const problems = [];
+  if (!config.botToken) problems.push('BOT_TOKEN belum diisi. Ambil token dari @BotFather lalu simpan di .env.');
+  if (!config.sekalipayApiKey) {
+    problems.push('SEKALIPAY_API_KEY belum diisi. Isi API key reseller SekaliPay di .env.');
+  }
+  if (!config.adminIds.length) {
+    problems.push('ADMIN_IDS / OWNER_IDS belum diisi. Isi minimal satu Telegram user ID admin di .env.');
+  }
+  return problems;
+}
+
+/** Masker nilai rahasia untuk log/debug. */
+export function maskSecret(value) {
+  const text = String(value || '');
+  if (!text) return '(kosong)';
+  if (text.length <= 4) return '••••';
+  return `••••${text.slice(-4)}`;
 }

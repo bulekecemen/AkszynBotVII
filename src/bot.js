@@ -1,0 +1,329 @@
+import dns from 'node:dns';
+dns.setDefaultResultOrder('ipv4first');
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Telegraf } from 'telegraf';
+import { config, validateConfig, isAdmin, isAiEnabled } from './config.js';
+import { ensureUser, getUserById } from './db/users.js';
+import { closeDb } from './db/index.js';
+import { setSetting } from './db/settings.js';
+import { sessionMiddleware, resetSession } from './middlewares/session.js';
+import { rateLimitMiddleware } from './middlewares/rateLimit.js';
+import { isAdminCtx } from './middlewares/adminGuard.js';
+import { bindBot, notifyAdmin } from './services/notify.js';
+import { needsVerification } from './services/verify.js';
+import { catalogStatus, startCatalogSync, syncCatalog } from './services/catalog.js';
+import { refreshDeposit } from './services/deposit.js';
+import { expireStaleOrders, pollProcessingOrders, finalizeRustJobs } from './services/orders.js';
+import { expireTopups } from './services/topup.js';
+import { runDueBroadcasts } from './services/broadcast.js';
+import { startBackupSchedule } from './services/backup.js';
+import { createExpressApp } from './webhook.js';
+import { answerCb, respondText } from './ui/respond.js';
+import { escapeHtml, truncate } from './ui/format.js';
+import { button, keyboard } from './keyboards/mainMenu.js';
+import { registerStart } from './handlers/start.js';
+import { showMainMenu } from './handlers/menu.js';
+import { promptSearch, runSearch, handleSearchCallback } from './handlers/search.js';
+import { handleCatalogCallback } from './handlers/catalog.js';
+import { showHistory, handleHistoryCallback } from './handlers/order.js';
+import { handleBuyCallback, handleBuyText, handleVoucherText } from './scenes/buyWizard.js';
+import { handleBalanceCb, handleBalancePhoto, handleBalanceText, showBalance } from './handlers/balance.js';
+import { showNokos } from './handlers/nokos.js';
+import { showGuide, handleGuideCallback } from './handlers/panduan.js';
+import { showId } from './handlers/id.js';
+import { handleCancel } from './handlers/cancel.js';
+import { showReferral, handleReferralCallback } from './handlers/referral.js';
+import { handleReviewCallback } from './handlers/review.js';
+import { openAiChat, handleAiText, handleAiCallback } from './handlers/aiChat.js';
+import { showLeaderboard, handleLeaderboardCallback } from './handlers/leaderboard.js';
+import { showLangMenu, handleLangCallback } from './handlers/lang.js';
+import { showVerification, handleVerifyText, handleVerifyCallback } from './handlers/verify.js';
+import {
+  handleAdminCallback,
+  handleAdminText,
+  handleAdminPhoto,
+  showAdminPanel,
+} from './handlers/admin/dashboard.js';
+import { handleAddSaldoCommand } from './scenes/adminBalance.js';
+import { startDailyReport } from './handlers/admin/reportAdmin.js';
+
+const COMMANDS = [
+  { command: 'start', description: 'Mulai & buka katalog' },
+  { command: 'menu', description: 'Menu utama' },
+  { command: 'search', description: 'Cari layanan' },
+  { command: 'nokos', description: 'Nomor virtual & OTP' },
+  { command: 'panduan', description: 'Panduan & FAQ' },
+  { command: 'saldo', description: 'Saldo & isi saldo' },
+  { command: 'riwayat', description: 'Riwayat pesanan' },
+  { command: 'id', description: 'Info akun Anda' },
+  { command: 'cancel', description: 'Batalkan proses berjalan' },
+];
+
+function guard(ctx, fn) {
+  const user = ctx.state.user;
+  if (!user) return undefined;
+  if (needsVerification(user)) return showVerification(ctx, user);
+  return fn(user);
+}
+
+export function createBot() {
+  const bot = new Telegraf(config.botToken);
+  bindBot(bot);
+  bot.use(sessionMiddleware());
+  bot.use(async (ctx, next) => {
+    if (ctx.from && !ctx.from.is_bot) ctx.state.user = ensureUser(ctx.from);
+    return next();
+  });
+  bot.use(rateLimitMiddleware());
+
+  registerStart(bot);
+
+  bot.command('search', (ctx) =>
+    guard(ctx, () => promptSearch(ctx, ctx.session, 'semua')),
+  );
+  bot.command('nokos', (ctx) => guard(ctx, (user) => showNokos(ctx, user)));
+  bot.command('panduan', (ctx) => showGuide(ctx));
+  bot.command('saldo', (ctx) => guard(ctx, (user) => showBalance(ctx, user)));
+  bot.command('riwayat', (ctx) => guard(ctx, (user) => showHistory(ctx, user)));
+  bot.command('id', (ctx) => guard(ctx, (user) => showId(ctx, user)));
+  bot.command('cancel', (ctx) => handleCancel(ctx, ctx.state.user, ctx.session));
+  bot.command('lang', (ctx) => showLangMenu(ctx));
+  bot.command('referral', (ctx) => guard(ctx, (user) => showReferral(ctx, user)));
+  bot.command('ai', (ctx) => guard(ctx, () => openAiChat(ctx, ctx.session)));
+  bot.command('admin', (ctx) => {
+    if (!isAdmin(ctx.from?.id)) return ctx.reply('⛔ Perintah ini khusus admin toko.');
+    return showAdminPanel(ctx);
+  });
+  bot.command('addsaldo', (ctx) => {
+    if (!isAdmin(ctx.from?.id)) return ctx.reply('⛔ Perintah ini khusus admin toko.');
+    return handleAddSaldoCommand(ctx);
+  });
+
+  bot.on('callback_query', async (ctx) => {
+    try {
+      const data = ctx.callbackQuery?.data || '';
+      const [ns] = data.split(':');
+      const session = ctx.session;
+      const user = ctx.state.user;
+      if (!user) return answerCb(ctx);
+
+      if (ns === 'noop') return answerCb(ctx);
+      if (ns === 'v') return await handleVerifyCallback(ctx, session, user, data.split(':'));
+      if (ns === 'adm') {
+        if (!isAdminCtx(ctx)) return answerCb(ctx, 'Panel ini khusus admin toko.', true);
+        return await handleAdminCallback(ctx, session, data.split(':').slice(1));
+      }
+      if (needsVerification(user)) {
+        await answerCb(ctx, 'Verifikasi dulu.', true);
+        return showVerification(ctx, user);
+      }
+      if (ns === 'm' || ns === 'menu') {
+        await answerCb(ctx);
+        return showMainMenu(ctx);
+      }
+      if (['cat', 'f', 'svc', 'nav', 'cari'].includes(ns)) return await handleCatalogCallback(ctx, session, user, data.split(':'), ns);
+      if (ns === 'search') return await handleSearchCallback(ctx, session, data.split(':'));
+      if (['b', 'pay', 'order', 'voucher'].includes(ns)) return await handleBuyCallback(ctx, session, user, ns, data.split(':'));
+      if (ns === 'bal') return await handleBalanceCb(ctx, session, user, data.split(':'));
+      if (ns === 'hist') return await handleHistoryCallback(ctx, session, user, data.split(':'));
+      if (ns === 'panduan') return await handleGuideCallback(ctx);
+      if (ns === 'ref') return await handleReferralCallback(ctx, user, data.split(':'));
+      if (ns === 'rev') return await handleReviewCallback(ctx, user, data.split(':'));
+      if (ns === 'ai') return await handleAiCallback(ctx, session, data.split(':'));
+      if (ns === 'lb') return await handleLeaderboardCallback(ctx, user, data.split(':'));
+      if (ns === 'lang') return await handleLangCallback(ctx, user, data.split(':'));
+      return answerCb(ctx);
+    } catch (err) {
+      console.error('[bot] callback error:', err);
+      await notifyAdmin(`⚠️ <b>Callback error</b>\n${escapeHtml(err.message || '')}`);
+      return answerCb(ctx, 'Terjadi kesalahan. Coba lagi.', true);
+    }
+  });
+
+  bot.on('text', async (ctx) => {
+    try {
+      const raw = ctx.message?.text || '';
+      if (raw.startsWith('/')) return undefined; // command tak dikenal ditangani di bawah
+      const text = raw.trim();
+      const session = ctx.session;
+      const user = ctx.state.user;
+      if (!user) return undefined;
+
+      if (needsVerification(user) && !isAdmin(user.telegram_id)) return await handleVerifyText(ctx, user, text);
+      if (session.admin?.action) {
+        const handled = await handleAdminText(ctx, session, session.admin, text);
+        if (handled !== false) return handled;
+      }
+      if (session.awaiting === 'ai') {
+        session.awaiting = null;
+        return await handleAiText(ctx, session, user, text);
+      }
+      if (session.awaiting === 'search') return await runSearch(ctx, session, text);
+      if (session.awaiting === 'voucher') return await handleVoucherText(ctx, session, user, text);
+      if (session.awaiting === 'topup_amount' || session.awaiting === 'topup_auto_amount') {
+        return await handleBalanceText(ctx, session, user, text);
+      }
+      if (session.flow?.type === 'buy') return await handleBuyText(ctx, session, user, text);
+      if (config.textAiFallback && isAiEnabled()) return await handleAiText(ctx, session, user, text);
+      return respondText(ctx, {
+        text: 'Ketik /start untuk membuka menu utama.',
+        keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+      });
+    } catch (err) {
+      console.error('[bot] text error:', err);
+      await notifyAdmin(`⚠️ <b>Error</b>\n${escapeHtml(err.message || '')}`);
+      return ctx.reply('Terjadi kesalahan. Ketik /start untuk memulai lagi.');
+    }
+  });
+
+  bot.on('photo', async (ctx) => {
+    try {
+      const session = ctx.session;
+      const user = ctx.state.user;
+      if (isAdmin(ctx.from?.id) && session.admin?.action) {
+        const handled = await handleAdminPhoto(ctx, session, session.admin);
+        if (handled) return;
+        return undefined;
+      }
+      if (await handleBalancePhoto(ctx, session)) return;
+      if (user) {
+        return ctx.reply('Foto diterima. Untuk bukti transfer, buka menu Isi Saldo lalu tekan 📎 Bukti.', {
+          reply_markup: keyboard([[button('🏠 Menu Utama', 'm:main')]]).reply_markup,
+        });
+      }
+      return undefined;
+    } catch (err) {
+      console.error('[bot] photo error:', err);
+      return ctx.reply('Terjadi kesalahan saat memproses foto.');
+    }
+  });
+
+  bot.catch((err, ctx) => {
+    console.error('[bot] fatal:', err);
+    notifyAdmin(`⚠️ <b>Bot error</b>\n${escapeHtml(err?.message || String(err))}`).catch(() => {});
+    ctx?.reply?.('Terjadi kesalahan. Coba lagi sebentar lagi.').catch?.(() => {});
+  });
+
+  return bot;
+}
+
+function startSweeps(bot) {
+  const timers = [];
+  // Job sweep: order/topup kedaluwarsa, broadcast terjadwal (tiap 60 detik).
+  timers.push(
+    setInterval(() => {
+      Promise.resolve()
+        .then(() => expireStaleOrders())
+        .then(() => expireTopups())
+        .then(() => runDueBroadcasts())
+        .catch((err) => console.error('[sweep] gagal:', err.message));
+    }, 60_000),
+  );
+  // Polling status provider untuk order processing (cadangan bila webhook tidak masuk).
+  timers.push(
+    setInterval(() => {
+      pollProcessingOrders(5)
+        .then(() => finalizeRustJobs())
+        .catch((err) => console.error('[poll] gagal:', err.message));
+    }, 120_000),
+  );
+  // Refresh snapshot deposit + alert ambang.
+  timers.push(
+    setInterval(() => {
+      refreshDeposit().catch(() => {});
+    }, 300_000),
+  );
+  for (const timer of timers) timer.unref?.();
+  return timers;
+}
+
+async function main() {
+  const problems = validateConfig();
+  if (problems.length) {
+    console.error('[config] Konfigurasi belum lengkap. Isi .env lalu jalankan ulang:');
+    for (const problem of problems) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+
+  const bot = createBot();
+  const app = createExpressApp(bot);
+  const server = app.listen(config.port, '0.0.0.0', () => {
+    console.log(`[server] ${config.storeName} listening on :${config.port} (${config.webhookUrl ? 'webhook' : 'polling'})`);
+  });
+
+  startCatalogSync(() => {
+    const status = catalogStatus();
+    console.log(`[catalog] siap: ${status.count} layanan aktif`);
+  });
+  startBackupSchedule();
+  startDailyReport();
+  const timers = startSweeps(bot);
+  refreshDeposit().catch(() => {});
+
+  try {
+    const me = await bot.telegram.getMe();
+    if (me?.username) {
+      setSetting('bot_username', me.username);
+      config.botUsername = config.botUsername || me.username;
+    }
+  } catch (err) {
+    console.warn('[bot] getMe gagal:', err.message);
+  }
+
+  bot.telegram.setMyCommands(COMMANDS).catch(() => {});
+
+  if (config.webhookUrl) {
+    const url = `${config.webhookUrl}${app.locals.telegramWebhookPath}`;
+    try {
+      await bot.telegram.setWebhook(url, config.webhookSecret ? { secret_token: config.webhookSecret } : undefined);
+      console.log('[bot] webhook Telegram aktif (long polling dimatikan)');
+    } catch (err) {
+      console.error('[bot] gagal setWebhook:', err.message);
+    }
+  } else {
+    bot
+      .launch({ dropPendingUpdates: true })
+      .then(() => console.log('[bot] polling berhenti'))
+      .catch((err) => console.error('[bot] gagal start polling:', err.message));
+    console.log('[bot] long polling aktif');
+  }
+
+  syncCatalog({ delta: false })
+    .then((res) => console.log(`[catalog] sync awal: ${res.inserted} baru, ${res.updated} update`))
+    .catch((err) => console.error('[catalog] sync awal gagal:', err?.code || err?.message));
+
+  let closing = false;
+  async function shutdown(signal) {
+    if (closing) return;
+    closing = true;
+    console.log(`[server] ${signal} diterima, menutup dengan rapi...`);
+    for (const timer of timers) clearInterval(timer);
+    try {
+      if (config.webhookUrl) await bot.telegram.deleteWebhook().catch(() => {});
+      else bot.stop(signal);
+    } catch {
+      /* bot belum berjalan */
+    }
+    server.close(() => {
+      closeDb();
+      process.exit(0);
+    });
+    setTimeout(() => {
+      closeDb();
+      process.exit(0);
+    }, 5000).unref();
+  }
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntry) {
+  main().catch((err) => {
+    console.error('[bot] fatal saat start:', err);
+    process.exit(1);
+  });
+}
+
+export { COMMANDS, truncate, resetSession, getUserById };

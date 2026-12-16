@@ -10,19 +10,17 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, { query, body } = {}) {
-  if (!config.apiKey) {
+async function request(method, path, { query, body, timeoutSecs } = {}) {
+  if (!config.sekalipayApiKey) {
     throw new ApiError(0, 'MISSING_API_KEY', 'SEKALIPAY_API_KEY belum diatur.');
   }
 
-  const url = new URL(config.baseUrl + path);
+  const url = new URL(config.sekalipayApiUrl + path);
   for (const [key, value] of Object.entries(query || {})) {
-    if (value !== undefined && value !== null && value !== '') {
-      url.searchParams.set(key, String(value));
-    }
+    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   }
 
-  const headers = { 'X-APIKEY': config.apiKey, Accept: 'application/json' };
+  const headers = { 'X-APIKEY': config.sekalipayApiKey, Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   let res;
@@ -31,7 +29,7 @@ async function request(method, path, { query, body } = {}) {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout((timeoutSecs || config.providerTimeoutSecs) * 1000),
     });
   } catch (err) {
     throw new ApiError(0, 'NETWORK_ERROR', 'Tidak dapat menghubungi server SekaliPay.', { cause: err.message });
@@ -65,7 +63,6 @@ export const api = {
   items: (query) => request('GET', '/v1/item', { query }),
   item: (id, query) => request('GET', `/v1/item/${encodeURIComponent(id)}`, { query }),
   validate: (body) => request('POST', '/v1/item/validate', { body }),
-  validationServices: (query) => request('GET', '/v1/validation/services', { query }),
 
   lock: (body) => request('POST', '/v1/item/lock', { body }),
   locks: () => request('GET', '/v1/item/lock'),
@@ -73,16 +70,9 @@ export const api = {
 
   trxList: (query) => request('GET', '/v1/trx', { query }),
   trxCreate: (body) => request('POST', '/v1/trx', { body }),
-  inquiry: (body) => request('POST', '/v1/trx/inquiry', { body }),
   trxDetail: (ref) => request('GET', `/v1/trx/${encodeURIComponent(ref)}`),
-
-  leaderboard: () => request('GET', '/v1/leaderboard'),
-  leaderboardProfile: () => request('GET', '/v1/leaderboard/profile'),
-
-  sandbox: (body) => request('POST', '/v1/order/sandbox', { body }),
 
   webhookInfo: () => request('GET', '/v1/webhook'),
   webhookSet: (body) => request('PUT', '/v1/webhook', { body }),
-  webhookSecret: () => request('POST', '/v1/webhook/secret'),
   webhookTest: () => request('POST', '/v1/webhook/test'),
 };

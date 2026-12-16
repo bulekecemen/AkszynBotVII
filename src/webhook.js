@@ -1,12 +1,16 @@
 import crypto from 'node:crypto';
-import { config, isMerchantEnabled } from './config.js';
+import express from 'express';
+import { config, isAutoTopupEnabled } from './config.js';
 import { api } from './api/client.js';
-import { merchant, merchantPaymentStatus } from './api/merchant.js';
-import { receiptText, checkout } from './services/orders.js';
-import { findVariant } from './services/catalog.js';
-import { getOrder, isDuplicateWebhook, ordersWithStatus, updateOrder } from './services/store.js';
+import { applyProviderEvent } from './services/orders.js';
+import { handleQrisCallback } from './services/gateway/qris.js';
+import { logProviderEvent } from './db/provider.js';
+import { catalogStatus } from './services/catalog.js';
+import { getDb } from './db/index.js';
 import { notifyAdmin } from './services/notify.js';
-import { escapeHtml, statusLabel, truncate } from './utils/format.js';
+import { escapeHtml } from './ui/format.js';
+
+const processed = new Set();
 
 function signatureStatus(event, payload) {
   if (event === 'order.item.sent') return 'item.sent';
@@ -14,16 +18,15 @@ function signatureStatus(event, payload) {
   return payload?.data?.status || '';
 }
 
-function verifySignature(payload, received) {
-  if (!received || !config.webhookSecret) return false;
+function verifyProviderSignature(payload, received) {
+  if (!received || !config.sekalipayWebhookSecret) return false;
   const event = payload.event || '';
   const raw = [
     payload?.data?.ref_id || '',
     payload?.data?.invoice || '',
     signatureStatus(event, payload),
-    config.webhookSecret,
+    config.sekalipayWebhookSecret,
   ].join(':');
-
   const expected = crypto.createHash('sha256').update(raw).digest('hex');
   const a = Buffer.from(expected);
   const b = Buffer.from(String(received));
@@ -35,417 +38,140 @@ function verifySignature(payload, received) {
   }
 }
 
-function detailKeyboard(refId) {
-  return {
-    inline_keyboard: [[{ text: '📄 Detail Pesanan', callback_data: `trx:detail:${refId}`, style: 'success' }]],
-  };
+function dedupeKey(event, payload) {
+  return [
+    event,
+    payload?.data?.ref_id || '',
+    payload?.data?.invoice || '',
+    payload?.data?.item?.order_item_id || payload?.data?.item?.variant_id || '',
+    payload?.data?.status || payload?.data?.item?.status || '',
+  ].join(':');
 }
 
-async function pushToUser(bot, refId, text) {
-  const stored = getOrder(refId);
-  if (!stored?.chatId) return false;
-
-  if (stored.messageId) {
-    try {
-      await bot.telegram.editMessageText(stored.chatId, stored.messageId, undefined, truncate(text, 3900), {
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-        reply_markup: detailKeyboard(refId),
-      });
-      return true;
-    } catch (err) {
-      if (/message is not modified/i.test(err?.description || '')) return true;
-    }
-  }
-
-  try {
-    await bot.telegram.sendMessage(stored.chatId, truncate(text, 3900), {
-      parse_mode: 'HTML',
-      disable_web_page_preview: true,
-      reply_markup: detailKeyboard(refId),
-    });
-    return true;
-  } catch (err) {
-    console.error('[webhook] gagal kirim ke pembeli:', err.message);
-    return false;
-  }
-}
-
-async function refreshOrder(bot, refId, note = '') {
-  const stored = getOrder(refId);
-  if (!stored) return;
-  try {
-    const detail = await api.trxDetail(refId);
-    const text = `${receiptText(detail, refId)}${note ? `\n\n${note}` : ''}`;
-    await pushToUser(bot, refId, text);
-    updateOrder(refId, { status: detail?.data?.status || stored.status });
-  } catch (err) {
-    console.error('[webhook] gagal ambil detail transaksi:', err.message);
-  }
-}
-
-async function handleItemSent(bot, payload) {
-  const refId = payload?.data?.ref_id;
-  const item = payload?.data?.item || {};
-  const licenses = Array.isArray(item.licenses) ? item.licenses : [];
-
-  const lines = [
-    '📦 <b>Item pesanan Anda sudah dikirim</b>',
-    '',
-    `Ref: <code>${escapeHtml(refId || '-')}</code>`,
-    `<b>${escapeHtml(item.product_name || '')}</b>${
-      item.variant_name ? ` — ${escapeHtml(item.variant_name)}` : ''
-    }`,
-    `Status transaksi: ${statusLabel(payload?.data?.transaction_status)}`,
-    '',
-  ];
-
-  licenses.forEach((license, index) => {
-    lines.push(`${index + 1}. <code>${escapeHtml(license.product_license || '-')}</code>`);
-    if (license.note) lines.push(`   ${escapeHtml(license.note)}`);
-  });
-
-  if (!licenses.length && item.seller_note) lines.push(escapeHtml(item.seller_note));
-  if (item.seller_note && licenses.length) lines.push('', `Catatan: ${escapeHtml(item.seller_note)}`);
-
-  const stored = getOrder(refId);
-  if (stored?.chatId) {
-    await bot.telegram
-      .sendMessage(stored.chatId, truncate(lines.join('\n'), 3900), {
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-        reply_markup: detailKeyboard(refId),
-      })
-      .catch((err) => console.error('[webhook] kirim item manual gagal:', err.message));
-  }
-
-  await notifyAdmin(`📦 <b>Item manual terkirim</b>\nRef: <code>${escapeHtml(refId || '-')}</code>`);
-}
-
-async function processEvent(bot, event, payload) {
-  const refId = payload?.data?.ref_id;
-
+async function processProviderEvent(event, payload) {
   if (event === 'webhook.test') {
     await notifyAdmin('✅ <b>Webhook test</b> dari SekaliPay diterima. Konfigurasi berhasil.');
     return;
   }
-
-  if (!refId) {
-    await notifyAdmin(`⚠️ Webhook tanpa ref_id: ${escapeHtml(event)}`);
+  const result = await applyProviderEvent(event, payload);
+  if (!result?.order) {
+    await notifyAdmin(`⚠️ <b>Webhook SekaliPay</b>\nEvent: ${escapeHtml(event)}\nRef tidak cocok dengan order mana pun: <code>${escapeHtml(payload?.data?.ref_id || payload?.data?.invoice || '-')}</code>`);
     return;
   }
-
-  if (event === 'order.paid') {
-    await refreshOrder(bot, refId, '💳 Pembayaran diterima. Pesanan sedang diproses.');
-    await notifyAdmin(`💳 <b>Pembayaran diterima</b>\nRef: <code>${escapeHtml(refId)}</code>`);
-    return;
+  const order = result.order;
+  if (event === 'order.completed' || order.status === 'completed') {
+    await notifyAdmin(`✅ <b>Pesanan selesai</b>\n<blockquote>Order: #${order.id} (${escapeHtml(order.code)})\nLayanan: ${escapeHtml(order.service_name)}\nHarga Jual: ${order.sell_amount}\nRef: <code>${escapeHtml(order.provider_ref || '-')}</code></blockquote>`);
+  } else if (order.status === 'failed') {
+    await notifyAdmin(`⚠️ <b>Pesanan gagal</b>\nOrder #${order.id} (${escapeHtml(order.code)})\n${escapeHtml(order.error || '')}`);
+  } else if (event === 'order.paid') {
+    await notifyAdmin(`💳 <b>Pembayaran provider diterima</b>\nRef: <code>${escapeHtml(payload?.data?.ref_id || order.code)}</code>`);
   }
-
-  if (event === 'order.completed') {
-    await refreshOrder(bot, refId, '✅ Pesanan selesai.');
-    await notifyAdmin(`✅ <b>Pesanan selesai</b>\nRef: <code>${escapeHtml(refId)}</code>`);
-    return;
-  }
-
-  if (event === 'order.canceled') {
-    await refreshOrder(bot, refId, '🚫 Pesanan dibatalkan. Saldo dikembalikan otomatis bila sudah dibayar.');
-    await notifyAdmin(`🚫 <b>Pesanan dibatalkan</b>\nRef: <code>${escapeHtml(refId)}</code>`);
-    return;
-  }
-
-  if (event === 'order.item.sent') {
-    await handleItemSent(bot, payload);
-    return;
-  }
-
-  await notifyAdmin(`ℹ️ Event webhook tidak dikenal: ${escapeHtml(event)}`);
 }
 
-export function createWebhookHandler(bot) {
-  return async function handler(req, res) {
-    if (!config.webhookSecret) {
+export function createProviderWebhookHandler() {
+  return async (req, res) => {
+    if (!config.sekalipayWebhookSecret) {
       console.error('[webhook] SEKALIPAY_WEBHOOK_SECRET belum diatur, callback ditolak.');
       return res.status(503).json({ error: 'WEBHOOK_SECRET_NOT_SET' });
     }
-
     const payload = req.body || {};
+    const raw = req.rawBody || JSON.stringify(payload);
     const received = req.get('x-signature');
-
-    if (!verifySignature(payload, received)) {
+    if (!verifyProviderSignature(payload, received)) {
       console.warn('[webhook] signature tidak valid');
+      logProviderEvent(payload?.event || 'unknown', raw, false);
       return res.status(401).json({ error: 'INVALID_SIGNATURE' });
     }
-
     const event = payload.event || '';
-    const dedupKey = [
-      event,
-      payload?.data?.ref_id || '',
-      payload?.data?.invoice || '',
-      payload?.data?.item?.order_item_id || payload?.data?.item?.variant_id || '',
-      payload?.data?.status || payload?.data?.item?.status || '',
-    ].join(':');
-
-    if (isDuplicateWebhook(dedupKey)) {
-      return res.json({ status: 'duplicate' });
-    }
-
-    // Balas 2xx lebih dulu, proses sisanya async.
+    logProviderEvent(event, raw, true);
+    const key = dedupeKey(event, payload);
+    if (processed.has(key)) return res.json({ status: 'duplicate' });
+    processed.add(key);
+    if (processed.size > 5000) processed.delete(processed.values().next().value);
     res.json({ status: 'ok' });
-
-    processEvent(bot, event, payload).catch(async (err) => {
+    processProviderEvent(event, payload).catch(async (err) => {
       console.error('[webhook] proses gagal:', err);
       await notifyAdmin(`⚠️ <b>Webhook gagal diproses</b>\nEvent: ${escapeHtml(event)}\n${escapeHtml(err.message || '')}`);
     });
+    return undefined;
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Payment gateway merchant (SekaliPay Merchant)                       */
-/* ------------------------------------------------------------------ */
+export function createExpressApp(bot) {
+  const app = express();
+  app.disable('x-powered-by');
 
-// Status resmi gateway: pending, paid, completed (sandbox), canceled, failed.
-const PAID_STATUS = new Set(['paid', 'completed']);
-const POLLABLE_STATUS = new Set(['pending_payment', 'payment_canceled']);
-// Tagihan berlaku 30 menit. Setelah kedaluwarsa, cek berkala masih jalan
-// selama 1 jam untuk menangkap pembayaran yang telat dikonfirmasi.
-const EXPIRY_GRACE_MS = 60 * 60 * 1000;
-const FALLBACK_WINDOW_MS = 90 * 60 * 1000;
-
-// Cegah dua fulfillment untuk satu tagihan (webhook dan cek status bisa bersamaan).
-const fulfilling = new Set();
-
-function verifyMerchantSignature(rawBody, received) {
-  if (!received || !config.merchantSecretKey) return false;
-  const expected = crypto.createHmac('sha256', config.merchantSecretKey).update(rawBody).digest('hex');
-  const a = Buffer.from(expected);
-  const b = Buffer.from(String(received));
-  if (a.length !== b.length) return false;
-  try {
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
-}
-
-async function fulfillMerchantOrder(bot, refId) {
-  const stored = getOrder(refId);
-  if (!stored) {
-    await notifyAdmin(`⚠️ <b>Fulfillment</b>\nRef tidak ditemukan: <code>${escapeHtml(refId || '-')}</code>`);
-    return;
-  }
-  if (!POLLABLE_STATUS.has(stored.status)) return;
-  if (fulfilling.has(refId)) return;
-
-  fulfilling.add(refId);
-  try {
-    updateOrder(refId, { status: 'payment_received' });
-
-    const variant = findVariant(stored.variantId);
-    if (!variant) {
-      updateOrder(refId, { status: 'fulfillment_failed', error: 'variant_not_found' });
-      await notifyAdmin(`⚠️ <b>Fulfillment gagal</b>\nRef: <code>${escapeHtml(refId)}</code>\nVarian tidak ditemukan.`);
-      if (stored.chatId) {
-        await bot.telegram
-          .sendMessage(stored.chatId, `❌ Pembayaran diterima, tetapi produk tidak ditemukan.\nRef: <code>${escapeHtml(refId)}</code>`, { parse_mode: 'HTML' })
-          .catch(() => {});
-      }
-      return;
-    }
-
-    try {
-      const { res, refId: r } = await checkout(variant, stored.flowData || {}, { chatId: stored.chatId, refId });
-      const trx = res?.data || {};
-      const status = trx.status || 'paid';
-      updateOrder(refId, { status, invoice: trx.invoice || stored.invoice, resellerRef: r });
-
-      try {
-        const detail = await api.trxDetail(r);
-        const text = receiptText(detail, r);
-        if (stored.chatId) {
-          const markup = { inline_keyboard: [[{ text: '📄 Detail Pesanan', callback_data: `trx:detail:${r}`, style: 'success' }]] };
-          if (stored.messageId) {
-            await bot.telegram.editMessageText(stored.chatId, stored.messageId, undefined, truncate(text, 3900), {
-              parse_mode: 'HTML',
-              disable_web_page_preview: true,
-              reply_markup: markup,
-            }).catch(() => {});
-          } else {
-            await bot.telegram.sendMessage(stored.chatId, truncate(text, 3900), {
-              parse_mode: 'HTML',
-              disable_web_page_preview: true,
-              reply_markup: markup,
-            }).catch(() => {});
-          }
-        }
-      } catch {
-        /* detail bisa dibuka lewat tombol */
-      }
-
-      await notifyAdmin(`✅ <b>Fulfillment selesai</b>\nRef: <code>${escapeHtml(r)}</code>`);
-    } catch (err) {
-      updateOrder(refId, { status: 'fulfillment_failed', error: err?.message });
-      if (stored.chatId) {
-        await bot.telegram
-          .sendMessage(
-            stored.chatId,
-            `❌ Pembayaran diterima, tetapi pesanan gagal diproses.\nRef: <code>${escapeHtml(refId)}</code>\n${escapeHtml(err?.message || '')}`,
-            { parse_mode: 'HTML' },
-          )
-          .catch(() => {});
-      }
-      await notifyAdmin(`⚠️ <b>Fulfillment gagal</b>\nRef: <code>${escapeHtml(refId)}</code>\n${escapeHtml(err?.message || '')}`);
-    }
-  } finally {
-    fulfilling.delete(refId);
-  }
-}
-
-/**
- * Cek ulang status pembayaran ke SekaliPay Merchant, lalu proses pesanan
- * bila sudah dibayar. Dipakai tombol Cek Status Bayar dan pemeriksa berkala,
- * sehingga pesanan tetap jalan walau webhook tidak masuk.
- */
-export async function checkMerchantPayment(bot, refId) {
-  const stored = getOrder(refId);
-  if (!stored) return { status: 'not_found' };
-  if (!POLLABLE_STATUS.has(stored.status)) return { status: stored.status };
-  if (!isMerchantEnabled()) return { status: stored.status, error: 'payment_gateway_off' };
-
-  let res;
-  try {
-    res = await merchant.paymentStatus(refId);
-  } catch (err) {
-    updateOrder(refId, { lastPaymentCheck: new Date().toISOString() });
-    if (err?.code === 'PAYMENT_NOT_FOUND') {
-      return { status: stored.status, gatewayStatus: 'not_found' };
-    }
-    return { status: stored.status, error: err?.message || 'Gagal cek status pembayaran.' };
-  }
-
-  const gatewayStatus = merchantPaymentStatus(res);
-
-  updateOrder(refId, {
-    lastPaymentCheck: new Date().toISOString(),
-    gatewayStatus: gatewayStatus || null,
+  app.get('/health', (req, res) => {
+    const db = getDb();
+    const status = catalogStatus();
+    res.json({
+      ok: true,
+      store: config.storeName,
+      mode: config.webhookUrl ? 'webhook' : 'polling',
+      dryRun: config.dryRun,
+      maintenance: config.maintenanceMode,
+      catalog: { variants: status.count, total: status.total, syncedAt: status.syncedAt, lastError: status.lastError },
+      users: db.prepare('SELECT COUNT(*) AS n FROM users').get().n,
+      orders: db.prepare('SELECT COUNT(*) AS n FROM orders').get().n,
+      apiKeyConfigured: Boolean(config.sekalipayApiKey),
+      webhookSecretConfigured: Boolean(config.sekalipayWebhookSecret),
+      adminGroupConfigured: Boolean(config.adminGroupId),
+      autoTopup: isAutoTopupEnabled(),
+    });
   });
 
-  if (PAID_STATUS.has(gatewayStatus)) {
-    await fulfillMerchantOrder(bot, refId);
-    return { status: getOrder(refId)?.status || 'payment_received', gatewayStatus };
-  }
+  app.get('/', (req, res) => {
+    const status = catalogStatus();
+    res.type('html').send(`<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(config.storeName)}</title>
+<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;line-height:1.5;color:#111}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style>
+</head><body>
+<h1>🤖 ${escapeHtml(config.storeName)} — Bot Telegram</h1>
+<p>Bot berjalan. Buka Telegram dan kirim <code>/start</code> ke bot.</p>
+<ul>
+  <li>Layanan aktif: <b>${status.count}</b> / ${status.total}</li>
+  <li>Sync terakhir: ${status.syncedAt ? new Date(status.syncedAt).toLocaleString('id-ID') : '-'}</li>
+  <li>Webhook SekaliPay: <code>POST /sekalipay/webhook</code></li>
+  <li>Callback QRIS otomatis: <code>POST /payment/qris/callback</code></li>
+</ul>
+</body></html>`);
+  });
 
-  // canceled = kedaluwarsa tanpa bayar. Status ini bisa kembali jadi paid,
-  // jadi pesanan tetap dicek sampai batas waktu pemantauan habis.
-  if (gatewayStatus === 'canceled') {
-    if (stored.status !== 'payment_canceled') {
-      updateOrder(refId, { status: 'payment_canceled' });
-      if (stored.chatId) {
-        await bot.telegram
-          .sendMessage(
-            stored.chatId,
-            `⌛ Tagihan <code>${escapeHtml(refId)}</code> sudah lewat batas waktu.\nBila Anda telat membayar, pesanan tetap diproses saat pembayaran diterima.`,
-            { parse_mode: 'HTML' },
-          )
-          .catch(() => {});
-      }
-    }
-    return { status: 'payment_canceled', gatewayStatus };
-  }
+  app.post(
+    '/sekalipay/webhook',
+    express.json({
+      limit: '1mb',
+      verify: (req, res, buf) => {
+        req.rawBody = buf.toString('utf8');
+      },
+    }),
+    createProviderWebhookHandler(),
+  );
 
-  if (gatewayStatus === 'failed') {
-    updateOrder(refId, { status: 'payment_failed' });
-    if (stored.chatId) {
-      await bot.telegram
-        .sendMessage(
-          stored.chatId,
-          `❌ Pembayaran <code>${escapeHtml(refId)}</code> gagal.\nSilakan buat pesanan baru.`,
-          { parse_mode: 'HTML' },
-        )
-        .catch(() => {});
-    }
-    return { status: 'payment_failed', gatewayStatus };
-  }
-
-  return { status: stored.status, gatewayStatus };
-}
-
-/** Batas akhir pemantauan satu tagihan: kedaluwarsa + 1 jam. */
-function checkDeadline(order) {
-  const expired = order.expiredAt ? new Date(order.expiredAt).getTime() : NaN;
-  if (Number.isFinite(expired)) return expired + EXPIRY_GRACE_MS;
-  const created = new Date(order.savedAt || order.updatedAt || 0).getTime();
-  return Number.isFinite(created) ? created + FALLBACK_WINDOW_MS : 0;
-}
-
-/**
- * Pemeriksa berkala untuk tagihan yang belum lunas. Hanya tagihan yang masih
- * dalam masa pemantauan yang dicek, maksimal 5 per putaran (limit gateway
- * 30 permintaan per menit).
- */
-export function startPaymentWatcher(bot) {
-  if (!isMerchantEnabled()) return null;
-
-  const timer = setInterval(() => {
-    const now = Date.now();
-    const candidates = [...ordersWithStatus('pending_payment'), ...ordersWithStatus('payment_canceled')];
-
-    const pending = candidates
-      .filter((order) => {
-        const created = new Date(order.savedAt || order.updatedAt || 0).getTime();
-        if (!Number.isFinite(created) || now - created < 60_000) return false;
-        if (now >= checkDeadline(order)) return false;
-        const lastCheck = new Date(order.lastPaymentCheck || 0).getTime();
-        return !Number.isFinite(lastCheck) || now - lastCheck >= 60_000;
-      })
-      .sort((a, b) => checkDeadline(a) - checkDeadline(b))
-      .slice(0, 5);
-
-    for (const order of pending) {
-      checkMerchantPayment(bot, order.refId).catch((err) => {
-        console.error('[payment-watcher] gagal cek status:', err?.message || err);
-      });
-    }
-  }, config.paymentCheckIntervalMs);
-  timer.unref?.();
-  return timer;
-}
-
-export function createMerchantWebhookHandler(bot) {
-  return async function handler(req, res) {
-    const raw = req.body;
-    const bodyString = Buffer.isBuffer(raw)
-      ? raw.toString('utf8')
-      : typeof raw === 'string'
-        ? raw
-        : JSON.stringify(raw || {});
-
-    let payload;
+  app.post('/payment/qris/callback', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
     try {
-      payload = JSON.parse(bodyString);
-    } catch {
-      return res.status(400).json({ error: 'INVALID_JSON' });
+      const result = await handleQrisCallback(req.body, req.get('x-signature') || req.get('x-callback-signature'));
+      res.status(result.status).json(result.body);
+    } catch (err) {
+      console.error('[qris] callback error:', err.message);
+      res.status(500).json({ error: 'INTERNAL_ERROR' });
     }
+  });
 
-    const received = req.get('x-signature');
-    if (!verifyMerchantSignature(bodyString, received)) {
-      console.warn('[merchant-webhook] signature tidak valid');
-      return res.status(401).json({ error: 'INVALID_SIGNATURE' });
-    }
+  // Mode webhook Telegram: path rahasia berisi hash secret.
+  if (config.webhookUrl) {
+    const secretPath = crypto
+      .createHash('sha256')
+      .update(`${config.webhookSecret || config.botToken}:telegram`)
+      .digest('hex')
+      .slice(0, 32);
+    app.use(`/telegram/webhook/${secretPath}`, bot.webhookCallback(`/telegram/webhook/${secretPath}`));
+    app.locals.telegramWebhookPath = `/telegram/webhook/${secretPath}`;
+  }
 
-    const status = String(payload?.status || '').toLowerCase();
-    const refId = payload?.merchant_ref_id;
-
-    if (PAID_STATUS.has(status)) {
-      res.json({ status: 'ok' });
-      if (refId) {
-        fulfillMerchantOrder(bot, refId).catch(async (err) => {
-          console.error('[merchant-webhook] fulfillment gagal:', err);
-          await notifyAdmin(`⚠️ <b>Webhook merchant gagal</b>\n${escapeHtml(err?.message || '')}`);
-        });
-      }
-      return;
-    }
-
-    return res.json({ status: 'ignored' });
-  };
+  app.use((req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
+  return app;
 }
+
+export { api };
