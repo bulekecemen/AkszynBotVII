@@ -14,7 +14,12 @@ function loadBetterSqlite() {
   if (process.env.SQLITE_DRIVER === 'node') return null;
   try {
     const mod = require('better-sqlite3');
-    return mod.default || mod;
+    const BetterSqlite = mod.default || mod;
+    // better-sqlite3 memuat binding native saat konstruksi, bukan saat require().
+    // Coba buka DB memori agar binding yang hilang/rusak terdeteksi di sini.
+    const probe = new BetterSqlite(':memory:');
+    probe.close();
+    return BetterSqlite;
   } catch {
     return null;
   }

@@ -35,7 +35,12 @@ async function request(method, path, { query, body, timeoutSecs } = {}) {
     throw new ApiError(0, 'NETWORK_ERROR', 'Tidak dapat menghubungi server SekaliPay.', { cause: err.message });
   }
 
-  const text = await res.text();
+  let text;
+  try {
+    text = await res.text();
+  } catch (err) {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Koneksi ke server SekaliPay terputus atau timeout.', { cause: err.message });
+  }
   let json = {};
   if (text) {
     try {
