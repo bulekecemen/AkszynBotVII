@@ -1,6 +1,6 @@
 // Ambil URL gambar QRIS dari respons API (top up saldo / pembayaran).
 // Bila field QR berisi halaman HTML, cari gambar QR di dalam halaman itu.
-const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
+const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr', 'payment_link', 'payment_url'];
 
 export function qrCandidate(data) {
   for (const key of QR_KEYS) {

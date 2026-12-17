@@ -7,7 +7,7 @@ import { logAdmin } from '../db/adminLog.js';
 import { notifyAdmin, notifyUser } from './notify.js';
 import { rupiah, escapeHtml } from '../ui/format.js';
 
-const ALLOWED = ['status', 'proof_file_id', 'note', 'admin_id', 'paid_at', 'chat_id', 'message_id', 'invoice_ref', 'channel', 'method'];
+const ALLOWED = ['status', 'proof_file_id', 'note', 'admin_id', 'paid_at', 'chat_id', 'message_id', 'invoice_ref', 'channel', 'method', 'unique_amount', 'expires_at'];
 
 export function getTopup(id) {
   return getDb().prepare('SELECT * FROM topups WHERE id = ?').get(Number(id)) || null;

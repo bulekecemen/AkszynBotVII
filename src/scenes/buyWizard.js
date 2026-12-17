@@ -411,13 +411,14 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       const inv = created.order;
       const lines = [
         `🧾 <b>Invoice QRIS Order #${inv.id}</b>`,
-        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nTotal bayar: <b>${rupiah(inv.sell_amount)}</b>\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))} (± 15 menit)</blockquote>`,
-        'Scan QRIS di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.',
+        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nTotal bayar: <b>${rupiah(inv.sell_amount)}</b>\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
+        created.qrImage ? 'Scan QRIS di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.' : 'Buka tautan pembayaran di bawah untuk membayar QRIS.',
       ].join('\n');
-      const kb = keyboard([
-        [button('🔄 Cek Status Bayar', `pay:check:${inv.id}`)],
-        [button('❌ Batalkan Order', `order:cancel:${inv.id}`)],
-      ]);
+      const kbRows = [];
+      if (created.paymentLink && !created.qrImage) kbRows.push([{ text: '🔗 Buka Pembayaran QRIS', url: created.paymentLink }]);
+      kbRows.push([button('🔄 Cek Status Bayar', `pay:check:${inv.id}`)]);
+      kbRows.push([button('❌ Batalkan Order', `order:cancel:${inv.id}`)]);
+      const kb = { reply_markup: { inline_keyboard: kbRows } };
       if (created.qrImage) {
         try {
           const sent = await retryNet(() => ctx.replyWithPhoto(created.qrImage, { caption: lines, parse_mode: 'HTML', ...kb }));

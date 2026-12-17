@@ -3,7 +3,9 @@ import express from 'express';
 import { config, isAutoTopupEnabled } from './config.js';
 import { api } from './api/client.js';
 import { applyProviderEvent } from './services/orders.js';
-import { handleQrisCallback } from './services/gateway/qris.js';
+import { handleQrisCallback, payOrderFromQrisInvoice } from './services/gateway/qris.js';
+import { creditAutoTopup } from './services/topup.js';
+import { getOrderByInvoiceRef } from './db/orders.js';
 import { logProviderEvent } from './db/provider.js';
 import { catalogStatus } from './services/catalog.js';
 import { getDb } from './db/index.js';
@@ -52,6 +54,20 @@ async function processProviderEvent(event, payload) {
   if (event === 'webhook.test') {
     await notifyAdmin('✅ <b>Webhook test</b> dari SekaliPay diterima. Konfigurasi berhasil.');
     return;
+  }
+  // Callback pembayaran QRIS SekaliPay (isi saldo / invoice order).
+  const pdata = payload?.data || {};
+  const paidStatus = ['paid', 'completed', 'success', 'settled'].includes(String(pdata.status || '').toLowerCase());
+  if (paidStatus || ['order.paid', 'order.completed'].includes(event)) {
+    const ref = pdata.ref_id || pdata.invoice;
+    if (ref) {
+      if (creditAutoTopup(ref, Number(pdata.amount) || 0, 'Webhook QRIS SekaliPay').ok) return;
+      const qrisOrder = getOrderByInvoiceRef(ref);
+      if (qrisOrder && qrisOrder.payment_method === 'qris' && ['awaiting_payment', 'draft', 'expired'].includes(qrisOrder.status)) {
+        await payOrderFromQrisInvoice(ref, 'Webhook QRIS SekaliPay');
+        return;
+      }
+    }
   }
   const result = await applyProviderEvent(event, payload);
   if (!result?.order) {

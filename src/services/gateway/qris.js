@@ -14,44 +14,73 @@ function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 }
 
+/** Ambil channel QRIS aktif dari GET /v1/balance/channels (field: service, type, status, minimum, maximum). */
+async function pickQrisChannel() {
+  try {
+    const channels = await api.channels();
+    const list = Array.isArray(channels?.data) ? channels.data : [];
+    const active = list.filter((c) => String(c.status || '').toLowerCase() === 'on');
+    return (
+      active.find((c) => /qris/i.test(String(c.type || ''))) ||
+      active.find((c) => /qris|qr/i.test(`${c.name || ''} ${c.service || ''} ${c.code || ''}`)) ||
+      null
+    );
+  } catch (err) {
+    console.error('[qris] gagal ambil channel:', err?.code || err?.message);
+    return null;
+  }
+}
+
+function sameHex(a, b) {
+  const x = Buffer.from(String(a || ''));
+  const y = Buffer.from(String(b || ''));
+  if (!x.length || x.length !== y.length) return false;
+  try {
+    return crypto.timingSafeEqual(x, y);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Isi saldo otomatis (opsional). Hanya aktif bila PAYMENT_AUTO_ENABLED=true dan
- * QRIS_PROVIDER + QRIS_API_KEY terisi. Bila nonaktif, tombol disembunyikan.
+ * Isi saldo otomatis via SekaliPay QRIS:
+ * GET /v1/balance/channels -> POST /v1/balance {ref_id, code, amount}.
  */
 export async function createTopupInvoice(user, amount) {
   if (!isAutoTopupEnabled()) return { ok: false, reason: 'Isi saldo otomatis nonaktif.' };
   const check = validateTopupAmount(amount);
   if (!check.ok) return check;
   const value = check.value;
+  const channel = await pickQrisChannel();
+  if (!channel?.service) return { ok: false, reason: 'Channel QRIS otomatis belum tersedia di provider.' };
+  const min = Number(channel.minimum) || 0;
+  const max = Number(channel.maximum) || 0;
+  if (min && value < min) return { ok: false, reason: `Minimal isi saldo QRIS ${rupiah(min)}.` };
+  if (max && value > max) return { ok: false, reason: `Maksimal isi saldo QRIS ${rupiah(max)}.` };
   const invoiceRef = newInvoiceRef();
-  const expiresAt = new Date(Date.now() + config.topupTtlHours * 3600_000).toISOString();
+  const fallbackExpiry = new Date(Date.now() + config.topupTtlHours * 3600_000).toISOString();
   const info = getDb()
     .prepare(
       "INSERT INTO topups (user_id, amount, unique_amount, method, channel, invoice_ref, status, expires_at) VALUES (?, ?, ?, 'auto', ?, ?, 'pending', ?)",
     )
-    .run(Number(user.id), value, value, qrisProviderName(), invoiceRef, expiresAt);
+    .run(Number(user.id), value, value, channel.service, invoiceRef, fallbackExpiry);
   const topup = getTopup(info.lastInsertRowid);
 
   try {
-    let channelCode = null;
-    try {
-      const channels = await api.channels();
-      const list = Array.isArray(channels?.data) ? channels.data : [];
-      const qris = list.find((c) => c.status === 'on' && /qris|qr/i.test(`${c.name || ''} ${c.service || ''} ${c.code || ''}`));
-      channelCode = qris?.service || qris?.code || qris?.id || null;
-    } catch {
-      channelCode = null;
-    }
-    if (!channelCode) {
-      updateTopup(topup.id, { status: 'rejected', note: 'Channel QRIS tidak tersedia' });
-      return { ok: false, reason: 'Channel QRIS otomatis belum tersedia di provider.' };
-    }
-    const res = await api.topup({ ref_id: invoiceRef, code: channelCode, amount: value });
+    const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
     const data = res?.data || {};
-    const realRef = data.ref_id || data.invoice || invoiceRef;
-    updateTopup(topup.id, { invoice_ref: realRef, channel: channelCode });
+    const realRef = data.ref_id || invoiceRef;
+    const totalBill = Number(data.amount) || value;
+    const expiresAt = data.expired_at || data.expires_at || fallbackExpiry;
+    updateTopup(topup.id, {
+      invoice_ref: realRef,
+      channel: data.payment_code || channel.service,
+      unique_amount: totalBill,
+      expires_at: expiresAt,
+    });
     const qrImage = await resolveQrImage(data);
-    return { ok: true, topup: getTopup(topup.id), qrImage, data };
+    const paymentLink = data.payment_link || data.payment_url || null;
+    return { ok: true, topup: getTopup(topup.id), qrImage, paymentLink, data };
   } catch (err) {
     console.error('[qris] gagal buat invoice:', err?.code || err?.message);
     updateTopup(topup.id, { status: 'rejected', note: String(err?.code || err?.message || 'gagal') });
@@ -59,30 +88,33 @@ export async function createTopupInvoice(user, amount) {
   }
 }
 
-function verifySignature(rawBody, signature) {
-  const apiKey = qrisApiKeyValue();
-  if (!signature || !apiKey) return false;
-  const expected = crypto.createHmac('sha256', apiKey).update(rawBody).digest('hex');
-  const a = Buffer.from(expected);
-  const b = Buffer.from(String(signature));
-  if (a.length !== b.length) return false;
-  try {
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
+function verifySignature(rawBody, signature, payload) {
+  if (!signature) return false;
+  // Signature webhook SekaliPay: SHA256(ref_id:invoice:status:webhook_secret).
+  if (config.sekalipayWebhookSecret && payload?.data) {
+    const event = payload.event || '';
+    const status = event === 'order.item.sent' ? 'item.sent' : event === 'webhook.test' ? 'test' : (payload.data.status || '');
+    const raw = [payload.data.ref_id || '', payload.data.invoice || '', status, config.sekalipayWebhookSecret].join(':');
+    const expected = crypto.createHash('sha256').update(raw).digest('hex');
+    if (sameHex(expected, signature)) return true;
   }
+  // Callback QRIS generik: HMAC-SHA256(raw body, QRIS_API_KEY).
+  const apiKey = qrisApiKeyValue();
+  if (!apiKey) return false;
+  const expected = crypto.createHmac('sha256', apiKey).update(rawBody).digest('hex');
+  return sameHex(expected, signature);
 }
 
 /** Callback pembayaran QRIS otomatis: wajib signature valid, lalu kredit saldo sekali. */
 export async function handleQrisCallback(rawBody, signature) {
   const body = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
-  if (!verifySignature(body, signature)) return { status: 401, body: { error: 'INVALID_SIGNATURE' } };
   let payload = {};
   try {
     payload = JSON.parse(body);
   } catch {
     return { status: 400, body: { error: 'INVALID_JSON' } };
   }
+  if (!verifySignature(body, signature, payload)) return { status: 401, body: { error: 'INVALID_SIGNATURE' } };
   const data = payload?.data || payload;
   const ref = data.ref_id || data.invoice || data.merchant_ref_id;
   const status = String(data.status || payload?.status || '').toLowerCase();
@@ -104,30 +136,24 @@ export async function handleQrisCallback(rawBody, signature) {
 
 export const ORDER_PAYMENT_TTL_MINS = 15;
 
-async function pickQrisChannel() {
-  try {
-    const channels = await api.channels();
-    const list = Array.isArray(channels?.data) ? channels.data : [];
-    const qris = list.find((c) => c.status === 'on' && /qris|qr/i.test(`${c.name || ''} ${c.service || ''} ${c.code || ''}`));
-    return qris?.service || qris?.code || qris?.id || null;
-  } catch {
-    return null;
-  }
-}
-
-/** Buat invoice QRIS untuk order (TTL 15 menit). */
+/** Buat invoice QRIS untuk order (masa berlaku dari respons provider). */
 export async function createOrderInvoice(order) {
   if (!isQrisActive()) return { ok: false, reason: 'Pembayaran QRIS otomatis nonaktif.' };
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (!['draft', 'awaiting_payment'].includes(order.status)) return { ok: false, reason: 'Order ini sudah diproses.' };
-  const channelCode = await pickQrisChannel();
-  if (!channelCode) return { ok: false, reason: 'Channel QRIS otomatis belum tersedia di provider.' };
+  const channel = await pickQrisChannel();
+  if (!channel?.service) return { ok: false, reason: 'Channel QRIS otomatis belum tersedia di provider.' };
+  const min = Number(channel.minimum) || 0;
+  const max = Number(channel.maximum) || 0;
+  if ((min && order.sell_amount < min) || (max && order.sell_amount > max)) {
+    return { ok: false, reason: `Nominal order di luar batas QRIS (${rupiah(min)} – ${rupiah(max)}).` };
+  }
   const invoiceRef = `INV-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
   try {
-    const res = await api.topup({ ref_id: invoiceRef, code: channelCode, amount: order.sell_amount });
+    const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: order.sell_amount });
     const data = res?.data || {};
-    const realRef = data.ref_id || data.invoice || invoiceRef;
-    const expiresAt = new Date(Date.now() + ORDER_PAYMENT_TTL_MINS * 60_000).toISOString();
+    const realRef = data.ref_id || invoiceRef;
+    const expiresAt = data.expired_at || data.expires_at || new Date(Date.now() + ORDER_PAYMENT_TTL_MINS * 60_000).toISOString();
     const updated = updateOrder(order.id, {
       payment_method: 'qris',
       status: 'awaiting_payment',
@@ -136,7 +162,7 @@ export async function createOrderInvoice(order) {
       unique_amount: null,
     });
     const qrImage = await resolveQrImage(data);
-    return { ok: true, order: updated, qrImage, expiresAt };
+    return { ok: true, order: updated, qrImage, expiresAt, paymentLink: data.payment_link || data.payment_url || null, data };
   } catch (err) {
     console.error('[qris] gagal buat invoice order:', err?.code || err?.message);
     return { ok: false, reason: 'Gagal membuat tagihan QRIS. Coba lagi nanti.' };

@@ -203,15 +203,17 @@ export async function handleTopupText(ctx, session, user, text) {
       });
     }
     const topup = result.topup;
+    const totalBill = Number(topup.unique_amount) || Number(topup.amount) || 0;
     const lines = [
       `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
-      `<blockquote>Total bayar: <b>${rupiah(topup.amount)}</b>\nMetode: QRIS\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
-      'Scan QRIS di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.',
+      `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: QRIS (${escapeHtml(topup.channel || 'SekaliPay')})\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
+      result.qrImage ? 'Scan QRIS di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.' : 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran QRIS. Saldo masuk otomatis setelah terverifikasi.',
     ].join('\n');
-    const kb = keyboard([
-      [button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)],
-      [button('🏠 Menu Utama', 'm:main')],
-    ]);
+    const kbRows = [];
+    if (result.paymentLink && !result.qrImage) kbRows.push([{ text: '🔗 Buka Pembayaran QRIS', url: result.paymentLink }]);
+    kbRows.push([button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)]);
+    kbRows.push([button('🏠 Menu Utama', 'm:main')]);
+    const kb = { reply_markup: { inline_keyboard: kbRows } };
     if (result.qrImage) {
       try {
         return await retryNet(() => ctx.replyWithPhoto(result.qrImage, { caption: lines, parse_mode: 'HTML', ...kb }));
