@@ -68,6 +68,7 @@ export const api = {
   items: (query) => request('GET', '/v1/item', { query }),
   item: (id, query) => request('GET', `/v1/item/${encodeURIComponent(id)}`, { query }),
   validate: (body) => request('POST', '/v1/item/validate', { body }),
+  validationServices: (query) => request('GET', '/v1/validation/services', { query }),
 
   lock: (body) => request('POST', '/v1/item/lock', { body }),
   locks: () => request('GET', '/v1/item/lock'),

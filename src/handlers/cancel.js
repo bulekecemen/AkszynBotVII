@@ -1,4 +1,4 @@
-import { getOrder, updateOrder } from '../db/orders.js';
+import { getOrder } from '../db/orders.js';
 import { cancelOrderByUser } from '../services/orders.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
 import { respondText } from '../ui/respond.js';
@@ -15,8 +15,7 @@ export async function handleCancel(ctx, user, session) {
   session.search = null;
   if (flow?.orderId) {
     const order = getOrder(flow.orderId);
-    if (order && order.status === 'draft') updateOrder(order.id, { status: 'cancelled', error: 'Dibatalkan user' });
-    else if (order) await cancelOrderByUser(order.id, user.id);
+    if (order) await cancelOrderByUser(order.id, user.id);
   }
   return respondText(ctx, {
     text: `❌ ${t(langOf(user), 'cancelled')}\nKetik /start untuk membuka menu utama.`,

@@ -409,7 +409,11 @@ export async function syncCatalog({ delta = false } = {}) {
   syncing = (async () => {
     const startedIso = new Date().toISOString();
     const markup = markupSettings();
-    const res = await api.items({ per_page: 'all' });
+    // Delta sync memakai updated_since dari server_time respons sebelumnya (dokumentasi List Items).
+    const query = { per_page: 'all' };
+    const lastServerTime = getSetting('catalog_server_time', '');
+    if (delta && lastServerTime) query.updated_since = lastServerTime;
+    const res = await api.items(query);
     const categories = listCategories(false);
     for (const [index, category] of CATEGORIES.entries()) {
       if (category.key === 'semua') continue;
@@ -443,6 +447,8 @@ export async function syncCatalog({ delta = false } = {}) {
     }
     // Item yang tidak muncul lagi di sync penuh ditandai nonaktif.
     if (!delta) deactivateMissing(syncedIds, startedIso);
+    if (res.server_time) setSetting('catalog_server_time', String(res.server_time));
+    else if (!delta) setSetting('catalog_server_time', new Date().toISOString());
     setSetting('catalog_last_sync', new Date().toISOString());
     setSetting('catalog_last_error', '');
     return { inserted, updated, total: rows.length, categories: categories.length };

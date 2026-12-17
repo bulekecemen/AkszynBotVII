@@ -17,7 +17,7 @@ import { upsertJob, updateJob } from '../db/provider.js';
 import { commitOrderDeposit, releaseOrderDeposit, reserveForOrder, ensureDepositFresh } from './deposit.js';
 import { reserveDeposit } from '../db/deposit.js';
 import { notifyAdmin, notifyUser } from './notify.js';
-import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail } from './resellerApi.js';
+import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail, releaseStockLock } from './resellerApi.js';
 import { sendReceipt, receiptText } from './receipt.js';
 import { validateVoucher, redeemVoucher } from './voucher.js';
 import { payReferralCommission } from './referral.js';
@@ -199,6 +199,7 @@ export async function rejectManualOrder(adminId, orderId, reason = 'Pembayaran t
   if (!['awaiting_payment', 'awaiting_confirmation'].includes(order.status)) return { ok: false, reason: `Status order: ${order.status}` };
   const cancelled = updateOrder(order.id, { status: 'cancelled', error: reason });
   releaseOrderDeposit(order.code);
+  await releaseStockLock(order.flowData?.lock_token);
   await pushOrderStatus(cancelled).catch(() => {});
   logAdmin(adminId, 'order_reject_payment', 'order', order.code, reason);
   const user = getUserById(order.user_id);
@@ -538,6 +539,7 @@ export async function failOrder(orderId, reason = 'Pesanan gagal diproses.') {
   if (!order) return null;
   if (['completed', 'failed', 'refunded_to_balance', 'refunded_manual', 'cancelled', 'expired'].includes(order.status)) return order;
   releaseOrderDeposit(order.code);
+  await releaseStockLock(order.flowData?.lock_token);
   const fresh = updateOrder(order.id, { status: 'failed', profit: 0, error: String(reason), provider_status: order.provider_status || 'failed' });
   const job = getDb().prepare('SELECT id FROM provider_jobs WHERE order_id = ? ORDER BY id DESC LIMIT 1').get(order.code);
   if (job) updateJob(job.id, { status: 'failed', last_error: String(reason) });
@@ -644,6 +646,7 @@ export async function closeOrder(adminId, orderId, note = '') {
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (['completed', 'refunded_to_balance', 'refunded_manual'].includes(order.status)) return { ok: false, reason: 'Order sudah final.' };
   releaseOrderDeposit(order.code);
+  await releaseStockLock(order.flowData?.lock_token);
   updateOrder(order.id, { status: 'cancelled', note: note || order.note });
   logAdmin(adminId, 'order_close', 'order', order.code, note || '');
   return { ok: true, order: getOrder(order.id) };
@@ -658,6 +661,7 @@ export async function cancelOrderByUser(orderId, userId) {
     return { ok: false, reason: 'Order sudah diproses dan tidak bisa dibatalkan.' };
   }
   releaseOrderDeposit(order.code);
+  await releaseStockLock(order.flowData?.lock_token);
   const cancelled = updateOrder(order.id, { status: 'cancelled', unique_amount: null });
   await pushOrderStatus(cancelled).catch(() => {});
   return { ok: true, order: cancelled };
@@ -672,6 +676,7 @@ export async function expireStaleOrders() {
     if (new Date(order.created_at).getTime() > new Date(cutoff).getTime()) continue;
     const expired = updateOrder(order.id, { status: 'expired', unique_amount: null });
     releaseOrderDeposit(order.code);
+    await releaseStockLock(order.flowData?.lock_token);
     await pushOrderStatus(expired).catch(() => {});
     count += 1;
     const user = getUserById(order.user_id);

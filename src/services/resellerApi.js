@@ -81,31 +81,68 @@ export function destinationOf(variant, data) {
   return parts.join(' · ') || '-';
 }
 
-async function purchaseCheck(variant, data) {
+/** Cek purchase_check (GET /v1/item/{id}?quantity=...) sebelum pembeli membayar. */
+export async function purchaseCheck(variant, data) {
   if (isPostpaidVariant(variant)) return null;
   const query = variant.providerMeta?.openDenom
     ? { quantity: 1, provider_qty: Number(data.provider_qty) }
     : { quantity: quantityOf(variant, data) };
   const res = await withRetry(() => api.item(variant.id, query), { label: 'purchase-check' });
   const check = res?.data?.purchase_check;
+  // purchasable null = belum bisa dipastikan, bukan penolakan.
   if (check && check.purchasable === false) {
     throw new ApiError(400, check.code || 'PRODUCT_TEMPORARILY_UNAVAILABLE', check.message || 'Tidak dapat dibeli.');
   }
   return res;
 }
 
+/** Stock lock hanya perlu untuk item auto dengan stok terbatas (bukan manual/h2h/unlimited). */
+export function needsStockLock(variant, stock) {
+  return variant?.orderProcess === 'auto' && stock !== null && stock !== undefined && Number(stock) > 0;
+}
+
+/** Lock stok sebelum pembeli membayar (dokumentasi: maksimal 10 menit / 600 detik). */
+export async function lockStockForOrder({ variant, flowData = {}, stock, lockDuration = 600 }) {
+  if (!needsStockLock(variant, stock)) return { ok: true, lockToken: null, expiresAt: null };
+  const quantity = quantityOf(variant, flowData);
+  const duration = Math.max(60, Math.min(600, Number(lockDuration) || 600));
+  try {
+    const res = await withRetry(() => api.lock({ item_id: variant.id, quantity, lock_duration: duration }), { label: 'lock' });
+    return {
+      ok: true,
+      lockToken: res?.data?.lock_token || null,
+      expiresAt: res?.data?.expires_at || null,
+    };
+  } catch (err) {
+    if (err?.code === 'LOCK_NOT_REQUIRED') return { ok: true, lockToken: null, expiresAt: null };
+    return { ok: false, error: err };
+  }
+}
+
+/** Lepas lock stok secara manual (dipakai saat order dibatalkan/kedaluwarsa). */
+export async function releaseStockLock(token) {
+  if (!token) return;
+  try {
+    await api.unlock(token);
+  } catch {
+    /* lock sudah tidak aktif */
+  }
+}
+
+const LOCK_STALE_CODES = new Set(['LOCK_EXPIRED', 'LOCK_NOT_FOUND', 'LOCK_ALREADY_USED', 'LOCK_RELEASED', 'LOCK_MISMATCH']);
+
 /**
  * Kirim order ke provider SekaliPay (jalur Node). Idempotensi memakai ref_id = kode order,
- * jadi retry tidak membuat transaksi ganda.
+ * jadi retry tidak membuat transaksi ganda. lock_token dari layar konfirmasi dipakai ulang.
  */
 export async function submitOrder({ variant, flowData = {}, refId, stock }) {
   await purchaseCheck(variant, flowData);
 
-  let lockToken = null;
   const quantity = quantityOf(variant, flowData);
-  if (variant.orderProcess === 'auto' && stock !== null && stock !== undefined && stock > 0) {
+  let lockToken = flowData.lock_token || null;
+  if (!lockToken && needsStockLock(variant, stock)) {
     try {
-      const lockRes = await withRetry(() => api.lock({ item_id: variant.id, quantity }), { label: 'lock' });
+      const lockRes = await withRetry(() => api.lock({ item_id: variant.id, quantity, lock_duration: 600 }), { label: 'lock' });
       lockToken = lockRes?.data?.lock_token || null;
     } catch (err) {
       if (err.code !== 'LOCK_NOT_REQUIRED') throw err;
@@ -126,7 +163,29 @@ export async function submitOrder({ variant, flowData = {}, refId, stock }) {
     const res = await withRetry(() => api.trxCreate(body), { label: 'trx-create' });
     return { res, refId };
   } catch (err) {
-    if (lockToken) api.unlock(lockToken).catch(() => {});
+    if (lockToken && LOCK_STALE_CODES.has(String(err?.code || ''))) {
+      // Lock dari layar konfirmasi sudah kedaluwarsa: lock baru lalu kirim ulang sekali.
+      let freshToken = null;
+      try {
+        if (needsStockLock(variant, stock)) {
+          const lockRes = await api.lock({ item_id: variant.id, quantity, lock_duration: 600 });
+          freshToken = lockRes?.data?.lock_token || null;
+        }
+      } catch (lockErr) {
+        if (lockErr?.code !== 'LOCK_NOT_REQUIRED') throw lockErr;
+      }
+      const retryBody = { ...body };
+      if (freshToken) retryBody.lock_token = freshToken;
+      else delete retryBody.lock_token;
+      try {
+        const res = await withRetry(() => api.trxCreate(retryBody), { label: 'trx-create' });
+        return { res, refId };
+      } catch (retryErr) {
+        if (freshToken) releaseStockLock(freshToken);
+        throw retryErr;
+      }
+    }
+    if (lockToken) releaseStockLock(lockToken);
     throw err;
   }
 }

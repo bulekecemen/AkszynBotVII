@@ -19,7 +19,7 @@ import { button, keyboard } from '../keyboards/mainMenu.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { escapeHtml, rupiah } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
-import { friendlyError, isPostpaid } from '../services/resellerApi.js';
+import { friendlyError, isPostpaid, purchaseCheck, lockStockForOrder, releaseStockLock } from '../services/resellerApi.js';
 import { createOrderInvoice, isQrisActive } from '../services/gateway/qris.js';
 import { retryNet } from '../services/netRetry.js';
 import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
@@ -163,6 +163,47 @@ export async function promptConfirm(ctx, session, user) {
     });
   }
   if (!flow.orderId) {
+    // Cek purchase_check tepat sebelum pembeli membayar (purchasable null = belum pasti, tetap lanjut).
+    try {
+      await purchaseCheck(variant, flow.data);
+    } catch (err) {
+      const code = String(err?.code || '');
+      const blockCodes = new Set([
+        'BALANCE_IS_INSUFFICIENT',
+        'PRODUCT_TEMPORARILY_UNAVAILABLE',
+        'ITEM_ID_NOT_VALID',
+        'PROVIDER_QTY_NOT_ALLOWED',
+        'BELOW_MIN_ORDER',
+        'ABOVE_MAX_ORDER',
+        'OUT_OF_STOCK',
+      ]);
+      if (blockCodes.has(code)) {
+        session.flow = null;
+        // Jangan teruskan pesan saldo toko (BALANCE_IS_INSUFFICIENT) apa adanya ke pembeli.
+        const text = code === 'BALANCE_IS_INSUFFICIENT' ? 'Produk sedang tidak tersedia untuk saat ini. Silakan coba lagi nanti.' : friendlyError(err).text;
+        return respondText(ctx, {
+          text: `❌ ${escapeHtml(text)}`,
+          keyboard: keyboard([[button('◀️ Kembali', `svc:${flow.serviceId}`)], [button('🏠 Menu Utama', 'm:main')]]),
+        });
+      }
+    }
+    // Stock lock sebelum pembeli membayar (maks 10 menit) untuk item auto dengan stok terbatas.
+    const lock = await lockStockForOrder({ variant, flowData: flow.data, stock: row.stock, lockDuration: 600 });
+    if (!lock.ok) {
+      session.flow = null;
+      const friendly = friendlyError(lock.error);
+      return respondText(ctx, {
+        text: `❌ ${escapeHtml(friendly.text)}`,
+        keyboard: keyboard([[button('◀️ Kembali', `svc:${flow.serviceId}`)], [button('🏠 Menu Utama', 'm:main')]]),
+      });
+    }
+    if (lock.lockToken) {
+      flow.data.lock_token = lock.lockToken;
+      if (lock.expiresAt) flow.data.lock_expires_at = lock.expiresAt;
+    } else {
+      delete flow.data.lock_token;
+      delete flow.data.lock_expires_at;
+    }
     // Tagihan pascabayar: harga mengikuti total hasil cek tagihan + markup toko.
     let orderService = variant;
     const inquiryTotal = Number(flow.data?.inquiry_total) || 0;
@@ -170,13 +211,19 @@ export async function promptConfirm(ctx, session, user) {
       const m = markupSettings();
       orderService = { ...variant, costAmount: inquiryTotal, sellPrice: Math.max(1, calcSell(inquiryTotal, m.mode, m.value)) };
     }
-    const order = createOrderForFlow({
-      user,
-      service: orderService,
-      flowData: flow.data,
-      chatId: ctx.chat?.id,
-      messageId: ctx.callbackQuery?.message?.message_id || null,
-    });
+    let order;
+    try {
+      order = createOrderForFlow({
+        user,
+        service: orderService,
+        flowData: flow.data,
+        chatId: ctx.chat?.id,
+        messageId: ctx.callbackQuery?.message?.message_id || null,
+      });
+    } catch (err) {
+      await releaseStockLock(lock.lockToken);
+      throw err;
+    }
     flow.orderId = order.id;
   }
   const order = getOrder(flow.orderId);
@@ -222,7 +269,7 @@ export async function startBuy(ctx, user, serviceId) {
   session.admin = null;
   if (session.flow?.orderId) {
     const old = getOrder(session.flow.orderId);
-    if (old && old.status === 'draft') updateOrder(old.id, { status: 'cancelled', error: 'Ditinggalkan user' });
+    if (old && old.status === 'draft') await cancelOrderByUser(old.id, user.id);
   }
   session.flow = { type: 'buy', serviceId: Number(serviceId), steps: stepsFor(variant), i: 0, data: { quantity: 1 }, orderId: null };
   return promptStep(ctx, session);
@@ -413,6 +460,8 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       session.admin = null;
       const data = { ...(old.flowData || {}), quantity: old.flowData?.quantity || old.qty || 1 };
       delete data.voucherCode;
+      delete data.lock_token;
+      delete data.lock_expires_at;
       session.flow = { type: 'buy', serviceId: Number(old.service_id), steps: ['confirm'], i: 0, data, orderId: null };
       return promptConfirm(ctx, session, user);
     }
