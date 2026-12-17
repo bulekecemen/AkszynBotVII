@@ -155,7 +155,7 @@ function notifyLowStoreBalance() {
   import('../services/notify.js')
     .then(({ notifyAdmin }) =>
       notifyAdmin(
-        '⚠️ <b>Saldo SekaliPay toko kurang</b>\n<blockquote>Pembeli ditolak saat cek produk (BALANCE_IS_INSUFFICIENT).\nIsi saldo SekaliPay dulu agar produk bisa dibeli lagi.</blockquote>',
+        '⚠️ <b>Saldo SekaliPay toko kurang</b>\n<blockquote>Cek produk: BALANCE_IS_INSUFFICIENT.\nPembeli tetap diizinkan membayar dulu; pembayaran masuk ke saldo SekaliPay.\nPastikan saldo SekaliPay cukup sebelum pesanan dikirim ke provider.</blockquote>',
       ),
     )
     .catch(() => {});
@@ -180,7 +180,8 @@ export async function promptConfirm(ctx, session, user) {
   if (!flow.orderId) {
     // Cek purchase_check tepat sebelum pembeli membayar (purchasable null = belum pasti, tetap lanjut).
     try {
-      await purchaseCheck(variant, flow.data);
+      const check = await purchaseCheck(variant, flow.data);
+      if (check?.data?.purchase_check?.code === 'BALANCE_IS_INSUFFICIENT') notifyLowStoreBalance();
     } catch (err) {
       const code = String(err?.code || '');
       const blockCodes = new Set([

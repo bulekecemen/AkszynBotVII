@@ -89,8 +89,9 @@ export async function purchaseCheck(variant, data) {
     : { quantity: quantityOf(variant, data) };
   const res = await withRetry(() => api.item(variant.id, query), { label: 'purchase-check' });
   const check = res?.data?.purchase_check;
-  // purchasable null = belum bisa dipastikan, bukan penolakan.
-  if (check && check.purchasable === false) {
+  // Saldo SekaliPay kurang bukan penolakan: pembeli bayar dulu, uangnya masuk ke saldo
+  // SekaliPay toko, lalu trxCreate memotong saldo itu untuk mengirim produk.
+  if (check && check.purchasable === false && check.code !== 'BALANCE_IS_INSUFFICIENT') {
     throw new ApiError(400, check.code || 'PRODUCT_TEMPORARILY_UNAVAILABLE', check.message || 'Tidak dapat dibeli.');
   }
   return res;
