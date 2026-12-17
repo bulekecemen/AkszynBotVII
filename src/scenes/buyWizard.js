@@ -146,6 +146,21 @@ async function promptStep(ctx, session) {
   return promptConfirm(ctx, session, ctx.state.user);
 }
 
+let lowBalanceAlertAt = 0;
+/** Beri tahu admin (maks. sekali per 10 menit) saat saldo SekaliPay toko kurang. */
+function notifyLowStoreBalance() {
+  const now = Date.now();
+  if (now - lowBalanceAlertAt < 10 * 60_000) return;
+  lowBalanceAlertAt = now;
+  import('../services/notify.js')
+    .then(({ notifyAdmin }) =>
+      notifyAdmin(
+        '⚠️ <b>Saldo SekaliPay toko kurang</b>\n<blockquote>Pembeli ditolak saat cek produk (BALANCE_IS_INSUFFICIENT).\nIsi saldo SekaliPay dulu agar produk bisa dibeli lagi.</blockquote>',
+      ),
+    )
+    .catch(() => {});
+}
+
 export async function promptConfirm(ctx, session, user) {
   const flow = session.flow;
   if (!flow) return null;
@@ -181,6 +196,7 @@ export async function promptConfirm(ctx, session, user) {
         session.flow = null;
         // Jangan teruskan pesan saldo toko (BALANCE_IS_INSUFFICIENT) apa adanya ke pembeli.
         const text = code === 'BALANCE_IS_INSUFFICIENT' ? 'Produk sedang tidak tersedia untuk saat ini. Silakan coba lagi nanti.' : friendlyError(err).text;
+        if (code === 'BALANCE_IS_INSUFFICIENT') notifyLowStoreBalance();
         return respondText(ctx, {
           text: `❌ ${escapeHtml(text)}`,
           keyboard: keyboard([[button('◀️ Kembali', `svc:${flow.serviceId}`)], [button('🏠 Menu Utama', 'm:main')]]),
