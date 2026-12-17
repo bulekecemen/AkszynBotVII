@@ -8,7 +8,7 @@ import { userOrders } from '../services/orders.js';
 import { escapeHtml, formatDateShort, formatUptime, rupiah, truncate } from '../ui/format.js';
 import { langOf, menuHeading, t } from '../ui/messages.js';
 import { mainMenuKeyboard } from '../keyboards/mainMenu.js';
-import { respondPhoto, respondRich, respondText } from '../ui/respond.js';
+import { respondRich, respondText } from '../ui/respond.js';
 
 export function memberLines(user, { admin = false } = {}) {
   const orders = userOrders(user.id, 500);
@@ -99,7 +99,7 @@ export function buildMainMenuRich({ user, banner, lang, maintenance, admin = fal
   parts.push([
     '<details open><summary>📊 Tap untuk melihat Info Member</summary>',
     '<table bordered striped>',
-    '<tr><th align="left" valign="middle">Info</th><th align="left" valign="middle">Detail</th></tr>',
+    '<tr><th align="center" valign="middle">Info</th><th align="center" valign="middle">Detail</th></tr>',
     rows,
     '</table>',
     '</details>',
@@ -149,45 +149,8 @@ export async function showMainMenu(ctx) {
   // Hitung ulang kategori dari layanan yang siap (ready dan stok tidak kosong).
   const catCounts = counts();
   const kb = mainMenuKeyboard({ counts: catCounts, admin, lang: session?.userLang || lang, maintenance });
-  // Bila foto menu terpasang, kirim sebagai foto (file_id tidak bisa dipakai di rich message)
-  // dengan caption berisi tabel info member. Tanpa foto, pakai rich message.
-  if (banner.photo) {
-    const sections = [
-      ['text', banner.text ? `📝 ${escapeHtml(banner.text)}` : ''],
-      ['maint', maintenance ? `🚧 <b>${escapeHtml(t(lang, 'maintenance'))}</b>` : ''],
-      ['announce', banner.announcement ? `📢 ${escapeHtml(banner.announcement)}` : ''],
-      ['about', banner.about ? `📄 <b>Tentang ${escapeHtml(banner.storeName)}</b>\n<blockquote>${escapeHtml(banner.about)}</blockquote>` : ''],
-      ['support', banner.supportContact ? `☎️ Bantuan: ${escapeHtml(banner.supportContact)}` : ''],
-    ];
-    const buildCaption = (active, withTable = true) => [
-      menuHeading(banner.storeName, lang),
-      ...sections.filter(([k, v]) => v && active.has(k)).map(([, v]) => `\n${v}`),
-      withTable ? `\n${memberTableBlock(user, { admin })}` : '',
-      `\n${escapeHtml(t(lang, 'chooseCategory'))}`,
-    ].join('');
-    const active = new Set(['text', 'maint', 'announce', 'about', 'support']);
-    let withTable = true;
-    let caption = buildCaption(active, withTable);
-    for (const key of ['about', 'announce', 'support', 'text', 'maint']) {
-      if (caption.length <= 1000) break;
-      active.delete(key);
-      caption = buildCaption(active, withTable);
-    }
-    // Caption foto Telegram maksimal 1024 karakter. Jangan potong HTML di tengah tag.
-    if (caption.length > 1000) {
-      withTable = false;
-      caption = buildCaption(active, withTable);
-    }
-    if (caption.length > 1000) {
-      caption = [menuHeading(banner.storeName, lang), escapeHtml(t(lang, 'chooseCategory'))].join('\n\n');
-    }
-    try {
-      return await respondPhoto(ctx, banner.photo, caption, kb);
-    } catch (err) {
-      console.warn('[menu] gagal kirim foto menu:', err?.description || err?.message || err);
-    }
-  }
-
+  // Menu selalu memakai rich message agar tabel Info Member tampil sebagai tabel asli
+  // Telegram (bukan teks <pre> yang bisa bergeser). Foto banner hanya didukung via URL http(s).
   const richHtml = buildMainMenuRich({ user, banner, lang, maintenance, admin });
 
   const lines = [menuHeading(banner.storeName, lang), ''];
