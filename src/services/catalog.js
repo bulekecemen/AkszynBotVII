@@ -192,6 +192,41 @@ function regionLabelOf(key) {
   return text ? text.replace(/\b\w/g, (ch) => ch.toUpperCase()) : key;
 }
 
+const REGION_SCAN_SKIP = /^(description|desc|note|notes|seller_note|instruction|instructions|terms|content|html|image|icon|thumbnail|url|link|slug|sku|id|product_id|category_id|item_id|variant_id|created_at|updated_at|deleted_at|last_synced_at|price|stock|stock_status|status|order_process|h2h_provider|provider_code|fallback_provider_code|apiCategory|apiCategoryId|is_smm|unit|required_fields|validation)$/i;
+
+function collectRegionText(value, out, depth = 0) {
+  if (value === null || value === undefined) return;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (text && text.length <= 80) out.push(text);
+    return;
+  }
+  if (typeof value !== 'object' || depth > 2) return;
+  for (const [key, item] of Object.entries(value)) {
+    if (REGION_SCAN_SKIP.test(key)) continue;
+    collectRegionText(item, out, depth + 1);
+  }
+}
+
+/** Kumpulkan semua nilai pendek dari variant/produk/meta untuk dideteksi regionnya. */
+export function regionSourceOf({ productName, name, variant, product, meta, apiCategory } = {}) {
+  const parts = [
+    productName, name,
+    variant?.region, variant?.country, variant?.negara,
+    variant?.type, variant?.tipe, variant?.group,
+    variant?.region_name, variant?.country_name, variant?.type_name,
+    product?.region, product?.type, product?.tipe,
+    product?.region_name, product?.country_name, product?.type_name,
+    meta?.region, meta?.type, meta?.tipe,
+    apiCategory?.region, apiCategory?.type,
+  ];
+  collectRegionText(variant, parts);
+  collectRegionText(product, parts);
+  collectRegionText(meta, parts);
+  collectRegionText(apiCategory, parts);
+  return parts.filter(Boolean).join(' ');
+}
+
 export function regionOf(name) {
   const text = String(name || '');
   for (const [key, pattern] of REGION_RULES) if (pattern.test(text)) return key;
@@ -336,15 +371,7 @@ function mapVariant(apiCategory, product, variant, markup) {
       apiCategory: apiCategory?.name || '',
       apiCategoryId: apiCategory?.id ?? null,
       productId: product?.id ?? null,
-      region: regionOf([
-        productName, name,
-        variant.region, variant.country, variant.negara,
-        variant.type, variant.tipe, variant.group,
-        variant.region_name, variant.country_name, variant.type_name,
-        product?.region, product?.type, product?.tipe,
-        meta.region, meta.type, meta.tipe,
-        apiCategory?.region, apiCategory?.type,
-      ].filter(Boolean).join(' ')),
+      region: regionOf(regionSourceOf({ productName, name, variant, product, meta, apiCategory })),
       gameType: gameTypeOf(name),
       smmType: smmTypeOf(`${productName} ${name}`),
       digitalKind: digitalKindOf(base),
