@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS services (
   unit TEXT DEFAULT 'item',
   cost_amount INTEGER DEFAULT 0,
   fallback_cost_amount INTEGER DEFAULT 0,
-  markup_mode TEXT DEFAULT 'flat',
+  markup_mode TEXT DEFAULT 'percent',
   markup_value INTEGER DEFAULT 0,
   sell_amount INTEGER DEFAULT 0,
   min_qty INTEGER DEFAULT 1,

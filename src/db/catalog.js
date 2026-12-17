@@ -129,7 +129,7 @@ export function upsertProviderService(data) {
        WHERE id = ?`,
     ).run(
       data.categoryId ?? null, data.providerCode, data.name, data.productName || '', data.unit || 'item',
-      data.costAmount || 0, data.markupMode || 'flat', data.markupValue || 0, data.sellAmount || 0,
+      data.costAmount || 0, 'percent', data.markupValue || 0, data.sellAmount || 0,
       data.minQty || 1, data.maxQty || 100000, data.stockStatus || 'ready', data.stock ?? null, data.active === false ? 0 : 1,
       meta, now, now, data.id,
     );

@@ -1,6 +1,7 @@
 import { config, getEnvDefault, applyConfigOverrides, clearConfigOverride, clearAllConfigOverrides, isConfigOverridden, maskSecret } from '../config.js';
 import { getDb } from '../db/index.js';
 import { setSetting, deleteSetting } from '../db/settings.js';
+import { saveMarkup, recomputeSellAmounts } from './catalog.js';
 
 const PREFIX = 'env:';
 
@@ -51,8 +52,7 @@ export const ENV_SCHEMA = [
   { env: 'DEPOSIT_MIN_ALERT', key: 'depositMinAlert', section: 'Provider & QRIS', label: 'Alert deposit minimum', type: 'int' },
   { env: 'PROVIDER_TIMEOUT_SECS', key: 'providerTimeoutSecs', section: 'Provider & QRIS', label: 'Timeout provider (detik)', type: 'int' },
   { env: 'MAX_RETRIES', key: 'maxRetries', section: 'Provider & QRIS', label: 'Maksimal retry provider', type: 'int' },
-  { env: 'MARKUP_MODE', key: 'markupMode', section: 'Provider & QRIS', label: 'Mode markup default', type: 'enum', options: ['flat', 'percent'] },
-  { env: 'MARKUP_VALUE', key: 'markupValue', section: 'Provider & QRIS', label: 'Nilai markup default', type: 'number' },
+  { env: 'MARKUP_VALUE', key: 'markupValue', section: 'Provider & QRIS', label: 'Markup harga (%)', type: 'number' },
   { env: 'PAYMENT_AUTO_ENABLED', key: 'paymentAutoEnabled', section: 'Provider & QRIS', label: 'Pembayaran QRIS otomatis (saldo & order)', type: 'bool' },
 
   // Saldo
@@ -204,6 +204,10 @@ export function setEnvValue(envName, raw) {
   if (!parsed.ok) return parsed;
   setSetting(`${PREFIX}${def.env}`, parsed.stored);
   applyConfigOverrides({ [def.key]: parsed.value });
+  if (def.key === 'markupValue') {
+    saveMarkup(parsed.value);
+    recomputeSellAmounts(parsed.value);
+  }
   return { ok: true, def, value: parsed.value };
 }
 
@@ -212,6 +216,11 @@ export function resetEnvValue(envName) {
   if (!def) return { ok: false, reason: 'Pengaturan env tidak dikenal.' };
   deleteSetting(`${PREFIX}${def.env}`);
   clearConfigOverride(def.key);
+  if (def.key === 'markupValue') {
+    deleteSetting('markup_value');
+    deleteSetting('markup_mode');
+    recomputeSellAmounts();
+  }
   return { ok: true, def };
 }
 

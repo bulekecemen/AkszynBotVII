@@ -8,7 +8,7 @@ import { catalogStatus, hiddenSmmItems, markupSettings, recomputeSellAmounts, sa
 import { depositSummary, refreshDeposit } from '../../services/deposit.js';
 import { catalogAdminKeyboard } from '../../keyboards/admin.js';
 import { button, keyboard } from '../../keyboards/mainMenu.js';
-import { isOwnerCtx } from '../../middlewares/adminGuard.js';
+import { isAdminCtx, isOwnerCtx } from '../../middlewares/adminGuard.js';
 import { answerCb, respondText } from '../../ui/respond.js';
 import { escapeHtml, formatDate, rupiah, truncate } from '../../ui/format.js';
 
@@ -19,7 +19,7 @@ function statusText() {
   const info = catalogInfo();
   return [
     '🛒 <b>Katalog & Harga</b>',
-    `<blockquote>Sync terakhir: ${status.syncedAt ? formatDate(status.syncedAt) : '-'}\nLayanan aktif: ${info.active} · nonaktif: ${info.inactive}\nMarkup: ${markup.mode === 'percent' ? `${markup.value}%` : rupiah(markup.value)} (flat/percent)\nDeposit tersedia: ${deposit.available === null ? 'belum ada snapshot' : rupiah(deposit.available)}${deposit.stale ? ' (stale)' : ''}\nFailover provider: ${config.providerFailoverEnabled ? 'AKTIF (fallbackProviderCode)' : 'nonaktif'}\nError terakhir: ${escapeHtml(status.lastError || '-')}</blockquote>`,
+    `<blockquote>Sync terakhir: ${status.syncedAt ? formatDate(status.syncedAt) : '-'}\nLayanan aktif: ${info.active} · nonaktif: ${info.inactive}\nMarkup: ${markup.value}%\nDeposit tersedia: ${deposit.available === null ? 'belum ada snapshot' : rupiah(deposit.available)}${deposit.stale ? ' (stale)' : ''}\nFailover provider: ${config.providerFailoverEnabled ? 'AKTIF (fallbackProviderCode)' : 'nonaktif'}\nError terakhir: ${escapeHtml(status.lastError || '-')}</blockquote>`,
   ].join('\n');
 }
 
@@ -57,7 +57,7 @@ async function showItem(ctx, id) {
   const markup = markupSettings();
   const lines = [
     `📦 <b>Item #${row.id}</b>`,
-    `<blockquote>Nama: ${escapeHtml(row.name)}\nProduk: ${escapeHtml(row.product_name || '-')}\nHarga Jual: ${rupiah(row.sell_amount)}\nModal: ${isOwnerCtx(ctx) ? rupiah(row.cost_amount) : '(khusus owner)'}\nMarkup: ${row.markup_mode} ${row.markup_value}\nStatus: ${row.active ? 'aktif' : 'nonaktif'} · ${escapeHtml(row.stock_status || '-')}\nManual: ${row.manual ? 'ya' : 'tidak'}\nProvider: ${escapeHtml(row.provider_code || '-')}\nFallback: ${escapeHtml(row.fallback_provider_code || '-')}${row.fallback_cost_amount ? ` · modal ${rupiah(row.fallback_cost_amount)}` : ''}\nFailover: ${config.providerFailoverEnabled ? (row.fallback_provider_code ? 'AKTIF untuk item ini' : 'aktif, belum ada kode fallback') : 'nonaktif di .env'}</blockquote>`,
+    `<blockquote>Nama: ${escapeHtml(row.name)}\nProduk: ${escapeHtml(row.product_name || '-')}\nHarga Jual: ${rupiah(row.sell_amount)}\nModal: ${isOwnerCtx(ctx) ? rupiah(row.cost_amount) : '(khusus owner)'}\nMarkup: ${row.markup_mode === 'percent' ? `${row.markup_value}%` : `${row.markup_value} (lama, atur ulang ke %)`}\nStatus: ${row.active ? 'aktif' : 'nonaktif'} · ${escapeHtml(row.stock_status || '-')}\nManual: ${row.manual ? 'ya' : 'tidak'}\nProvider: ${escapeHtml(row.provider_code || '-')}\nFallback: ${escapeHtml(row.fallback_provider_code || '-')}${row.fallback_cost_amount ? ` · modal ${rupiah(row.fallback_cost_amount)}` : ''}\nFailover: ${config.providerFailoverEnabled ? (row.fallback_provider_code ? 'AKTIF untuk item ini' : 'aktif, belum ada kode fallback') : 'nonaktif di .env'}</blockquote>`,
   ];
   const rows = [
     [button(row.active ? '⚪ Nonaktifkan' : '🟢 Aktifkan', `adm:cat:tgl:${row.id}`)],
@@ -112,11 +112,12 @@ export async function handleCatalogAdmin(ctx, session, rest) {
     return respondText(ctx, { text: truncate(lines.join('\n'), 3800), keyboard: catalogAdminKeyboard({ owner }) });
   }
   if (action === 'markup') {
-    if (!owner) return answerCb(ctx, 'Hanya OWNER yang bisa mengubah markup.', true);
+    if (!isAdminCtx(ctx)) return answerCb(ctx, 'Hanya admin yang bisa mengubah markup.', true);
     await answerCb(ctx);
     session.admin = { action: 'cat:markup' };
+    const current = markupSettings();
     return respondText(ctx, {
-      text: '💲 <b>Ubah Markup Harga</b>\nKirim format:\n<code>flat 1000</code> → harga jual = modal + Rp1.000\n<code>percent 10</code> → harga jual = modal + 10% (dibulatkan ke ribuan)\n\nContoh: modal Rp7.000, flat 1.000 → jual Rp8.000.',
+      text: `💲 <b>Ubah Markup Harga (persen)</b>\nMarkup sekarang: <b>${current.value}%</b>\nKirim angka persen, contoh: <code>10</code> atau <code>10%</code>.\nHarga jual = modal + persen, dibulatkan ke ribuan.\n\nContoh: modal Rp7.000, markup 10% → jual Rp8.000.`,
       keyboard: keyboard([[button('❌ Batal', 'adm:cat')]]),
     });
   }
@@ -185,17 +186,24 @@ export async function handleCatalogAdmin(ctx, session, rest) {
 export async function handleCatalogAdminText(ctx, session, admin, text) {
   const owner = isOwnerCtx(ctx);
   if (admin.action === 'cat:markup') {
-    const match = String(text).trim().match(/^(flat|percent)\s+([\d.,]+)$/i);
-    if (!match) return ctx.reply('Format salah. Contoh: <code>flat 1000</code> atau <code>percent 10</code>.', { parse_mode: 'HTML' });
-    const mode = match[1].toLowerCase();
-    const value = Number(match[2].replace(/\./g, '').replace(',', '.'));
+    if (!isAdminCtx(ctx)) {
+      session.admin = null;
+      return ctx.reply('Hanya admin yang bisa mengubah markup.');
+    }
+    const raw = String(text).trim();
+    const match = raw.match(/^(?:percent\s+)?([\d.,]+)\s*%?$/i);
+    if (!match) {
+      return ctx.reply('Format salah. Kirim angka persen, contoh: <code>10</code> atau <code>10%</code>.', { parse_mode: 'HTML' });
+    }
+    const numberText = match[1].includes(',') ? match[1].replace(/\./g, '').replace(',', '.') : match[1];
+    const value = Number(numberText);
     if (!Number.isFinite(value) || value < 0) return ctx.reply('Nilai markup tidak valid.');
     session.admin = null;
-    saveMarkup(mode, value);
-    const changed = recomputeSellAmounts(mode, value);
-    logAdmin(ctx.from.id, 'markup_change', 'settings', 'markup', `${mode} ${value}`);
+    saveMarkup(value);
+    const changed = recomputeSellAmounts(value);
+    logAdmin(ctx.from.id, 'markup_change', 'settings', 'markup', `percent ${value}`);
     return respondText(ctx, {
-      text: `✅ Markup disimpan: <b>${mode} ${value}</b>\n<blockquote>${changed} layanan dihitung ulang harga jualnya.</blockquote>`,
+      text: `✅ Markup disimpan: <b>${value}%</b>\n<blockquote>${changed} layanan dihitung ulang harga jualnya.</blockquote>`,
       keyboard: catalogAdminKeyboard({ owner }),
     });
   }

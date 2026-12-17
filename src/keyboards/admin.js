@@ -19,9 +19,8 @@ export function catalogAdminKeyboard({ owner = false } = {}) {
     [button('🔄 Sync Katalog', 'adm:cat:sync'), button('🧪 Tes API', 'adm:cat:test')],
     [button('⛔ Stok Habis', 'adm:cat:out'), button('📄 Daftar Item', 'adm:cat:list:1')],
   ];
-  if (owner) {
-    rows.push([button('💲 Markup Harga', 'adm:cat:markup'), button('➕ Tambah Manual', 'adm:cat:add')]);
-  }
+  rows.push([button('💲 Markup Harga (%)', 'adm:cat:markup')]);
+  if (owner) rows.push([button('➕ Tambah Manual', 'adm:cat:add')]);
   rows.push([button('◀️ Kembali', 'adm:home'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);
 }

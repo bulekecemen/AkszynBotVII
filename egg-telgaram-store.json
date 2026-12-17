@@ -149,18 +149,8 @@
       "field_type": "text"
     },
     {
-      "name": "Mode Markup",
-      "description": "flat = tambah nominal Rupiah; percent = tambah persen.",
-      "env_variable": "MARKUP_MODE",
-      "default_value": "flat",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string|in:flat,percent",
-      "field_type": "text"
-    },
-    {
-      "name": "Nilai Markup",
-      "description": "Nilai markup sesuai mode (Rp atau %). 0 berarti sama dengan harga API.",
+      "name": "Markup Harga (%)",
+      "description": "Persentase markup harga jual dari modal. 0 berarti sama dengan harga API. Bisa juga diubah dari panel admin.",
       "env_variable": "MARKUP_VALUE",
       "default_value": "0",
       "user_viewable": true,

@@ -30,25 +30,26 @@ export const CATEGORIES = [
 export const CATEGORY_MAP = new Map(CATEGORIES.map((c) => [c.key, c]));
 
 /* ------------------------------------------------------------------ */
-/* Markup (flat/percent)                                               */
+/* Markup persen                                                      */
 /* ------------------------------------------------------------------ */
 
 export function markupSettings() {
-  const mode = getSetting('markup_mode', config.markupMode) === 'percent' ? 'percent' : 'flat';
-  return { mode, value: getNumber('markup_value', config.markupValue) };
+  const mode = getSetting('markup_mode', 'percent');
+  const value = getNumber('markup_value', config.markupValue);
+  // Markup selalu persen. Nilai flat lama tidak dipakai agar harga tidak melonjak.
+  if (mode !== 'percent') return { mode: 'percent', value: 0 };
+  return { mode: 'percent', value };
 }
 
-export function calcSell(cost, mode = markupSettings().mode, value = markupSettings().value) {
+export function calcSell(cost, _mode, value = markupSettings().value) {
   const base = Number(cost) || 0;
-  if (mode === 'percent') {
-    if (!value) return Math.round(base);
-    return Math.round((base * (1 + value / 100)) / 1000) * 1000;
-  }
-  return Math.round(base + (Number(value) || 0));
+  const percent = Math.max(0, Number(value) || 0);
+  if (!percent) return Math.round(base);
+  return Math.round((base * (1 + percent / 100)) / 1000) * 1000;
 }
 
-export function saveMarkup(mode, value) {
-  setSetting('markup_mode', mode === 'percent' ? 'percent' : 'flat');
+export function saveMarkup(value) {
+  setSetting('markup_mode', 'percent');
   setSetting('markup_value', Math.max(0, Number(value) || 0));
   return markupSettings();
 }
@@ -471,7 +472,8 @@ export function startCatalogSync(onSync) {
   });
 }
 
-export function recomputeSellAmounts(mode = markupSettings().mode, value = markupSettings().value) {
+export function recomputeSellAmounts(value = markupSettings().value) {
+  const mode = 'percent';
   const rows = allServiceRows();
   let changed = 0;
   for (const row of rows) {

@@ -86,8 +86,8 @@ const envDefaults = {
   providerTimeoutSecs: Math.max(3, int(process.env.PROVIDER_TIMEOUT_SECS, 15)),
   maxRetries: Math.max(0, int(process.env.MAX_RETRIES, 5)),
 
-  // Markup default (bisa diubah dari panel admin)
-  markupMode: str(process.env.MARKUP_MODE, 'flat') === 'percent' ? 'percent' : 'flat',
+  // Markup default dalam persen (bisa diubah dari panel admin)
+  markupMode: 'percent',
   markupValue: Math.max(0, num(process.env.MARKUP_VALUE, 0)),
 
   // Saldo user

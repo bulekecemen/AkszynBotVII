@@ -48,7 +48,7 @@ dipertahankan dan dipindahkan ke struktur baru.
 │   │   ├── users.js  balance.js  catalog.js  orders.js  deposit.js  provider.js  settings.js  adminLog.js
 │   ├── services/
 │   │   ├── resellerApi.js       # retry exponential backoff + timeout + idempotency key
-│   │   ├── catalog.js           # sync katalog -> SQLite, markup flat/percent, filter & pencarian
+│   │   ├── catalog.js           # sync katalog -> SQLite, markup persen, filter & pencarian
 │   │   ├── orders.js            # checkout, bayar saldo, transfer manual, proses provider, complete/fail/refund/retry, refund_balance
 │   │   ├── deposit.js           # snapshot deposit, hold/commit/release modal, alert DEPOSIT_MIN_ALERT
 │   │   ├── topup.js             # isi saldo manual (nominal unik, TTL, konfirmasi admin, bonus)
@@ -109,10 +109,11 @@ mengetik manual: `/addsaldo <userId|username> <nominal> [catatan]`.
 
 - SekaliPay adalah **sumber barang** dengan deposit modal milik owner. Harga modal
   (`cost_amount`) **tidak pernah** ditampilkan ke user maupun dikirim ke LLM.
-- Tiap layanan menyimpan `provider_code`, `cost_amount`, `markup_mode` (`flat|percent`),
-  `markup_value`, dan `sell_amount`:
-  - `flat` → `cost_amount + markup_value` (contoh modal Rp7.000 + Rp1.000 = jual Rp8.000)
+- Tiap layanan menyimpan `provider_code`, `cost_amount`, `markup_mode` (`percent`),
+  `markup_value` (persen), dan `sell_amount`:
   - `percent` → `cost_amount × (1 + markup_value/100)`, dibulatkan ke kelipatan ribuan
+    (contoh modal Rp7.000, markup 10% → jual Rp8.000). Markup diatur admin dari menu
+    Katalog & Harga atau pengaturan `.env` (`MARKUP_VALUE`).
 - `orders` menyimpan `sell_amount`, `cost_amount`, dan `profit = sell_amount − cost_amount`.
   **Profit dihitung hanya saat order `completed`.**
 - **HOLD modal**: saat order dikirim, `cost_amount` direservasi (`deposit_holds` status
@@ -198,7 +199,7 @@ Dashboard: `🛒 Katalog & Harga`, `👥 Pengguna & Saldo`, `🎨 Tampilan Toko`
 punya `◀️ Kembali`; tiap layar diawali ringkasan blockquote).
 
 - **Katalog & Harga**: Sync Katalog, Tes API, Stok Habis, Daftar Item (aktif/nonaktif),
-  Markup (flat/percent), Tambah/Hapus katalog manual. Info sync terakhir & jumlah aktif/nonaktif.
+  Markup harga dalam persen, Tambah/Hapus katalog manual. Info sync terakhir & jumlah aktif/nonaktif.
 - **Pengguna & Saldo**: Cari user, Tambah/Kurangi saldo (visual + `/addsaldo`), Mutasi,
   Daftar user, Antrean isi saldo manual (konfirmasi/tolak + lihat bukti), Antrean order gagal
   (mutasi saldo / retry / tutup / detail), Broadcast (target semua / aktif 30 hari / pemilik
