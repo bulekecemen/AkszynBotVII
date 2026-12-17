@@ -11,7 +11,7 @@ const TOGGLES = [
   { env: 'VOUCHER_ENABLED', label: '🎟️ Voucher diskon' },
   { env: 'REFERRAL_ENABLED', label: '🤝 Program referral' },
   { env: 'REVIEW_ENABLED', label: '⭐ Rating & testimoni' },
-  { env: 'PAYMENT_AUTO_ENABLED', label: '📱 Isi saldo QRIS otomatis' },
+  { env: 'PAYMENT_AUTO_ENABLED', label: '📱 Pembayaran QRIS otomatis (saldo & order)' },
   { env: 'SPIN_ENABLED', label: '🎁 Spin hadiah harian' },
 ];
 

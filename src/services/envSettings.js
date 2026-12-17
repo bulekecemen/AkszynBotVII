@@ -53,7 +53,7 @@ export const ENV_SCHEMA = [
   { env: 'MAX_RETRIES', key: 'maxRetries', section: 'Provider & QRIS', label: 'Maksimal retry provider', type: 'int' },
   { env: 'MARKUP_MODE', key: 'markupMode', section: 'Provider & QRIS', label: 'Mode markup default', type: 'enum', options: ['flat', 'percent'] },
   { env: 'MARKUP_VALUE', key: 'markupValue', section: 'Provider & QRIS', label: 'Nilai markup default', type: 'number' },
-  { env: 'PAYMENT_AUTO_ENABLED', key: 'paymentAutoEnabled', section: 'Provider & QRIS', label: 'Isi saldo QRIS otomatis', type: 'bool' },
+  { env: 'PAYMENT_AUTO_ENABLED', key: 'paymentAutoEnabled', section: 'Provider & QRIS', label: 'Pembayaran QRIS otomatis (saldo & order)', type: 'bool' },
   { env: 'QRIS_PROVIDER', key: 'qrisProvider', section: 'Provider & QRIS', label: 'Provider QRIS' },
   { env: 'QRIS_API_KEY', key: 'qrisApiKey', section: 'Provider & QRIS', label: 'API key QRIS', secret: true },
 
