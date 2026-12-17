@@ -37,7 +37,8 @@ export function rowToVariant(row) {
   const meta = safeJson(row.meta, {});
   const categoryKey = row.category_key || meta.categoryKey || 'aplikasi';
   const categoryName = row.category_name || meta.apiCategory || '';
-  const stock = row.stock === null || row.stock === undefined ? null : Number(row.stock);
+  const rawStockNumber = typeof row.stock === 'string' && row.stock.trim() === '' ? NaN : Number(row.stock);
+  const stock = row.stock === null || row.stock === undefined || !Number.isFinite(rawStockNumber) ? null : rawStockNumber;
   const unavailableStatus = isUnavailableStatus(row.stock_status);
   const stockEmpty = isStockEmpty(row.stock);
   const listed =

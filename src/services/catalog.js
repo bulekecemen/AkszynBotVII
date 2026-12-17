@@ -242,7 +242,9 @@ function mapVariant(apiCategory, product, variant, markup) {
   const rawStatus = variant.status === undefined ? null : variant.status;
   const rawStock = variant.stock === undefined ? null : variant.stock;
   const status = rawStatus === null ? null : String(rawStatus).trim().toLowerCase();
-  const stock = rawStock === null ? null : Number(rawStock);
+  // Stok tidak dilaporkan (null, kosong, atau bukan angka seperti "-") berarti tanpa batas stok.
+  const stockNumber = typeof rawStock === 'string' && rawStock.trim() === '' ? NaN : Number(rawStock);
+  const stock = rawStock === null || !Number.isFinite(stockNumber) ? null : stockNumber;
   const statusOff = UNAVAILABLE_STATUS.test(status || '');
   const stockEmpty = stock !== null && stock <= 0;
   const listed = !(statusOff || stockEmpty);
