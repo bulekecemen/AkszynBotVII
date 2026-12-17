@@ -92,7 +92,6 @@ function detectCategory(apiCategoryName, variant) {
 
 const REGION_RULES = [
   ['indonesia', /indonesia|\bindo\b|\(id\)|\[id\]|🇮🇩/i],
-  ['membership', /membership|\bpass\b/i],
   ['brazil', /brazil|brasil|\(br\)|\[br\]|🇧🇷/i],
   ['filipina', /filipina|philippines|\(ph\)|\[ph\]|🇵🇭/i],
   ['global', /global|\bworldwide\b|internasional|international/i],
@@ -135,6 +134,8 @@ const REGION_RULES = [
   ['italy', /italy|italia|\(it\)|\[it\]|🇮🇹/i],
   ['poland', /poland|polandia|\(pl\)|\[pl\]|🇵🇱/i],
   ['ukraine', /ukraine|ukraina|\(ua\)|\[ua\]|🇺🇦/i],
+  // Membership dicek terakhir agar "Weekly Diamond Pass (brazil)" tetap ikut region Brazil.
+  ['membership', /membership|\bpass\b/i],
 ];
 
 const REGION_LABELS = {
@@ -337,7 +338,11 @@ function mapVariant(apiCategory, product, variant, markup) {
       region: regionOf([
         productName, name,
         variant.region, variant.country, variant.negara,
-        product?.region, meta.region, apiCategory?.region,
+        variant.type, variant.tipe, variant.group,
+        variant.region_name, variant.country_name, variant.type_name,
+        product?.region, product?.type, product?.tipe,
+        meta.region, meta.type, meta.tipe,
+        apiCategory?.region, apiCategory?.type,
       ].filter(Boolean).join(' ')),
       gameType: gameTypeOf(name),
       smmType: smmTypeOf(`${productName} ${name}`),
