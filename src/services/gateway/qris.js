@@ -98,7 +98,7 @@ function verifySignature(rawBody, signature, payload) {
     const expected = crypto.createHash('sha256').update(raw).digest('hex');
     if (sameHex(expected, signature)) return true;
   }
-  // Callback QRIS generik: HMAC-SHA256(raw body, QRIS_API_KEY).
+  // Callback QRIS generik: HMAC-SHA256(raw body, API key SekaliPay).
   const apiKey = qrisApiKeyValue();
   if (!apiKey) return false;
   const expected = crypto.createHmac('sha256', apiKey).update(rawBody).digest('hex');

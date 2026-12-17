@@ -38,7 +38,7 @@ function featureText() {
   lines.push(
     `💸 Komisi referral: <b>${config.referralCommissionPercent}%</b>`,
     `📢 Channel testimoni: <code>${escapeHtml(channelText())}</code>`,
-    `📱 Provider QRIS: <code>${escapeHtml(qrisProviderName() || 'belum diatur')}</code> · API key: ${qrisApiKeyValue() ? 'terisi' : 'belum diisi'}`,
+    `📱 QRIS otomatis: <code>${escapeHtml(qrisProviderName())}</code> · API key SekaliPay: ${qrisApiKeyValue() ? 'terisi' : 'belum diisi'}`,
     '',
     'Diskon tier member, poin, riwayat order, struk PDF, dan tombol Beli Lagi selalu aktif.',
   );
@@ -57,7 +57,7 @@ function featureKeyboard() {
   rows.push([
     button(truncate(`📢 Channel testimoni: ${channelText()}`, 40), 'adm:feat:edit:REVIEW_CHANNEL_ID'),
   ]);
-  rows.push([button('🎟️ Kelola Voucher', 'adm:vcr:list'), button('🔌 Provider & Key QRIS', 'adm:env:sec:provider-qris:1')]);
+  rows.push([    button('🎟️ Kelola Voucher', 'adm:vcr:list'), button('🔑 API Key SekaliPay', 'adm:env:sec:provider-qris:1')]);
   rows.push([button('⚙️ Semua Pengaturan .env', 'adm:env'), button('◀️ Panel Admin', 'adm:home')]);
   return keyboard(rows);
 }

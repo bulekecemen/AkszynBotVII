@@ -1,4 +1,4 @@
-import { config, maskSecret, isAutoTopupEnabled } from '../../config.js';
+import { config, maskSecret, isAutoTopupEnabled, qrisProviderName } from '../../config.js';
 import { logAdmin } from '../../db/adminLog.js';
 import { getSetting, setSetting } from '../../db/settings.js';
 import { depositSummary, refreshDeposit } from '../../services/deposit.js';
@@ -16,7 +16,7 @@ function connText() {
   const set = storeSettings();
   return [
     '🔌 <b>Koneksi API</b>',
-    `<blockquote>Mode: ${config.webhookUrl ? 'Webhook' : 'Long Polling'}\nDRY_RUN: ${config.dryRun ? 'AKTIF (order tidak dikirim ke provider)' : 'nonaktif'}\nAPI key SekaliPay: ${maskSecret(config.sekalipayApiKey)} (dari .env/panel)\nSecret webhook SekaliPay: ${maskSecret(config.sekalipayWebhookSecret)} (dari .env/panel)\nAPI merchant: ${maskSecret(config.merchantApiKey)} · secret merchant: ${maskSecret(config.merchantSecretKey)}\nURL publik: ${escapeHtml(set.publicUrlOverride || config.publicUrl || '-')}\nWebhook bot: ${escapeHtml(config.webhookUrl || '-')}\nDeposit tersedia: ${deposit.available === null ? 'belum ada snapshot' : rupiah(deposit.available)}${deposit.at ? ` (${formatDate(deposit.at)})` : ''}\nRust worker: ${config.useRustWorker ? `aktif (${worker.alive ? 'heartbeat hidup' : 'heartbeat mati'})` : 'nonaktif (Node langsung)'}\nIsi saldo otomatis: ${isAutoTopupEnabled() ? `aktif (${config.qrisProvider})` : 'nonaktif'}</blockquote>`,
+    `<blockquote>Mode: ${config.webhookUrl ? 'Webhook' : 'Long Polling'}\nDRY_RUN: ${config.dryRun ? 'AKTIF (order tidak dikirim ke provider)' : 'nonaktif'}\nAPI key SekaliPay: ${maskSecret(config.sekalipayApiKey)} (dari .env/panel)\nSecret webhook SekaliPay: ${maskSecret(config.sekalipayWebhookSecret)} (dari .env/panel)\nAPI merchant: ${maskSecret(config.merchantApiKey)} · secret merchant: ${maskSecret(config.merchantSecretKey)}\nURL publik: ${escapeHtml(set.publicUrlOverride || config.publicUrl || '-')}\nWebhook bot: ${escapeHtml(config.webhookUrl || '-')}\nDeposit tersedia: ${deposit.available === null ? 'belum ada snapshot' : rupiah(deposit.available)}${deposit.at ? ` (${formatDate(deposit.at)})` : ''}\nRust worker: ${config.useRustWorker ? `aktif (${worker.alive ? 'heartbeat hidup' : 'heartbeat mati'})` : 'nonaktif (Node langsung)'}\nIsi saldo otomatis: ${isAutoTopupEnabled() ? `aktif (${qrisProviderName()})` : 'nonaktif'}</blockquote>`,
     '🔐 <b>Backup SQLite</b>',
     `<blockquote>${escapeHtml(backupInfoText())}\nBackup terakhir: ${escapeHtml(backupSummary().lastText)}</blockquote>`,
     '<i>API key dan secret bisa diatur di .env atau Panel → Pengaturan .env (disimpan di database), dan tidak pernah ditampilkan penuh.</i>',

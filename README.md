@@ -144,8 +144,9 @@ mengetik manual: `/addsaldo <userId|username> <nominal> [catatan]`.
   `❌ Batal` → status `waiting_manual` → admin `✅ Konfirmasi Masuk` / `❌ Tolak` → saldo
   bertambah hanya setelah konfirmasi admin. Kedaluwarsa setelah `TOPUP_TTL_HOURS`.
 - **Isi saldo otomatis** (opsional): hanya aktif bila `PAYMENT_AUTO_ENABLED=true` dan
-  `QRIS_PROVIDER` + `QRIS_API_KEY` terisi; selain itu tombol disembunyikan. Callback
-  `POST /payment/qris/callback` wajib signature HMAC-SHA256 valid (`X-Signature`).
+  `SEKALIPAY_API_KEY` terisi (QRIS memakai API key SekaliPay yang sama, tanpa key tambahan);
+  selain itu tombol disembunyikan. Callback `POST /payment/qris/callback` wajib signature
+  HMAC-SHA256 valid (`X-Signature`).
 - **Order gagal** dari provider: admin melihat `💼 Mutasi ke Saldo`, `🔁 Coba Ulang`,
   `❌ Tutup Order`, dan di detail order juga `↩️ Refund Manual`.
   - Mutasi ke saldo: `users.balance += sell_amount`, tipe `refund_balance`, status
@@ -425,8 +426,9 @@ mengubah alur inti.
 
 ### Isi saldo otomatis QRIS (opsional)
 
-`PAYMENT_AUTO_ENABLED=true`, `QRIS_PROVIDER` (mis. `sekalipay`), `QRIS_API_KEY` (juga untuk
-signature callback). Bila kosong, tombol `⚡ Isi Saldo Otomatis` tidak tampil.
+`PAYMENT_AUTO_ENABLED=true` dan `SEKALIPAY_API_KEY` terisi. QRIS otomatis memakai API key
+SekaliPay yang sama, jadi tidak perlu `QRIS_PROVIDER` atau `QRIS_API_KEY` lagi. Bila
+`PAYMENT_AUTO_ENABLED` mati atau API key kosong, tombol `⚡ Isi Saldo Otomatis` tidak tampil.
 
 ### Rust worker opsional (`USE_RUST_WORKER=false` default)
 

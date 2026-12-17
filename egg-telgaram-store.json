@@ -450,32 +450,12 @@
     },
     {
       "name": "Isi Saldo Otomatis QRIS",
-      "description": "true = aktifkan top up QRIS otomatis (butuh QRIS_PROVIDER dan QRIS_API_KEY).",
+      "description": "true = aktifkan top up QRIS otomatis (memakai SEKALIPAY_API_KEY yang sama).",
       "env_variable": "PAYMENT_AUTO_ENABLED",
       "default_value": "false",
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string|in:true,false",
-      "field_type": "text"
-    },
-    {
-      "name": "Provider QRIS",
-      "description": "Contoh: sekalipay. Kosongkan untuk menonaktifkan QRIS otomatis.",
-      "env_variable": "QRIS_PROVIDER",
-      "default_value": "",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string",
-      "field_type": "text"
-    },
-    {
-      "name": "API Key QRIS",
-      "description": "API key QRIS; juga dipakai verifikasi signature callback.",
-      "env_variable": "QRIS_API_KEY",
-      "default_value": "",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string",
       "field_type": "text"
     },
     {

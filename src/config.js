@@ -95,10 +95,8 @@ const envDefaults = {
   topupMax: Math.max(1, int(process.env.TOPUP_MAX, 5_000_000)),
   topupTtlHours: Math.max(1, int(process.env.TOPUP_TTL_HOURS, 24)),
 
-  // Top-up saldo otomatis (opsional)
+  // Top-up saldo otomatis QRIS (opsional; memakai API key SekaliPay yang sama)
   paymentAutoEnabled: bool(process.env.PAYMENT_AUTO_ENABLED, false),
-  qrisProvider: str(process.env.QRIS_PROVIDER),
-  qrisApiKey: str(process.env.QRIS_API_KEY),
 
   // Fitur opsional (default mati)
   referralEnabled: bool(process.env.REFERRAL_ENABLED, false),
@@ -220,11 +218,11 @@ export function isAdminOrOperator(id) {
 }
 
 export function qrisProviderName() {
-  return config.qrisProvider || (config.sekalipayApiKey ? 'sekalipay' : '');
+  return 'sekalipay';
 }
 
 export function qrisApiKeyValue() {
-  return config.qrisApiKey || config.sekalipayApiKey || '';
+  return config.sekalipayApiKey || '';
 }
 
 export function isAutoTopupEnabled() {
