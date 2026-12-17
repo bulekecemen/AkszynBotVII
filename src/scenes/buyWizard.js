@@ -27,21 +27,37 @@ import { formatDate } from '../ui/format.js';
 import { api } from '../api/client.js';
 import { tierDiscountFor } from '../services/membership.js';
 
+const ZONE_GAME_HINTS = /mobile\s*legends|\bmlbb\b|magic\s*chess|wild\s*rift|league\s*of\s*legends|arena\s*of\s*valor|honor\s*of\s*kings/i;
+const ZONE_FIELD_KEY = /^(zone|zone_id|zoneid|server|server_id|serverid)$/i;
+
+/** Game yang memakai User ID + Server ID (Mobile Legends, dll), atau varian dengan field server/zone. */
+export function needsZoneId(variant) {
+  if (!variant) return false;
+  if (variant.validation?.requiresZoneId) return true;
+  const fields = [...(variant.requiredFields || []), ...(variant.validation?.fields || [])];
+  if (fields.some((f) => f && f.required !== false && ZONE_FIELD_KEY.test(String(f.key || '')))) return true;
+  return ZONE_GAME_HINTS.test(`${variant.productName || ''} ${variant.name || ''}`);
+}
+
 export function stepsFor(variant) {
   if (isPostpaid(variant)) return ['tagihan_target', 'confirm'];
-  if (variant.providerMeta?.openDenom) return ['target', 'provider_qty', 'confirm'];
   if (variant.orderProcess === 'smm') return ['smm_target', 'confirm'];
   const steps = [];
   if (['auto', 'manual'].includes(variant.orderProcess)) steps.push('quantity');
-  // Game/akun dengan validasi butuh User ID (customer_id) sebelum Server ID.
+  const zoneRequired = needsZoneId(variant);
+  const openDenom = Boolean(variant.providerMeta?.openDenom);
   const noteRequired = (variant.requiredFields || []).some((f) => f.key === 'note' && f.required);
-  const hasValidation = Boolean(variant.validation?.available || variant.validation?.requiresZoneId);
-  if (hasValidation && !variant.providerMeta?.openDenom && variant.orderProcess !== 'smm' && variant.orderProcess !== 'manual' && !noteRequired && !['h2h', 'vip'].includes(variant.orderProcess)) {
-    steps.push('target');
-  }
-  if (variant.validation?.requiresZoneId) steps.push('zone');
+  const hasValidation = Boolean(variant.validation?.available || zoneRequired);
+  // Game/akun dengan validasi atau ID+server: minta User ID dulu, lalu Server ID.
+  const needTarget =
+    zoneRequired ||
+    openDenom ||
+    (hasValidation && variant.orderProcess !== 'manual' && !noteRequired && !['h2h', 'vip'].includes(variant.orderProcess));
+  if (needTarget) steps.push('target');
+  if (zoneRequired) steps.push('zone');
+  if (openDenom) steps.push('provider_qty');
   if (variant.orderProcess === 'manual') steps.push('note_optional');
-  else if (['h2h', 'smm', 'vip'].includes(variant.orderProcess) || (variant.requiredFields || []).some((f) => f.key === 'note' && f.required)) {
+  else if (['h2h', 'vip'].includes(variant.orderProcess) || noteRequired) {
     steps.push('note');
   }
   steps.push('confirm');
@@ -83,13 +99,15 @@ async function promptStep(ctx, session) {
       keyboard([[button('1️⃣ Beli 1', 'b:qty:1')], [button('❌ Batal', 'b:cancel')]]),
     );
   }
+  const zoneRequired = needsZoneId(variant);
   if (step === 'zone') {
-    const label = fieldLabel(variant, 'zone_id', 'Server ID / Zone ID');
-    return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b> akun tujuan.`, cancelKb());
+    const label = fieldLabel(variant, 'zone_id', fieldLabel(variant, 'server_id', 'Server ID'));
+    return ask(ctx, `${head}\nSekarang masukkan <b>${escapeHtml(label)}</b> akun tujuan.`, cancelKb());
   }
-  if (step === 'target' && (variant.validation?.requiresZoneId || variant.categoryKey === 'game')) {
-    const label = fieldLabel(variant, 'customer_id', 'User ID akun');
-    return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b> akun tujuan.`, cancelKb());
+  if (step === 'target' && (zoneRequired || variant.categoryKey === 'game')) {
+    const label = fieldLabel(variant, 'customer_id', fieldLabel(variant, 'user_id', 'User ID'));
+    const next = zoneRequired ? '\nSetelah itu Anda akan diminta Server ID.' : '';
+    return ask(ctx, `${head}\nMasukkan <b>${escapeHtml(label)}</b> akun tujuan terlebih dahulu.${next}`, cancelKb());
   }
   if (step === 'note') {
     const label = fieldLabel(variant, 'note', 'Nomor Tujuan / User ID');
@@ -211,10 +229,11 @@ export async function startBuy(ctx, user, serviceId) {
 }
 
 async function verifyAccountLookup(ctx, variant, data, step) {
-  if (!(variant.validation?.available || variant.validation?.requiresZoneId)) return true;
+  const zoneRequired = needsZoneId(variant);
+  if (!(variant.validation?.available || zoneRequired)) return true;
   const customerId = data.target || data.note;
   if (!customerId) return true;
-  if (variant.validation?.requiresZoneId && !data.zone_id) return true;
+  if (zoneRequired && !data.zone_id) return true;
   try {
     const res = await api.validate({
       item_id: variant.id,

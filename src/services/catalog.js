@@ -241,6 +241,9 @@ export function regionOf(name) {
   return null;
 }
 
+const ZONE_GAME_HINTS = /mobile\s*legends|\bmlbb\b|magic\s*chess|wild\s*rift|league\s*of\s*legends|arena\s*of\s*valor|honor\s*of\s*kings/i;
+const ZONE_FIELD_KEY = /^(zone|zone_id|zoneid|server|server_id|serverid)$/i;
+
 function gameTypeOf(name) {
   if (/membership|pass\b|weekly|monthly/i.test(name)) return 'membership';
   if (/diamond|diamonds|uc\b|point|coin|gem|token/i.test(name)) return 'diamond';
@@ -325,6 +328,10 @@ function mapVariant(apiCategory, product, variant, markup) {
   const costAmount = Math.trunc(Number(variant.price) || 0);
   const productName = sanitizeText(product?.name || '');
   const name = sanitizeText(variant.name || '');
+  const requiresZoneId =
+    Boolean(variant.validation?.requires_zone_id) ||
+    requiredFields.some((field) => field && field.required !== false && ZONE_FIELD_KEY.test(String(field.key || ''))) ||
+    ZONE_GAME_HINTS.test(`${productName} ${name}`);
   const base = {
     productName,
     name,
@@ -364,7 +371,7 @@ function mapVariant(apiCategory, product, variant, markup) {
       requiredFields,
       validation: {
         available: Boolean(variant.validation?.available),
-        requiresZoneId: Boolean(variant.validation?.requires_zone_id) || requiresField('zone_id'),
+        requiresZoneId,
         fields: Array.isArray(variant.validation?.fields) ? variant.validation.fields : [],
       },
       description: variant.description ? sanitizeText(variant.description) : null,
