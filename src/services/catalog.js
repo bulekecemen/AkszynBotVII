@@ -91,39 +91,50 @@ function detectCategory(apiCategoryName, variant) {
 }
 
 const REGION_RULES = [
-  ['indonesia', /indonesia/i],
-  ['membership', /membership|pass\b/i],
-  ['brazil', /brazil/i],
-  ['filipina', /filipina|philippines/i],
-  ['global', /global/i],
-  ['malaysia', /malaysia/i],
-  ['russia', /russia/i],
-  ['singapore', /singapore/i],
-  ['turkey', /turkey|türkiye/i],
-  ['thailand', /thailand|thai/i],
-  ['vietnam', /vietnam/i],
-  ['india', /\bindia\b/i],
-  ['china', /china|tiongkok/i],
-  ['japan', /japan|jepang/i],
-  ['korea', /korea/i],
-  ['taiwan', /taiwan/i],
-  ['hongkong', /hong ?kong/i],
-  ['usa', /\busa\b|united states/i],
-  ['canada', /canada/i],
-  ['australia', /australia/i],
-  ['saudi', /saudi|arab/i],
-  ['uae', /\buae\b|emirates|dubai/i],
-  ['uk', /\buk\b|united kingdom|england/i],
-  ['germany', /germany|jerman/i],
-  ['france', /france|prancis/i],
-  ['netherlands', /netherlands|belanda/i],
-  ['myanmar', /myanmar/i],
-  ['cambodia', /cambodia|kamboja/i],
-  ['laos', /laos/i],
-  ['brunei', /brunei/i],
-  ['pakistan', /pakistan/i],
-  ['bangladesh', /bangladesh/i],
-  ['nigeria', /nigeria/i],
+  ['indonesia', /indonesia|\bindo\b|\(id\)|\[id\]|🇮🇩/i],
+  ['membership', /membership|\bpass\b/i],
+  ['brazil', /brazil|brasil|\(br\)|\[br\]|🇧🇷/i],
+  ['filipina', /filipina|philippines|\(ph\)|\[ph\]|🇵🇭/i],
+  ['global', /global|\bworldwide\b|internasional|international/i],
+  ['malaysia', /malaysia|\(my\)|\[my\]|🇲🇾/i],
+  ['russia', /russia|rusia|\(ru\)|\[ru\]|🇷🇺/i],
+  ['singapore', /singapore|singapura|\(sg\)|\[sg\]|🇸🇬/i],
+  ['turkey', /turkey|türkiye|turki|\(tr\)|\[tr\]|🇹🇷/i],
+  ['thailand', /thailand|thai|thailan|\(th\)|\[th\]|🇹🇭/i],
+  ['vietnam', /vietnam|viet nam|\(vn\)|\[vn\]|🇻🇳/i],
+  ['india', /\bindia\b|\(in\)|\[in\]|🇮🇳/i],
+  ['china', /china|tiongkok|cina|\(cn\)|\[cn\]|🇨🇳/i],
+  ['japan', /japan|jepang|\(jp\)|\[jp\]|🇯🇵/i],
+  ['korea', /korea|\(kr\)|\[kr\]|🇰🇷/i],
+  ['taiwan', /taiwan|\(tw\)|\[tw\]|🇹🇼/i],
+  ['hongkong', /hong ?kong|\(hk\)|\[hk\]|🇭🇰/i],
+  ['usa', /\busa\b|united states|amerika|\(us\)|\[us\]|🇺🇸/i],
+  ['canada', /canada|kanada|\(ca\)|\[ca\]|🇨🇦/i],
+  ['australia', /australia|australia|\(au\)|\[au\]|🇦🇺/i],
+  ['saudi', /saudi|arab|\(sa\)|\[sa\]|🇸🇦/i],
+  ['uae', /\buae\b|emirates|dubai|uni emirat arab|🇦🇪/i],
+  ['uk', /\buk\b|united kingdom|england|inggris|\(gb\)|\[gb\]|🇬🇧/i],
+  ['germany', /germany|jerman|\(de\)|\[de\]|🇩🇪/i],
+  ['france', /france|prancis|perancis|\(fr\)|\[fr\]|🇫🇷/i],
+  ['netherlands', /netherlands|belanda|\(nl\)|\[nl\]|🇳🇱/i],
+  ['myanmar', /myanmar|burma|\(mm\)|\[mm\]|🇲🇲/i],
+  ['cambodia', /cambodia|kamboja|\(kh\)|\[kh\]|🇰🇭/i],
+  ['laos', /laos|\(la\)|\[la\]|🇱🇦/i],
+  ['brunei', /brunei|\(bn\)|\[bn\]|🇧🇳/i],
+  ['pakistan', /pakistan|\(pk\)|\[pk\]|🇵🇰/i],
+  ['bangladesh', /bangladesh|\(bd\)|\[bd\]|🇧🇩/i],
+  ['nigeria', /nigeria|\(ng\)|\[ng\]|🇳🇬/i],
+  ['mexico', /mexico|meksiko|\(mx\)|\[mx\]|🇲🇽/i],
+  ['argentina', /argentina|\(ar\)|\[ar\]|🇦🇷/i],
+  ['chile', /chile|cile|\(cl\)|\[cl\]|🇨🇱/i],
+  ['colombia', /colombia|kolombia|\(co\)|\[co\]|🇨🇴/i],
+  ['peru', /peru|\(pe\)|\[pe\]|🇵🇪/i],
+  ['south africa', /south africa|afrika selatan|\(za\)|\[za\]|🇿🇦/i],
+  ['new zealand', /new zealand|selandia baru|\(nz\)|\[nz\]|🇳🇿/i],
+  ['spain', /spain|spanyol|\(es\)|\[es\]|🇪🇸/i],
+  ['italy', /italy|italia|\(it\)|\[it\]|🇮🇹/i],
+  ['poland', /poland|polandia|\(pl\)|\[pl\]|🇵🇱/i],
+  ['ukraine', /ukraine|ukraina|\(ua\)|\[ua\]|🇺🇦/i],
 ];
 
 const REGION_LABELS = {
@@ -160,10 +171,36 @@ const REGION_LABELS = {
   pakistan: 'Pakistan',
   bangladesh: 'Bangladesh',
   nigeria: 'Nigeria',
+  mexico: 'Mexico',
+  argentina: 'Argentina',
+  chile: 'Chile',
+  colombia: 'Colombia',
+  peru: 'Peru',
+  'south africa': 'South Africa',
+  'new zealand': 'New Zealand',
+  spain: 'Spain',
+  italy: 'Italy',
+  poland: 'Poland',
+  ukraine: 'Ukraine',
 };
 
+function regionLabelOf(key) {
+  if (REGION_LABELS[key]) return REGION_LABELS[key];
+  const text = String(key || '').replace(/[_\-]+/g, ' ').trim();
+  return text ? text.replace(/\b\w/g, (ch) => ch.toUpperCase()) : key;
+}
+
 function regionOf(name) {
-  for (const [key, pattern] of REGION_RULES) if (pattern.test(name)) return key;
+  const text = String(name || '');
+  for (const [key, pattern] of REGION_RULES) if (pattern.test(text)) return key;
+  // Nama region dari provider yang belum ada di daftar: pakai tag dalam kurung, mis. "(Vietnam)".
+  const tag = text.match(/[\(\[]\s*([A-Za-z][A-Za-z .'\-]{2,30})\s*[\)\]]/);
+  if (tag) {
+    const raw = tag[1].trim();
+    if (!/^(diamond|diamonds|top ?up|reseller|official|promo|bonus|limited|new|unlimited|all|semua|aktif|ready|stok|stock|item|isi|regular|normal)$/i.test(raw)) {
+      return raw.toLowerCase().replace(/\s+/g, ' ');
+    }
+  }
   return null;
 }
 
@@ -297,7 +334,11 @@ function mapVariant(apiCategory, product, variant, markup) {
       apiCategory: apiCategory?.name || '',
       apiCategoryId: apiCategory?.id ?? null,
       productId: product?.id ?? null,
-      region: regionOf(`${productName} ${name}`),
+      region: regionOf([
+        productName, name,
+        variant.region, variant.country, variant.negara,
+        product?.region, meta.region, apiCategory?.region,
+      ].filter(Boolean).join(' ')),
       gameType: gameTypeOf(name),
       smmType: smmTypeOf(`${productName} ${name}`),
       digitalKind: digitalKindOf(base),
@@ -484,8 +525,16 @@ function productDef(variants, label = 'Produk') {
 }
 
 function regionDef(variants) {
-  const options = presentOptions(variants, 'region', REGION_LABELS, { allLabel: 'Semua' });
-  return options.length > 1 ? { key: 'region', label: 'Negara', options } : null;
+  const seen = [...new Set(variants.map((v) => v.region).filter(Boolean))];
+  if (!seen.length) return null;
+  // Urutkan sesuai label resmi, lalu region lain dari provider.
+  const ordered = [
+    ...Object.keys(REGION_LABELS).filter((key) => seen.includes(key)),
+    ...seen.filter((key) => !REGION_LABELS[key]),
+  ];
+  const options = [option('all', 'Semua', null)];
+  for (const key of ordered) options.push(option(key, regionLabelOf(key), (v) => v.region === key));
+  return { key: 'region', label: 'Negara', options };
 }
 
 const DIGITAL_KINDS = [
