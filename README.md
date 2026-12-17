@@ -347,7 +347,8 @@ server {
 ```
 
 Daftarkan callback SekaliPay ke `https://bot.domain.com/sekalipay/webhook` dan QRIS ke
-`https://bot.domain.com/payment/qris/callback`.
+`https://bot.domain.com/payment/qris/callback`. Callback ini opsional untuk topup saldo QRIS:
+status topup tetap dicek otomatis tiap 60 detik lewat `GET /v1/trx/:ref`.
 
 ---
 
@@ -429,6 +430,10 @@ mengubah alur inti.
 `PAYMENT_AUTO_ENABLED=true` dan `SEKALIPAY_API_KEY` terisi. QRIS otomatis memakai API key
 SekaliPay yang sama, jadi tidak perlu `QRIS_PROVIDER` atau `QRIS_API_KEY` lagi. Bila
 `PAYMENT_AUTO_ENABLED` mati atau API key kosong, tombol `⚡ Isi Saldo Otomatis` tidak tampil.
+Status topup saldo QRIS dicek otomatis tiap 60 detik lewat `GET /v1/trx/:ref` (seperti polling
+order QRIS), jadi saldo tetap masuk walau webhook SekaliPay belum diatur. Webhook hanya
+mempercepat proses. Syarat polling: `PAYMENT_AUTO_ENABLED=true`, `SEKALIPAY_API_KEY` terisi,
+bot berjalan, dan provider melaporkan status `paid`/`completed`/`success`/`settled`.
 
 ### Rust worker opsional (`USE_RUST_WORKER=false` default)
 
@@ -473,4 +478,5 @@ Skema memakai `src/db/migrations/NNN_*.sql` berurutan; versi yang sudah jalan di
 - `bot.catch` global + try/catch di handler; error tak terduga diteruskan ke `ADMIN_GROUP_ID`.
 - SIGINT/SIGTERM menutup bot, server, cron, dan DB dengan rapi.
 - Job sweep tiap 60 detik: order/topup unpaid lewat TTL → `expired` + lepas hold modal;
-  broadcast terjadwal; polling status provider untuk order `processing`; finalisasi job Rust.
+  polling status QRIS untuk topup saldo dan order `awaiting_payment`; broadcast terjadwal;
+  polling status provider untuk order `processing`; finalisasi job Rust.

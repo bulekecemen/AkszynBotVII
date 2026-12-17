@@ -189,6 +189,30 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   return { ok: true, order: getOrder(order.id) };
 }
 
+/** Polling topup saldo QRIS: cek status bayar via GET /v1/trx/:ref (dipanggil sweep 60 detik, cadangan bila webhook belum diatur). */
+export async function pollQrisTopups(limit = 10) {
+  if (!isQrisActive()) return 0;
+  const rows = getDb()
+    .prepare("SELECT id FROM topups WHERE method = 'auto' AND status IN ('pending','awaiting_payment') AND invoice_ref IS NOT NULL ORDER BY id ASC LIMIT ?")
+    .all(limit);
+  let changed = 0;
+  for (const row of rows) {
+    const topup = getTopup(row.id);
+    if (!topup) continue;
+    try {
+      const res = await api.trxDetail(topup.invoice_ref);
+      const status = String(res?.data?.status || '').toLowerCase();
+      if (['paid', 'completed', 'success', 'settled'].includes(status)) {
+        const result = creditAutoTopup(topup.invoice_ref, Number(res?.data?.amount) || topup.amount, 'Cek status QRIS otomatis');
+        if (result.ok) changed += 1;
+      }
+    } catch {
+      /* status belum bisa dicek */
+    }
+  }
+  return changed;
+}
+
 /** Polling order QRIS: cek status bayar & kedaluwarsa 15 menit (dipanggil sweep 60 detik). */
 export async function pollQrisOrders(limit = 10) {
   if (!isQrisActive()) return 0;

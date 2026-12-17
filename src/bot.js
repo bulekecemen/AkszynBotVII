@@ -40,7 +40,7 @@ import { handleCancel } from './handlers/cancel.js';
 import { showReferral, handleReferralCallback } from './handlers/referral.js';
 import { handleReviewCallback, handleReviewCommentText } from './handlers/review.js';
 import { showSpin, handleSpinCallback } from './handlers/spin.js';
-import { pollQrisOrders } from './services/gateway/qris.js';
+import { pollQrisOrders, pollQrisTopups } from './services/gateway/qris.js';
 import { openAiChat, handleAiText, handleAiCallback } from './handlers/aiChat.js';
 import { showLeaderboard, handleLeaderboardCallback } from './handlers/leaderboard.js';
 import { showLangMenu, handleLangCallback } from './handlers/lang.js';
@@ -277,6 +277,7 @@ function startSweeps(bot) {
       Promise.resolve()
         .then(() => expireStaleOrders())
         .then(() => expireTopups())
+        .then(() => pollQrisTopups())
         .then(() => pollQrisOrders())
         .then(() => runDueBroadcasts())
         .catch((err) => console.error('[sweep] gagal:', err.message));
