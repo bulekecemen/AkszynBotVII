@@ -19,7 +19,7 @@ export function storeSettings() {
     join1Url: getSetting('join1_url', config.join1Url) || '',
     join2Url: getSetting('join2_url', config.join2Url) || '',
     botUsername: getSetting('bot_username', config.botUsername) || '',
-    maintenance: getSetting('maintenance_mode', config.maintenanceMode ? '1' : '0') === '1',
+    maintenance: Boolean(config.maintenanceMode),
     receiptLogo: getSetting('receipt_logo', '') || '',
     receiptColor: getSetting('receipt_color', '#5b3df5') || '#5b3df5',
     receiptFooter: getSetting('receipt_footer', 'Terima kasih sudah berbelanja!') || 'Terima kasih sudah berbelanja!',
@@ -31,8 +31,9 @@ export function setStoreSetting(key, value) {
   return setSetting(key, value);
 }
 
+/** Status maintenance mengikuti pengaturan MAINTENANCE_MODE (env/panel), bukan nilai lama di DB. */
 export function isMaintenance() {
-  return getSetting('maintenance_mode', config.maintenanceMode ? '1' : '0') === '1';
+  return Boolean(config.maintenanceMode);
 }
 
 /** Daftar override dari panel (kembalikan ke .env = hapus kunci ini). */
