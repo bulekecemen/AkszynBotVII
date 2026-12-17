@@ -152,7 +152,19 @@ export async function handleCatalogAdmin(ctx, session, rest) {
     const row = getServiceRow(Number(rest[1]));
     if (!row) return answerCb(ctx, 'Item tidak ditemukan.', true);
     const next = row.active ? 0 : 1;
-    updateService(row.id, { active: next, ...(next ? { stock_status: 'ready' } : {}) });
+    if (next) {
+      let meta = {};
+      try {
+        meta = JSON.parse(row.meta || '{}');
+      } catch {
+        meta = {};
+      }
+      meta.listed = true;
+      meta.hiddenReason = null;
+      updateService(row.id, { active: 1, stock_status: 'ready', meta });
+    } else {
+      updateService(row.id, { active: 0 });
+    }
     logAdmin(ctx.from.id, 'service_toggle', 'service', row.id, next ? 'aktif' : 'nonaktif');
     await answerCb(ctx, next ? 'Item diaktifkan.' : 'Item dinonaktifkan.');
     return showItem(ctx, row.id);

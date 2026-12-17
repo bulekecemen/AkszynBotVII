@@ -228,6 +228,7 @@ export function createBot() {
         if (handled) return;
         return undefined;
       }
+      if (user && needsVerification(user) && !isAdmin(user.telegram_id)) return await showVerification(ctx, user);
       if (user && !(await requireMembership(ctx, user))) return undefined;
       if (await handleBalancePhoto(ctx, session)) return;
       if (user) {

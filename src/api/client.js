@@ -75,6 +75,7 @@ export const api = {
 
   trxList: (query) => request('GET', '/v1/trx', { query }),
   trxCreate: (body) => request('POST', '/v1/trx', { body }),
+  trxInquiry: (body) => request('POST', '/v1/trx/inquiry', { body }),
   trxDetail: (ref) => request('GET', `/v1/trx/${encodeURIComponent(ref)}`),
 
   webhookInfo: () => request('GET', '/v1/webhook'),

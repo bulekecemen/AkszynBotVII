@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { CATEGORY_MAP } from '../services/catalog.js';
+import { CATEGORY_MAP, calcSell, markupSettings } from '../services/catalog.js';
 import { getServiceRow, rowToVariant } from '../db/catalog.js';
 import { getBalance } from '../db/balance.js';
 import { updateOrder, getOrder } from '../db/orders.js';
@@ -19,7 +19,7 @@ import { button, keyboard } from '../keyboards/mainMenu.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { escapeHtml, rupiah } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
-import { isPostpaid } from '../services/resellerApi.js';
+import { friendlyError, isPostpaid } from '../services/resellerApi.js';
 import { createOrderInvoice, isQrisActive } from '../services/gateway/qris.js';
 import { retryNet } from '../services/netRetry.js';
 import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
@@ -133,14 +133,28 @@ export async function promptConfirm(ctx, session, user) {
   if (!flow) return null;
   const row = getServiceRow(flow.serviceId);
   const variant = row ? rowToVariant(row) : null;
-  if (!variant) {
+  if (!row || !variant) {
     session.flow = null;
     return respondText(ctx, { text: 'Produk tidak ditemukan. Silakan buka katalog lagi.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   }
+  if (!serviceAvailable(row)) {
+    session.flow = null;
+    return respondText(ctx, {
+      text: `${t(langOf(user), 'unavailable')}\n<blockquote>${escapeHtml(variant.name)} — ${escapeHtml(variant.productName || '')}</blockquote>`,
+      keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
   if (!flow.orderId) {
+    // Tagihan pascabayar: harga mengikuti total hasil cek tagihan + markup toko.
+    let orderService = variant;
+    const inquiryTotal = Number(flow.data?.inquiry_total) || 0;
+    if (isPostpaid(variant) && inquiryTotal > 0) {
+      const m = markupSettings();
+      orderService = { ...variant, costAmount: inquiryTotal, sellPrice: Math.max(1, calcSell(inquiryTotal, m.mode, m.value)) };
+    }
     const order = createOrderForFlow({
       user,
-      service: variant,
+      service: orderService,
       flowData: flow.data,
       chatId: ctx.chat?.id,
       messageId: ctx.callbackQuery?.message?.message_id || null,
@@ -153,9 +167,14 @@ export async function promptConfirm(ctx, session, user) {
     return respondText(ctx, { text: 'Order tidak ditemukan.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
   }
   const balance = getBalance(user.id);
-  const accountLine = flow.data?.account_name
-    ? `Akun: <b>${escapeHtml(flow.data.account_name)}</b>${flow.data.zone_id ? ` • Zone ${escapeHtml(flow.data.zone_id)}` : ''}`
-    : null;
+  const accountLineParts = [];
+  if (flow.data?.account_name) accountLineParts.push(`Akun: <b>${escapeHtml(flow.data.account_name)}</b>${flow.data.zone_id ? ` • Zone ${escapeHtml(flow.data.zone_id)}` : ''}`);
+  if (flow.data?.inquiry_total) {
+    accountLineParts.push(
+      `Tagihan: <b>${rupiah(flow.data.inquiry_total)}</b>${flow.data.inquiry_period ? ` · Periode ${escapeHtml(flow.data.inquiry_period)}` : ''}${flow.data.inquiry_name ? `\nNama: ${escapeHtml(flow.data.inquiry_name)}` : ''}`,
+    );
+  }
+  const accountLine = accountLineParts.length ? accountLineParts.join('\n') : null;
   const text = [
     orderSummaryText(order),
     ...(accountLine ? ['', accountLine] : []),
@@ -298,9 +317,25 @@ export async function handleBuyText(ctx, session, user, text) {
   }
   if (step === 'tagihan_target') {
     if (!/^[0-9A-Za-z-]{3,40}$/.test(value)) return ctx.reply('Nomor pelanggan tidak valid.');
-    flow.data.target = value;
-    flow.data.note = value;
-    return advance(ctx, session, user);
+    try {
+      const res = await api.trxInquiry({ item_id: variant.id, target: value });
+      const d = res?.data || {};
+      if (!d.inquiry_token) return ctx.reply('Cek tagihan gagal: token inquiry tidak diterima. Coba lagi beberapa saat lagi.');
+      flow.data.target = value;
+      flow.data.note = value;
+      flow.data.inquiry_token = d.inquiry_token;
+      flow.data.inquiry_name = d.nama || '';
+      flow.data.inquiry_period = d.periode || '';
+      flow.data.inquiry_bill = Number(d.bill_amount) || 0;
+      flow.data.inquiry_admin = Number(d.admin) || 0;
+      flow.data.inquiry_total = Number(d.total) || 0;
+      flow.data.inquiry_expires_at = d.expired_at || null;
+      flow.data.account_name = [d.nama, d.periode ? `Periode ${d.periode}` : ''].filter(Boolean).join(' • ') || undefined;
+      return advance(ctx, session, user);
+    } catch (err) {
+      const friendly = friendlyError(err);
+      return ctx.reply(`❌ Cek tagihan gagal: ${friendly.text || friendly.code || 'coba lagi nanti'}. Kirim ulang nomor pelanggan.`);
+    }
   }
   return ctx.reply('Ketik /cancel untuk membatalkan, lalu mulai lagi dari menu.');
 }
@@ -392,6 +427,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       });
     }
     if (method === 'manual') {
+      if (!['draft', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
       await answerCb(ctx);
       session.flow = null;
       const updated = startManualPayment(order.id, { chatId: ctx.chat?.id, messageId: ctx.callbackQuery?.message?.message_id });
@@ -409,9 +445,10 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       }
       session.flow = null;
       const inv = created.order;
+      const totalBill = Number(created.data?.amount) || Number(inv.sell_amount) || 0;
       const lines = [
         `🧾 <b>Invoice QRIS Order #${inv.id}</b>`,
-        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nTotal bayar: <b>${rupiah(inv.sell_amount)}</b>\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
+        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nHarga: ${rupiah(inv.sell_amount)}${totalBill !== Number(inv.sell_amount) ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
         created.qrImage ? 'Scan QRIS di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.' : 'Buka tautan pembayaran di bawah untuk membayar QRIS.',
       ].join('\n');
       const kbRows = [];
@@ -503,6 +540,7 @@ export async function handleVoucherText(ctx, session, user, text) {
   session.awaiting = null;
   session.awaitingVoucherOrderId = null;
   if (!order || Number(order.user_id) !== Number(user.id)) return ctx.reply('Order tidak ditemukan.');
+  if (!['draft', 'awaiting_payment'].includes(order.status)) return ctx.reply('Order sudah diproses.');
   const baseAmount = order.sell_amount + (order.discount_amount || 0);
   const check = validateVoucher(text, baseAmount);
   if (!check.ok) {

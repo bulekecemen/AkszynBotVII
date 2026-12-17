@@ -121,6 +121,7 @@ export function createOrderForFlow({ user, service, flowData = {}, chatId = null
 export async function payOrderWithBalance(orderId, user) {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (Number(order.user_id) !== Number(user.id)) return { ok: false, reason: 'Order ini bukan milik Anda.' };
   if (order.status !== 'draft' && order.status !== 'awaiting_payment') return { ok: false, reason: 'Order sudah diproses.' };
   try {
     tx(() => {
@@ -144,6 +145,7 @@ export async function payOrderWithBalance(orderId, user) {
 export function startManualPayment(orderId, { method = 'manual', chatId = null, messageId = null } = {}) {
   const order = getOrder(orderId);
   if (!order) return null;
+  if (!['draft', 'awaiting_payment'].includes(order.status)) return order;
   const updated = updateOrder(order.id, {
     payment_method: method,
     status: 'awaiting_payment',
