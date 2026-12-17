@@ -2,7 +2,6 @@ import { isAdmin } from '../config.js';
 import { counts } from '../services/catalog.js';
 import { menuBanner, maintenanceBannerText } from '../services/theme.js';
 import { isMaintenance } from '../services/settings.js';
-import { getDb } from '../db/index.js';
 import { countUsers } from '../db/users.js';
 import { orderStats } from '../db/orders.js';
 import { userOrders } from '../services/orders.js';
@@ -147,9 +146,8 @@ export async function showMainMenu(ctx) {
     session.lastList = null;
   }
 
-  // Hitung ulang kategori secara langsung dari DB.
-  const totalActive = getDb().prepare('SELECT COUNT(*) AS n FROM services WHERE active = 1').get().n;
-  const catCounts = { ...counts(), semua: totalActive };
+  // Hitung ulang kategori dari layanan yang siap (ready dan stok tidak kosong).
+  const catCounts = counts();
   const kb = mainMenuKeyboard({ counts: catCounts, admin, lang: session?.userLang || lang, maintenance });
   // Bila foto menu terpasang, kirim sebagai foto (file_id tidak bisa dipakai di rich message)
   // dengan caption berisi tabel info member. Tanpa foto, pakai rich message.

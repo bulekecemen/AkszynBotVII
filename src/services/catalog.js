@@ -74,7 +74,7 @@ const DIGITAL_HINTS = /pulsa|paket data|\bdata\b|telkomsel|indosat|smartfren|by\
 const ROAMING_HINTS = /roaming|international|internasional|luar negeri|foreign/i;
 const VOUCHER_HINTS = /voucher|gift ?card|redeem|steam wallet|google play|itunes/i;
 const NOKOS_HINTS = /nokos|nomor virtual|virtual number|\botp\b/i;
-const UNAVAILABLE_STATUS = /^(off|inactive|disabled|sold[_ -]?out|habis|empty|unavailable|not[_ ]?ready|deposit_low)$/i;
+const UNAVAILABLE_STATUS = /^(deposit_low|removed|off|inactive|disabled|sold[_ -]?out|habis|empty|out[_ -]?of[_ -]?stock|no[_ -]?stock|stok[_ -]?kosong|kosong|unavailable|not[_ -]?ready|maintenance)$/i;
 
 function detectCategory(apiCategoryName, variant) {
   const name = String(apiCategoryName || '');
@@ -245,7 +245,7 @@ function mapVariant(apiCategory, product, variant, markup) {
   const stock = rawStock === null ? null : Number(rawStock);
   const statusOff = UNAVAILABLE_STATUS.test(status || '');
   const stockEmpty = stock !== null && stock <= 0;
-  const listed = isSmm ? !(statusOff || stockEmpty) : !statusOff;
+  const listed = !(statusOff || stockEmpty);
   const costAmount = Math.trunc(Number(variant.price) || 0);
   const productName = sanitizeText(product?.name || '');
   const name = sanitizeText(variant.name || '');

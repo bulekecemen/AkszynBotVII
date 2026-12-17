@@ -9,7 +9,7 @@ import {
   unpaidOrders,
   ordersByStatus,
 } from '../db/orders.js';
-import { getServiceRow, rowToVariant, updateService } from '../db/catalog.js';
+import { getServiceRow, rowToVariant, updateService, isServiceAvailableRow } from '../db/catalog.js';
 import { getUserById } from '../db/users.js';
 import { creditBalance, debitBalance, getBalance } from '../db/balance.js';
 import { logAdmin } from '../db/adminLog.js';
@@ -89,9 +89,7 @@ export function calcOrderTotals(service, flowData = {}, userId = null) {
 }
 
 export function serviceAvailable(serviceRow) {
-  if (!serviceRow || serviceRow.active === 0) return false;
-  const status = String(serviceRow.stock_status || 'ready').toLowerCase();
-  return !['deposit_low', 'removed', 'off', 'inactive', 'sold_out', 'unavailable'].includes(status);
+  return isServiceAvailableRow(serviceRow);
 }
 
 /* ------------------------------------------------------------------ */

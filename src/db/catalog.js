@@ -1,5 +1,27 @@
 import { getDb, nowIso } from './index.js';
 
+/** Status yang berarti layanan tidak siap dijual. */
+const UNAVAILABLE_STATUS_RE = /^(deposit_low|removed|off|inactive|disabled|sold[_ -]?out|habis|empty|out[_ -]?of[_ -]?stock|no[_ -]?stock|stok[_ -]?kosong|kosong|unavailable|not[_ -]?ready|maintenance)$/i;
+
+export function isUnavailableStatus(status) {
+  return UNAVAILABLE_STATUS_RE.test(String(status ?? '').trim());
+}
+
+/** Stok kosong bila jumlahnya diketahui dan 0 atau kurang. */
+export function isStockEmpty(stock) {
+  if (stock === null || stock === undefined || stock === '') return false;
+  const n = Number(stock);
+  return Number.isFinite(n) && n <= 0;
+}
+
+/** Layanan siap tampil dan dijual: aktif, status ready, dan stok tidak kosong. */
+export function isServiceAvailableRow(row) {
+  if (!row || Number(row.active) === 0) return false;
+  if (isUnavailableStatus(row.stock_status)) return false;
+  if (isStockEmpty(row.stock)) return false;
+  return true;
+}
+
 function safeJson(text, fallback = {}) {
   if (!text) return fallback;
   try {
@@ -15,10 +37,11 @@ export function rowToVariant(row) {
   const meta = safeJson(row.meta, {});
   const categoryKey = row.category_key || meta.categoryKey || 'aplikasi';
   const categoryName = row.category_name || meta.apiCategory || '';
-    const stock = row.stock === null || row.stock === undefined ? null : Number(row.stock);
-  const unavailableStatus = ['deposit_low', 'removed', 'off', 'inactive', 'sold_out'].includes(String(row.stock_status || '').toLowerCase());
+  const stock = row.stock === null || row.stock === undefined ? null : Number(row.stock);
+  const unavailableStatus = isUnavailableStatus(row.stock_status);
+  const stockEmpty = isStockEmpty(row.stock);
   const listed =
-    row.active !== 0 && !unavailableStatus
+    row.active !== 0 && !unavailableStatus && !stockEmpty
       ? meta.listed !== false || row.manual === 1
       : false;
   return {
@@ -37,7 +60,7 @@ export function rowToVariant(row) {
     rawStatus: meta.rawStatus ?? row.stock_status,
     rawStock: meta.rawStock ?? stock,
     listed,
-    hiddenReason: meta.hiddenReason || (listed ? null : row.stock_status || 'nonaktif'),
+    hiddenReason: listed ? null : (stockEmpty ? 'stok kosong' : meta.hiddenReason || row.stock_status || 'nonaktif'),
     orderProcess: meta.orderProcess || 'auto',
     isSmm: Boolean(meta.isSmm),
     h2hProvider: meta.h2hProvider || null,
@@ -200,11 +223,20 @@ export function allServiceRows() {
 }
 
 export function serviceCounts() {
-  const rows = getDb().prepare(
-    `SELECT c.key AS category_key, COUNT(*) AS n FROM services s LEFT JOIN categories c ON c.id = s.category_id
-     WHERE s.active = 1 GROUP BY c.key`,
-  ).all();
-  return Object.fromEntries(rows.map((r) => [r.category_key || 'semua', r.n]));
+  const rows = getDb()
+    .prepare(
+      `SELECT s.*, c.key AS category_key, c.name AS category_name FROM services s LEFT JOIN categories c ON c.id = s.category_id
+       WHERE s.active = 1`,
+    )
+    .all();
+  const out = {};
+  for (const row of rows) {
+    const variant = rowToVariant(row);
+    if (!variant.listed) continue;
+    const key = variant.categoryKey || 'semua';
+    out[key] = (out[key] || 0) + 1;
+  }
+  return out;
 }
 
 export function catalogInfo() {
