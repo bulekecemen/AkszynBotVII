@@ -45,17 +45,41 @@ export function memberBlock(user, options = {}) {
   ].join('\n');
 }
 
+/** Lebar teks di font monospace (karakter lebar = 2). */
+function displayWidth(text) {
+  let width = 0;
+  for (const ch of String(text)) {
+    const code = ch.codePointAt(0);
+    if (code === 0xfe0f || code === 0xfe0e || code === 0x200d) continue;
+    if (code >= 0x1100 && (code <= 0x115f || code === 0x2329 || code === 0x232a || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe6f) || (code >= 0xff00 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x1f000 && code <= 0x1faff) || (code >= 0x2600 && code <= 0x27bf))) {
+      width += 2;
+    } else {
+      width += 1;
+    }
+  }
+  return width;
+}
+
+function padWidth(text, width) {
+  return `${text}${' '.repeat(Math.max(0, width - displayWidth(text)))}`;
+}
+
 /**
- * Tabel teks (dipakai caption foto & fallback rich message).
- * Sengaja tanpa garis tabel monospace: lebar emoji berbeda di tiap HP sehingga
- * kolom ASCII selalu bergeser. Format baris "label: nilai" tetap rapi di semua klien.
+ * Tabel teks monospace (dipakai caption foto & fallback rich message).
+ * Tanpa emoji di dalam sel: lebar emoji berbeda di tiap HP dan membuat kolom bergeser.
+ * Ikon tetap ada di judul tabel.
  */
 export function memberTableBlock(user, options = {}) {
-  const lines = memberLines(user, options).map((row) => {
-    const value = row.raw ? row.value : escapeHtml(truncate(row.plain, 34));
-    return `${row.icon} ${escapeHtml(row.label)}: ${value}`;
-  });
-  return ['📊 <b>Info Member</b>', '<blockquote>', ...lines, '</blockquote>'].join('\n');
+  const rows = memberLines(user, options).map((row) => [row.label, truncate(row.plain, 32)]);
+  const infoWidth = Math.max(displayWidth('Info'), ...rows.map(([label]) => displayWidth(label))) + 2;
+  const detailWidth = Math.max(displayWidth('Detail'), ...rows.map(([, value]) => displayWidth(value)));
+  const line = (a, b) => `${padWidth(a, infoWidth)}│ ${b}`;
+  const table = [
+    line('Info', 'Detail'),
+    `${'─'.repeat(infoWidth)}┼${'─'.repeat(detailWidth + 1)}`,
+    ...rows.map(([a, b]) => line(a, b)),
+  ].join('\n');
+  return ['📊 <b>Info Member</b>', `<pre>${escapeHtml(table)}</pre>`].join('\n');
 }
 
 /** HTML rich message: tabel Info/Detail dalam bagian lipat. */
