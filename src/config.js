@@ -219,8 +219,16 @@ export function isAdminOrOperator(id) {
   return isAdmin(id) || isOperator(id);
 }
 
+export function qrisProviderName() {
+  return config.qrisProvider || (config.sekalipayApiKey ? 'sekalipay' : '');
+}
+
+export function qrisApiKeyValue() {
+  return config.qrisApiKey || config.sekalipayApiKey || '';
+}
+
 export function isAutoTopupEnabled() {
-  return Boolean(config.paymentAutoEnabled && config.qrisProvider && config.qrisApiKey);
+  return Boolean(config.paymentAutoEnabled && qrisProviderName() && qrisApiKeyValue());
 }
 
 export function isAiEnabled() {

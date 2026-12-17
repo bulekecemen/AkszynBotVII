@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { config, isAutoTopupEnabled } from '../../config.js';
+import { config, isAutoTopupEnabled, qrisProviderName, qrisApiKeyValue } from '../../config.js';
 import { getDb } from '../../db/index.js';
 import { api } from '../../api/client.js';
 import { resolveQrImage } from '../qris.js';
@@ -29,7 +29,7 @@ export async function createTopupInvoice(user, amount) {
     .prepare(
       "INSERT INTO topups (user_id, amount, unique_amount, method, channel, invoice_ref, status, expires_at) VALUES (?, ?, ?, 'auto', ?, ?, 'pending', ?)",
     )
-    .run(Number(user.id), value, value, config.qrisProvider, invoiceRef, expiresAt);
+    .run(Number(user.id), value, value, qrisProviderName(), invoiceRef, expiresAt);
   const topup = getTopup(info.lastInsertRowid);
 
   try {
@@ -60,8 +60,9 @@ export async function createTopupInvoice(user, amount) {
 }
 
 function verifySignature(rawBody, signature) {
-  if (!signature || !config.qrisApiKey) return false;
-  const expected = crypto.createHmac('sha256', config.qrisApiKey).update(rawBody).digest('hex');
+  const apiKey = qrisApiKeyValue();
+  if (!signature || !apiKey) return false;
+  const expected = crypto.createHmac('sha256', apiKey).update(rawBody).digest('hex');
   const a = Buffer.from(expected);
   const b = Buffer.from(String(signature));
   if (a.length !== b.length) return false;

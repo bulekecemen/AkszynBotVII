@@ -1,4 +1,4 @@
-import { config } from '../../config.js';
+import { config, qrisProviderName, qrisApiKeyValue } from '../../config.js';
 import { logAdmin } from '../../db/adminLog.js';
 import { isOwnerCtx } from '../../middlewares/adminGuard.js';
 import { button, keyboard } from '../../keyboards/mainMenu.js';
@@ -38,7 +38,7 @@ function featureText() {
   lines.push(
     `💸 Komisi referral: <b>${config.referralCommissionPercent}%</b>`,
     `📢 Channel testimoni: <code>${escapeHtml(channelText())}</code>`,
-    `📱 Provider QRIS: <code>${escapeHtml(config.qrisProvider || 'belum diatur')}</code> · API key: ${config.qrisApiKey ? 'terisi' : 'belum diisi'}`,
+    `📱 Provider QRIS: <code>${escapeHtml(qrisProviderName() || 'belum diatur')}</code> · API key: ${qrisApiKeyValue() ? 'terisi' : 'belum diisi'}`,
     '',
     'Diskon tier member, poin, riwayat order, struk PDF, dan tombol Beli Lagi selalu aktif.',
   );
