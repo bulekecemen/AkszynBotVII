@@ -17,7 +17,7 @@ import { isAmbiguousNetError } from './services/netRetry.js';
 import { needsVerification } from './services/verify.js';
 import { catalogStatus, startCatalogSync, syncCatalog } from './services/catalog.js';
 import { refreshDeposit } from './services/deposit.js';
-import { expireStaleOrders, pollProcessingOrders, finalizeRustJobs } from './services/orders.js';
+import { expireStaleOrders, pollProcessingOrders, finalizeRustJobs, processWaitingBalanceOrders } from './services/orders.js';
 import { expireTopups } from './services/topup.js';
 import { runDueBroadcasts } from './services/broadcast.js';
 import { startBackupSchedule } from './services/backup.js';
@@ -279,6 +279,7 @@ function startSweeps(bot) {
         .then(() => expireTopups())
         .then(() => pollQrisTopups())
         .then(() => pollQrisOrders())
+        .then(() => processWaitingBalanceOrders())
         .then(() => runDueBroadcasts())
         .catch((err) => console.error('[sweep] gagal:', err.message));
     }, 60_000),

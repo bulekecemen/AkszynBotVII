@@ -14,10 +14,10 @@ import { getUserById } from '../db/users.js';
 import { creditBalance, debitBalance, getBalance } from '../db/balance.js';
 import { logAdmin } from '../db/adminLog.js';
 import { upsertJob, updateJob } from '../db/provider.js';
-import { commitOrderDeposit, releaseOrderDeposit, reserveForOrder, ensureDepositFresh } from './deposit.js';
+import { commitOrderDeposit, releaseOrderDeposit, reserveForOrder, ensureDepositFresh, refreshDeposit } from './deposit.js';
 import { reserveDeposit } from '../db/deposit.js';
 import { notifyAdmin, notifyUser } from './notify.js';
-import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail, releaseStockLock } from './resellerApi.js';
+import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail, fetchBalance, releaseStockLock } from './resellerApi.js';
 import { sendReceipt, receiptText } from './receipt.js';
 import { validateVoucher, redeemVoucher } from './voucher.js';
 import { payReferralCommission } from './referral.js';
@@ -383,10 +383,30 @@ async function runFailover({ order, serviceRow, failover, cause, friendly }) {
   }
 }
 
+/** Tandai order menunggu saldo SekaliPay; sweep akan mencoba ulang otomatis (tidak digagalkan). */
+async function holdWaitingBalance(order, reasonText = 'Saldo SekaliPay belum cukup.') {
+  const before = getOrder(order.id);
+  if (!before) return null;
+  const waiting = updateOrder(before.id, {
+    status: 'processing',
+    provider_status: 'waiting_balance',
+    error: null,
+    profit: 0,
+  });
+  await pushOrderStatus(waiting).catch(() => {});
+  if (before.provider_status !== 'waiting_balance' || before.status !== 'processing') {
+    await notifyAdmin(
+      `⏳ <b>Order menunggu saldo SekaliPay</b>\n<blockquote>Order: #${waiting.id} (${escapeHtml(waiting.code)})\nLayanan: ${escapeHtml(waiting.service_name)}\nModal: ${rupiah(waiting.cost_amount)}\nAlasan: ${escapeHtml(reasonText)}</blockquote>Order tidak digagalkan. Bot akan mengirim ulang otomatis setelah saldo SekaliPay cukup.`,
+    ).catch(() => {});
+  }
+  return getOrder(waiting.id);
+}
+
 export async function processOrder(orderId) {
   let order = getOrder(orderId);
   if (!order) return null;
-  if (order.status !== 'awaiting_provider') return order;
+  const waitingBalance = order.status === 'processing' && order.provider_status === 'waiting_balance';
+  if (order.status !== 'awaiting_provider' && !waitingBalance) return order;
   if (isMaintenance()) {
     await failOrder(order.id, 'Sistem sedang dalam perbaikan maintenance sampai waktu yang tidak ditentukan.');
     return getOrder(order.id);
@@ -397,8 +417,13 @@ export async function processOrder(orderId) {
     return getOrder(order.id);
   }
 
-  const reserve = await reserveForOrder(order, serviceRow);
+  // Saat menunggu saldo, ambil snapshot saldo terbaru dulu (mis. setelah pembayaran QRIS masuk).
+  if (waitingBalance) await refreshDeposit();
+  const reserve = await reserveForOrder(order, serviceRow, { quiet: true });
   if (!reserve.ok) {
+    if (reserve.reason === 'insufficient') {
+      return holdWaitingBalance(order, 'Saldo SekaliPay belum cukup untuk modal order.');
+    }
     await failOrder(order.id, 'Stok provider sedang tidak tersedia. Silakan coba lagi nanti atau hubungi admin.');
     return getOrder(order.id);
   }
@@ -450,6 +475,11 @@ export async function processOrder(orderId) {
   } catch (err) {
     const friendly = friendlyError(err);
     console.error(`[order] ${order.code} gagal ke provider ${primaryCode}:`, err?.code || err?.message || err);
+    // Saldo SekaliPay belum cukup (mis. pembayaran QRIS belum masuk): jangan gagalkan order.
+    // Tandai menunggu saldo; sweep akan mencoba ulang otomatis setelah saldo cukup.
+    if (String(err?.code || '') === 'BALANCE_IS_INSUFFICIENT') {
+      return holdWaitingBalance(order, 'BALANCE_IS_INSUFFICIENT');
+    }
     if (!failover || !isFailoverEligible(err)) {
       await failOrder(order.id, friendly.text);
       return getOrder(order.id);
@@ -665,6 +695,29 @@ export async function cancelOrderByUser(orderId, userId) {
   const cancelled = updateOrder(order.id, { status: 'cancelled', unique_amount: null });
   await pushOrderStatus(cancelled).catch(() => {});
   return { ok: true, order: cancelled };
+}
+
+/** Job sweep: order yang tertahan karena saldo SekaliPay kurang dicoba ulang saat saldo cukup. */
+export async function processWaitingBalanceOrders(limit = 10) {
+  if (config.dryRun || config.useRustWorker) return 0;
+  const rows = getDb()
+    .prepare("SELECT id, cost_amount FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance' ORDER BY id ASC LIMIT ?")
+    .all(limit);
+  if (!rows.length) return 0;
+  let balance = null;
+  try {
+    balance = await fetchBalance();
+  } catch (err) {
+    console.warn('[order] cek saldo SekaliPay gagal:', err?.code || err?.message);
+    return 0;
+  }
+  let count = 0;
+  for (const row of rows) {
+    if (Number(balance) < Number(row.cost_amount || 0)) continue;
+    await processOrder(row.id);
+    count += 1;
+  }
+  return count;
 }
 
 /** Job sweep: order unpaid lewat TTL menjadi expired + lepas hold modal. */

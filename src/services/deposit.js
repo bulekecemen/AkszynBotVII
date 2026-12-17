@@ -78,13 +78,13 @@ export function depositSummary() {
  * Hold modal saat order diajukan. Bila deposit tidak cukup:
  * layanan ditandai tidak tersedia dan admin diberi tahu.
  */
-export async function reserveForOrder(order, serviceRow = null) {
+export async function reserveForOrder(order, serviceRow = null, { quiet = false } = {}) {
   const amount = Math.trunc(Number(order.cost_amount ?? order.costAmount) || 0);
   if (amount <= 0) return { ok: true };
   const available = await ensureDepositFresh();
   if (available === null) {
     // Belum ada snapshot: jangan blokir order, tapi beri tahu admin sekali.
-    if (getSetting('deposit_unknown_alerted') !== '1') {
+    if (!quiet && getSetting('deposit_unknown_alerted') !== '1') {
       setSetting('deposit_unknown_alerted', '1');
       notifyAdmin('⚠️ <b>Snapshot deposit belum tersedia</b>\nBot tetap mencoba order. Cek API key / koneksi SekaliPay.');
     }
@@ -92,14 +92,16 @@ export async function reserveForOrder(order, serviceRow = null) {
     return { ok: true, unknown: true };
   }
   if (available < amount) {
-    const row = serviceRow || (order.service_id ? getServiceRow(order.service_id) : null);
-    if (row && row.manual !== 1) {
-      updateService(row.id, { stock_status: 'deposit_low' });
-      setSetting('deposit_low_service_ids', JSON.stringify([...(JSON.parse(getSetting('deposit_low_service_ids', '[]') || '[]')), row.id]));
+    if (!quiet) {
+      const row = serviceRow || (order.service_id ? getServiceRow(order.service_id) : null);
+      if (row && row.manual !== 1) {
+        updateService(row.id, { stock_status: 'deposit_low' });
+        setSetting('deposit_low_service_ids', JSON.stringify([...(JSON.parse(getSetting('deposit_low_service_ids', '[]') || '[]')), row.id]));
+      }
+      notifyAdmin(
+        `⚠️ <b>Deposit tidak cukup untuk order ${order.code}</b>\n<blockquote>Tersedia: ${rupiah(available)}\nModal dibutuhkan: ${rupiah(amount)}${row ? `\nLayanan: ${row.product_name || ''} ${row.name || ''}` : ''}</blockquote>Layanan ditandai tidak tersedia sementara. Isi deposit lalu jalankan Sync Katalog.`,
+      ).catch(() => {});
     }
-    notifyAdmin(
-      `⚠️ <b>Deposit tidak cukup untuk order ${order.code}</b>\n<blockquote>Tersedia: ${rupiah(available)}\nModal dibutuhkan: ${rupiah(amount)}${row ? `\nLayanan: ${row.product_name || ''} ${row.name || ''}` : ''}</blockquote>Layanan ditandai tidak tersedia sementara. Isi deposit lalu jalankan Sync Katalog.`,
-    ).catch(() => {});
     return { ok: false, reason: 'insufficient', available, amount };
   }
   reserveDeposit(order.code, amount);
