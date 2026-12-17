@@ -94,7 +94,6 @@ const REGION_RULES = [
   ['indonesia', /indonesia|\bindo\b|\(id\)|\[id\]|🇮🇩/i],
   ['brazil', /brazil|brasil|\(br\)|\[br\]|🇧🇷/i],
   ['filipina', /filipina|philippines|\(ph\)|\[ph\]|🇵🇭/i],
-  ['global', /global|\bworldwide\b|internasional|international/i],
   ['malaysia', /malaysia|\(my\)|\[my\]|🇲🇾/i],
   ['russia', /russia|rusia|\(ru\)|\[ru\]|🇷🇺/i],
   ['singapore', /singapore|singapura|\(sg\)|\[sg\]|🇸🇬/i],
@@ -110,8 +109,8 @@ const REGION_RULES = [
   ['usa', /\busa\b|united states|amerika|\(us\)|\[us\]|🇺🇸/i],
   ['canada', /canada|kanada|\(ca\)|\[ca\]|🇨🇦/i],
   ['australia', /australia|australia|\(au\)|\[au\]|🇦🇺/i],
-  ['saudi', /saudi|arab|\(sa\)|\[sa\]|🇸🇦/i],
-  ['uae', /\buae\b|emirates|dubai|uni emirat arab|🇦🇪/i],
+  ['uae', /\buae\b|emirates|dubai|uni emirat arab|arab emirates|🇦🇪/i],
+  ['saudi', /saudi|\(sa\)|\[sa\]|🇸🇦/i],
   ['uk', /\buk\b|united kingdom|england|inggris|\(gb\)|\[gb\]|🇬🇧/i],
   ['germany', /germany|jerman|\(de\)|\[de\]|🇩🇪/i],
   ['france', /france|prancis|perancis|\(fr\)|\[fr\]|🇫🇷/i],
@@ -134,7 +133,9 @@ const REGION_RULES = [
   ['italy', /italy|italia|\(it\)|\[it\]|🇮🇹/i],
   ['poland', /poland|polandia|\(pl\)|\[pl\]|🇵🇱/i],
   ['ukraine', /ukraine|ukraina|\(ua\)|\[ua\]|🇺🇦/i],
-  // Membership dicek terakhir agar "Weekly Diamond Pass (brazil)" tetap ikut region Brazil.
+  // Global dan membership dicek terakhir agar negara spesifik selalu menang,
+  // mis. "Mobile Legends Global (Malaysia)" tetap Malaysia dan "Weekly Diamond Pass (Brazil)" tetap Brazil.
+  ['global', /global|\bworldwide\b|internasional|international/i],
   ['membership', /membership|\bpass\b/i],
 ];
 
@@ -191,14 +192,14 @@ function regionLabelOf(key) {
   return text ? text.replace(/\b\w/g, (ch) => ch.toUpperCase()) : key;
 }
 
-function regionOf(name) {
+export function regionOf(name) {
   const text = String(name || '');
   for (const [key, pattern] of REGION_RULES) if (pattern.test(text)) return key;
   // Nama region dari provider yang belum ada di daftar: pakai tag dalam kurung, mis. "(Vietnam)".
   const tag = text.match(/[\(\[]\s*([A-Za-z][A-Za-z .'\-]{2,30})\s*[\)\]]/);
   if (tag) {
     const raw = tag[1].trim();
-    if (!/^(diamond|diamonds|top ?up|reseller|official|promo|bonus|limited|new|unlimited|all|semua|aktif|ready|stok|stock|item|isi|regular|normal)$/i.test(raw)) {
+    if (!/^(diamond|diamonds|top ?up|reseller|official|promo|bonus|limited|new|unlimited|all|semua|aktif|ready|stok|stock|item|isi|regular|normal|mlbb|ml|ff|free fire|pubg|cod|codm|valorant|genshin|hsr|roblox|starlight|membership|pass|bundle|paket|event|skin|hero|game|diskon|murah)$/i.test(raw)) {
       return raw.toLowerCase().replace(/\s+/g, ' ');
     }
   }
