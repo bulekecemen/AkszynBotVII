@@ -40,7 +40,7 @@ export function orderDetailKeyboard(order) {
 
 export function balanceMenuKeyboard({ auto = false } = {}) {
   const rows = [[button('➕ Isi Saldo Manual', 'bal:manual')]];
-  if (auto || isAutoTopupEnabled()) rows.push([button('⚡ Isi Saldo Otomatis (QRIS)', 'bal:auto')]);
+  if (auto || isAutoTopupEnabled()) rows.push([button('⚡ Isi Saldo Otomatis', 'bal:auto')]);
   rows.push(config.spinEnabled ? [button('🧾 Mutasi Terakhir', 'bal:tx'), button('🎁 Spin Harian', 'spin:menu')] : [button('🧾 Mutasi Terakhir', 'bal:tx')]);
   rows.push([button('◀️ Kembali', 'm:main'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);

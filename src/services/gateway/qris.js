@@ -14,21 +14,51 @@ function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 }
 
-/** Ambil channel QRIS aktif dari GET /v1/balance/channels (field: service, type, status, minimum, maximum). */
+let channelCache = { list: [], at: 0 };
+const CHANNEL_CACHE_MS = 60_000;
+
+/** Ambil daftar channel dari GET /v1/balance/channels sesuai urutan API (aktif lebih dulu). */
+export async function listPaymentChannels({ force = false } = {}) {
+  if (!force && channelCache.at && Date.now() - channelCache.at < CHANNEL_CACHE_MS) return channelCache.list;
+  const res = await api.channels();
+  const list = Array.isArray(res?.data) ? res.data.filter((c) => c && typeof c === 'object' && c.service) : [];
+  channelCache = { list, at: Date.now() };
+  return list;
+}
+
+export function channelIsOn(channel) {
+  return String(channel?.status || '').toLowerCase() === 'on';
+}
+
+/** Pilih channel berdasarkan kode service; bila tidak diisi, pilih QRIS aktif pertama. */
+async function pickChannel(service) {
+  const list = await listPaymentChannels({ force: true });
+  if (service) {
+    const found = list.find((c) => String(c.service) === String(service));
+    return found || null;
+  }
+  const active = list.filter(channelIsOn);
+  return (
+    active.find((c) => /qris/i.test(String(c.type || ''))) ||
+    active.find((c) => /qris|qr/i.test(`${c.name || ''} ${c.service || ''}`)) ||
+    null
+  );
+}
+
 async function pickQrisChannel() {
   try {
-    const channels = await api.channels();
-    const list = Array.isArray(channels?.data) ? channels.data : [];
-    const active = list.filter((c) => String(c.status || '').toLowerCase() === 'on');
-    return (
-      active.find((c) => /qris/i.test(String(c.type || ''))) ||
-      active.find((c) => /qris|qr/i.test(`${c.name || ''} ${c.service || ''} ${c.code || ''}`)) ||
-      null
-    );
+    return await pickChannel();
   } catch (err) {
     console.error('[qris] gagal ambil channel:', err?.code || err?.message);
     return null;
   }
+}
+
+/** Perkiraan biaya admin dari fee_flat + fee_percentage (bukan total bayar final). */
+export function estimateChannelFee(channel, amount) {
+  const flat = Number(channel?.fee_flat) || 0;
+  const percent = Number(channel?.fee_percentage) || 0;
+  return Math.max(0, Math.round(flat + (Number(amount) || 0) * percent / 100));
 }
 
 function sameHex(a, b) {
@@ -46,17 +76,28 @@ function sameHex(a, b) {
  * Isi saldo otomatis via SekaliPay QRIS:
  * GET /v1/balance/channels -> POST /v1/balance {ref_id, code, amount}.
  */
-export async function createTopupInvoice(user, amount) {
+export async function createTopupInvoice(user, amount, service = null) {
   if (!isAutoTopupEnabled()) return { ok: false, reason: 'Isi saldo otomatis nonaktif.' };
   const check = validateTopupAmount(amount);
   if (!check.ok) return check;
   const value = check.value;
-  const channel = await pickQrisChannel();
-  if (!channel?.service) return { ok: false, reason: 'Channel QRIS otomatis belum tersedia di provider.' };
+  let channel = null;
+  try {
+    channel = await pickChannel(service);
+  } catch (err) {
+    console.error('[qris] gagal ambil channel:', err?.code || err?.message);
+    return { ok: false, reason: 'Daftar channel pembayaran SekaliPay belum bisa diambil. Coba lagi nanti.' };
+  }
+  if (!channel?.service) {
+    return { ok: false, reason: service ? 'Channel pembayaran tidak ditemukan di SekaliPay.' : 'Channel QRIS otomatis belum tersedia di provider.' };
+  }
+  if (!channelIsOn(channel)) {
+    return { ok: false, reason: `Channel ${channel.name || channel.service} sedang sementara tidak tersedia. Pilih channel lain.` };
+  }
   const min = Number(channel.minimum) || 0;
   const max = Number(channel.maximum) || 0;
-  if (min && value < min) return { ok: false, reason: `Minimal isi saldo QRIS ${rupiah(min)}.` };
-  if (max && value > max) return { ok: false, reason: `Maksimal isi saldo QRIS ${rupiah(max)}.` };
+  if (min && value < min) return { ok: false, reason: `Minimal isi saldo lewat ${channel.name || channel.service} ${rupiah(min)}.` };
+  if (max && value > max) return { ok: false, reason: `Maksimal isi saldo lewat ${channel.name || channel.service} ${rupiah(max)}.` };
   const invoiceRef = newInvoiceRef();
   const fallbackExpiry = new Date(Date.now() + config.topupTtlHours * 3600_000).toISOString();
   const info = getDb()
@@ -70,6 +111,7 @@ export async function createTopupInvoice(user, amount) {
     const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
     const data = res?.data || {};
     const realRef = data.ref_id || invoiceRef;
+    // Total bayar final selalu dari field amount respons POST /v1/balance.
     const totalBill = Number(data.amount) || value;
     const expiresAt = data.expired_at || data.expires_at || fallbackExpiry;
     updateTopup(topup.id, {
@@ -80,11 +122,24 @@ export async function createTopupInvoice(user, amount) {
     });
     const qrImage = await resolveQrImage(data);
     const paymentLink = data.payment_link || data.payment_url || null;
-    return { ok: true, topup: getTopup(topup.id), qrImage, paymentLink, data };
+    return {
+      ok: true,
+      topup: getTopup(topup.id),
+      qrImage,
+      paymentLink,
+      data,
+      channelName: channel.name || channel.service,
+      channelType: channel.type || '',
+      virtualAccount: data.virtual_account || null,
+      checkoutUrl: data.checkout_url || null,
+      feeEstimate: estimateChannelFee(channel, value),
+      feeFlat: Number(channel.fee_flat) || 0,
+      feePercent: Number(channel.fee_percentage) || 0,
+    };
   } catch (err) {
     console.error('[qris] gagal buat invoice:', err?.code || err?.message);
     updateTopup(topup.id, { status: 'rejected', note: String(err?.code || err?.message || 'gagal') });
-    return { ok: false, reason: 'Gagal membuat tagihan QRIS. Coba lagi nanti.' };
+    return { ok: false, reason: 'Gagal membuat tagihan pembayaran. Coba lagi nanti.' };
   }
 }
 

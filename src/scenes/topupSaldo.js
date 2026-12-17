@@ -11,7 +11,7 @@ import {
   markTopupTransfer,
   updateTopup,
 } from '../services/topup.js';
-import { createTopupInvoice, isQrisActive } from '../services/gateway/qris.js';
+import { createTopupInvoice, isQrisActive, listPaymentChannels, channelIsOn, estimateChannelFee } from '../services/gateway/qris.js';
 import { api } from '../api/client.js';
 import { balanceMenuKeyboard, topupAmountKeyboard, topupPayKeyboard } from '../keyboards/order.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
@@ -114,11 +114,67 @@ export async function handleBalanceCallback(ctx, session, user, parts) {
     });
   }
   if (action === 'auto') {
-    await answerCb(ctx, 'Membuat tagihan QRIS...');
+    await answerCb(ctx);
     if (!isQrisActive()) return answerCb(ctx, 'Isi saldo otomatis nonaktif.', true);
+    let channels = [];
+    try {
+      channels = await listPaymentChannels({ force: true });
+    } catch (err) {
+      return respondText(ctx, {
+        text: `❌ Daftar channel pembayaran SekaliPay belum bisa diambil. Coba lagi nanti.`,
+        keyboard: keyboard([[button('◀️ Kembali', 'bal:menu')]]),
+      });
+    }
+    if (!channels.length) {
+      return respondText(ctx, {
+        text: 'Belum ada channel pembayaran yang tersedia di SekaliPay.',
+        keyboard: keyboard([[button('◀️ Kembali', 'bal:menu')]]),
+      });
+    }
+    const rows = channels.map((c) => {
+      const on = channelIsOn(c);
+      const flat = Number(c.fee_flat) || 0;
+      const pct = Number(c.fee_percentage) || 0;
+      const fee = flat || pct ? ` · biaya ${flat ? rupiah(flat) : ''}${flat && pct ? ' + ' : ''}${pct ? `${pct}%` : ''}` : ' · tanpa biaya';
+      return [button(`${on ? '✅' : '⏸'} ${c.name || c.service}${fee}`, `bal:chan:${c.service}`)];
+    });
+    rows.push([button('◀️ Kembali', 'bal:menu')]);
+    return respondText(ctx,
+      {
+        text: [
+          '⚡ <b>Isi Saldo Otomatis</b>',
+          '<blockquote>Pilih channel pembayaran dari SekaliPay. Channel bertanda ⏸ sedang sementara tidak tersedia.</blockquote>',
+          'Biaya yang tampil hanya perkiraan. Total bayar final mengikuti tagihan dari SekaliPay.',
+        ].join('\n'),
+        keyboard: keyboard(rows),
+      },
+    );
+  }
+  if (action === 'chan') {
+    const service = parts.slice(2).join(':');
+    let channels = [];
+    try {
+      channels = await listPaymentChannels();
+    } catch (err) {
+      return answerCb(ctx, 'Daftar channel belum bisa diambil.', true);
+    }
+    const channel = channels.find((c) => String(c.service) === service);
+    if (!channel) return answerCb(ctx, 'Channel pembayaran tidak ditemukan.', true);
+    if (!channelIsOn(channel)) {
+      return answerCb(ctx, `${channel.name || channel.service} sedang sementara tidak tersedia. Pilih channel lain.`, true);
+    }
+    await answerCb(ctx);
+    session.topupChannel = service;
     session.awaiting = 'topup_auto_amount';
+    const min = Number(channel.minimum) || 0;
+    const max = Number(channel.maximum) || 0;
+    const lines = [
+      `⚡ <b>Isi Saldo Otomatis · ${escapeHtml(channel.name || channel.service)}</b>`,
+      `<blockquote>Channel: ${escapeHtml(channel.name || channel.service)} (${escapeHtml(channel.type || '-')})\nMinimal: ${rupiah(min)}\nMaksimal: ${rupiah(max)}\nPerkiraan biaya: ${rupiah(estimateChannelFee(channel, min))} pada nominal minimum</blockquote>`,
+      'Ketik nominal yang ingin diisi. Total bayar final mengikuti tagihan dari SekaliPay.',
+    ];
     return respondText(ctx, {
-      text: `⚡ <b>Isi Saldo Otomatis (QRIS)</b>\nKetik nominal yang ingin diisi, lalu bot membuat tagihan QRIS.`,
+      text: lines.join('\n'),
       keyboard: keyboard([[button('❌ Batal', 'bal:menu')]]),
     });
   }
@@ -195,22 +251,32 @@ export async function handleTopupText(ctx, session, user, text) {
   if (mode === 'topup_amount') return handleTopupAmount(ctx, user, text);
   if (mode === 'topup_auto_amount') {
     const amount = Number(String(text).replace(/[^\d]/g, ''));
-    const result = await createTopupInvoice(user, amount);
+    const service = session.topupChannel || null;
+    session.topupChannel = null;
+    const result = await createTopupInvoice(user, amount, service);
     if (!result.ok) {
       return respondText(ctx, {
         text: `❌ ${escapeHtml(result.reason)}`,
-        keyboard: keyboard([[button('◀️ Kembali', 'bal:menu')]]),
+        keyboard: keyboard([[button('📱 Pilih Channel Lagi', 'bal:auto')], [button('◀️ Kembali', 'bal:menu')]]),
       });
     }
     const topup = result.topup;
     const totalBill = Number(topup.unique_amount) || Number(topup.amount) || 0;
+    const feeInfo = result.feeEstimate > 0
+      ? `Perkiraan biaya: ${rupiah(result.feeEstimate)} (flat ${rupiah(result.feeFlat)}${result.feePercent ? ` + ${result.feePercent}%` : ''})`
+      : 'Perkiraan biaya: tanpa biaya';
     const lines = [
       `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
-      `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: QRIS (${escapeHtml(topup.channel || 'SekaliPay')})\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
-      result.qrImage ? 'Scan QRIS di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.' : 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran QRIS. Saldo masuk otomatis setelah terverifikasi.',
+      `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
+      result.qrImage
+        ? 'Scan QR di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
+        : result.virtualAccount
+          ? 'Bayar ke nomor Virtual Account di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
+          : 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran. Saldo masuk otomatis setelah terverifikasi.',
     ].join('\n');
     const kbRows = [];
-    if (result.paymentLink && !result.qrImage) kbRows.push([{ text: '🔗 Buka Pembayaran QRIS', url: result.paymentLink }]);
+    const payUrl = result.checkoutUrl || result.paymentLink;
+    if (payUrl && !result.qrImage) kbRows.push([{ text: '🔗 Buka Pembayaran', url: payUrl }]);
     kbRows.push([button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)]);
     kbRows.push([button('🏠 Menu Utama', 'm:main')]);
     const kb = { reply_markup: { inline_keyboard: kbRows } };
