@@ -11,6 +11,24 @@ import { startBuy } from '../scenes/buyWizard.js';
 import { promptSearch } from './search.js';
 import { showMainMenu } from './menu.js';
 
+const STAGED_PRIMARY = { game: 'game', digital: 'jenis', pulsa: 'produk' };
+
+/** Mundur satu tahap pada menu bertahap (region → pilihan utama → menu utama). */
+function stepBackFilters(catKey, raw) {
+  const primary = STAGED_PRIMARY[catKey];
+  if (!primary) return null;
+  const next = { ...(raw || {}) };
+  if (next.region !== undefined) {
+    delete next.region;
+    return next;
+  }
+  if (next[primary] && next[primary] !== 'all' && next[primary] !== 'semua') {
+    next[primary] = 'all';
+    return next;
+  }
+  return null;
+}
+
 function pushHistory(session, catKey, page) {
   if (!Array.isArray(session.history)) session.history = [];
   const current = session.currentList;
@@ -70,6 +88,7 @@ export async function showCategory(ctx, session, catKey, page = 1) {
   const rows = [];
   const stepMenu = ['game', 'digital', 'pulsa'].includes(catKey) && result.stage !== 'items';
   if (!result.items.length && !stepMenu) rows.push([button('🔎 Cari', `cari:${catKey}`)]);
+  if (catKey === 'game' && result.stage === 'items') rows.push([button('🎮 Pilih Game Lain', 'f:game:game:all:p:1')]);
   rows.push(...chipsKeyboard(catKey, result.defs, filters, result.page));
   rows.push(...result.items.map((v) => [itemButton(v, '', gameLabels ? gameLabels.get(v.id) : '')]));
   rows.push(...listNavKeyboard(catKey, result.page, result.pages));
@@ -113,7 +132,10 @@ export async function handleCatalogCallback(ctx, session, user, parts, ns) {
     session.history = [];
     session.currentList = null;
     session.lastList = null;
-    return showCategory(ctx, session, parts[1], Number(parts[2]) || 1);
+    // Buka kategori dari menu utama selalu mulai dari awal (pilih game/jenis/operator lagi).
+    const freshCat = CATEGORY_MAP.has(parts[1]) ? parts[1] : 'semua';
+    session.filters[freshCat] = {};
+    return showCategory(ctx, session, freshCat, Number(parts[2]) || 1);
   }
   if (ns === 'page') {
     await answerCb(ctx);
@@ -152,6 +174,14 @@ export async function handleCatalogCallback(ctx, session, user, parts, ns) {
     if (prev) {
       session.filters[prev.catKey] = prev.filters || {};
       return showCategory(ctx, session, prev.catKey, prev.page || 1);
+    }
+    const cur = session.currentList || session.lastList;
+    if (cur) {
+      const back = stepBackFilters(cur.catKey, session.filters[cur.catKey]);
+      if (back) {
+        session.filters[cur.catKey] = back;
+        return showCategory(ctx, session, cur.catKey, 1);
+      }
     }
     return showMainMenu(ctx);
   }
