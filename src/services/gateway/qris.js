@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import { config, isAutoTopupEnabled, qrisProviderName, qrisApiKeyValue } from '../../config.js';
-import { getDb, tx } from '../../db/index.js';
-import { creditBalance, debitBalance } from '../../db/balance.js';
+import { getDb } from '../../db/index.js';
 import { api } from '../../api/client.js';
 import { resolveQrImage } from '../qris.js';
 import { validateTopupAmount, updateTopup, creditAutoTopup, getTopup } from '../topup.js';
@@ -232,31 +231,13 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   if (order.status === 'completed') return { ok: true, order };
   if (!['awaiting_payment', 'draft', 'expired'].includes(order.status)) return { ok: true, order };
   if (order.paid_at) return { ok: true, order };
-  let paid;
-  try {
-    paid = tx(() => {
-      // Uang pembayaran masuk ke saldo user dulu, lalu dipotong untuk membayar order.
-      const fresh = getOrder(order.id);
-      if (!fresh || fresh.paid_at) return fresh || order;
-      creditBalance(fresh.user_id, fresh.sell_amount, 'topup', {
-        orderId: fresh.code,
-        note: `Pembayaran QRIS order #${fresh.id}`,
-      });
-      debitBalance(fresh.user_id, fresh.sell_amount, 'deduct', {
-        orderId: fresh.code,
-        note: `Pembayaran order ${fresh.code}`,
-      });
-      return updateOrder(fresh.id, {
-        status: 'awaiting_provider',
-        payment_method: 'qris',
-        paid_at: nowIso(),
-        unique_amount: null,
-        note: fresh.note ? `${fresh.note} | ${note}` : note || 'QRIS otomatis',
-      });
-    });
-  } catch (err) {
-    return { ok: false, reason: String(err?.message || 'Gagal mencatat pembayaran.') };
-  }
+  const paid = updateOrder(order.id, {
+    status: 'awaiting_provider',
+    payment_method: 'qris',
+    paid_at: nowIso(),
+    unique_amount: null,
+    note: order.note ? `${order.note} | ${note}` : note || 'QRIS otomatis',
+  });
   await pushOrderStatus(paid).catch(() => {});
   const { processOrder } = await import('../orders.js');
   await processOrder(order.id);

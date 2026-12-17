@@ -187,18 +187,7 @@ export async function confirmManualOrder(adminId, orderId) {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (order.status !== 'awaiting_confirmation') return { ok: false, reason: `Status order: ${order.status}` };
-  tx(() => {
-    // Uang pembayaran masuk ke saldo user dulu, lalu dipotong untuk membayar order.
-    creditBalance(order.user_id, order.sell_amount, 'topup_manual', {
-      orderId: order.code,
-      note: `Pembayaran transfer order #${order.id}`,
-    });
-    debitBalance(order.user_id, order.sell_amount, 'deduct', {
-      orderId: order.code,
-      note: `Pembayaran order ${order.code}`,
-    });
-    updateOrder(order.id, { status: 'awaiting_provider', paid_at: nowIso() });
-  });
+  updateOrder(order.id, { status: 'awaiting_provider', paid_at: nowIso() });
   logAdmin(adminId, 'order_confirm_payment', 'order', order.code, rupiah(order.sell_amount));
   await processOrder(order.id);
   return { ok: true, order: getOrder(order.id) };
