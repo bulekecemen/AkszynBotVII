@@ -57,12 +57,25 @@ pub fn submit_order(cfg: &Config, job: &Job) -> Result<(String, String), String>
     let status_code = res.status();
     let json: Value = res.json().map_err(|e| e.to_string())?;
     if !status_code.is_success() {
+        // Bentuk error SekaliPay: message = kode error, error = pesan (sama seperti klien Node).
+        let code = json
+            .get("message")
+            .or_else(|| json.get("code"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         let msg = json
             .get("error")
             .or_else(|| json.get("message"))
             .and_then(|v| v.as_str())
-            .unwrap_or("provider gagal");
-        return Err(format!("HTTP {}: {}", status_code.as_u16(), msg));
+            .unwrap_or("provider gagal")
+            .trim();
+        let detail = if code.is_empty() || code == msg {
+            msg.to_string()
+        } else {
+            format!("{code}: {msg}")
+        };
+        return Err(format!("HTTP {}: {}", status_code.as_u16(), detail));
     }
     let data = json.get("data").cloned().unwrap_or(json);
     let provider_ref = data

@@ -84,6 +84,16 @@ pub fn claim_job(conn: &mut Connection) -> rusqlite::Result<Option<Job>> {
     Ok(None)
 }
 
+/// Saldo reseller kurang: job ditahan (bukan gagal) agar Node menandai order submit_failed
+/// dan mengirim ulang dengan ref_id yang sama saat saldo cukup. Attempts di-reset.
+pub fn mark_waiting_balance(conn: &Connection, id: i64, error: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE provider_jobs SET status='waiting_balance', attempts=0, last_error=?2, updated_at=datetime('now') WHERE id=?1",
+        params![id, error],
+    )?;
+    Ok(())
+}
+
 pub fn mark_job(conn: &Connection, id: i64, status: &str, provider_ref: Option<&str>, error: Option<&str>) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE provider_jobs SET status=?2, provider_ref=COALESCE(?3, provider_ref), last_error=?4, updated_at=datetime('now') WHERE id=?1",

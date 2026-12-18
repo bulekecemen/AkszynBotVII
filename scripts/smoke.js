@@ -16,7 +16,8 @@ const { ensureCategory, upsertProviderService, getServiceRow, rowToVariant } = a
 const { ensureUser, getUserById } = await import('../src/db/users.js');
 const { creditBalance, debitBalance, getBalance, listTransactions } = await import('../src/db/balance.js');
 const { updateOrder } = await import('../src/db/orders.js');
-const { createOrderForFlow, payOrderWithBalance, startManualPayment, markOrderPaidByUser, confirmManualOrder, failOrder, refundOrderToBalance, getOrder } = await import('../src/services/orders.js');
+const { createOrderForFlow, payOrderWithBalance, startManualPayment, markOrderPaidByUser, confirmManualOrder, failOrder, refundOrderToBalance, getOrder, processOrder, processWaitingBalanceOrders, finalizeRustJobs } = await import('../src/services/orders.js');
+const { config } = await import('../src/config.js');
 const { recordSnapshot, depositSummary } = await import('../src/services/deposit.js');
 const { reservedTotal } = await import('../src/db/deposit.js');
 const { receiptText, renderReceiptImage } = await import('../src/services/receipt.js');
@@ -70,6 +71,43 @@ if (listTransactions(user.id, 10).every((t) => t.type !== 'refund_balance')) thr
 // 4) Struk teks blockquote.
 const txt = receiptText(getOrder(order1.id), { forAdmin: true });
 if (!txt.includes('<blockquote>') || !txt.includes('Modal:')) throw new Error('struk teks salah');
+
+// 4b) Mode Rust worker: saldo kurang -> submit_failed -> retry otomatis dengan ref_id sama.
+const order4 = createOrderForFlow({ user, service, flowData: { quantity: 1, note: '44444444' } });
+debitBalance(user.id, order4.sell_amount, 'deduct', { orderId: order4.code });
+updateOrder(order4.id, { status: 'awaiting_provider', payment_method: 'balance', paid_at: new Date().toISOString() });
+const oldDry = config.dryRun;
+const oldRust = config.useRustWorker;
+config.dryRun = false;
+config.useRustWorker = true;
+try {
+  await processOrder(order4.id);
+  const job4 = getDb().prepare('SELECT * FROM provider_jobs WHERE order_id = ? ORDER BY id DESC LIMIT 1').get(order4.code);
+  if (!job4 || job4.status !== 'pending' || job4.order_id !== order4.code) throw new Error('job rust tidak dibuat');
+  if (getOrder(order4.id).status !== 'processing') throw new Error('order rust tidak masuk processing');
+  // Simulasikan worker Rust menandai saldo reseller kurang.
+  getDb()
+    .prepare("UPDATE provider_jobs SET status='waiting_balance', attempts=0, last_error=? WHERE id=?")
+    .run('HTTP 400: BALANCE_IS_INSUFFICIENT: saldo kurang', job4.id);
+  await finalizeRustJobs();
+  if (getOrder(order4.id).status !== 'submit_failed') throw new Error('order rust tidak masuk submit_failed');
+  if (getOrder(order4.id).provider_status !== 'submit_failed') throw new Error('provider_status rust bukan submit_failed');
+  // Sweep 60 dtk: job dikembalikan ke pending, order tetap submit_failed, ref_id sama.
+  await processWaitingBalanceOrders();
+  const job4b = getDb().prepare('SELECT * FROM provider_jobs WHERE id = ?').get(job4.id);
+  if (job4b.status !== 'pending' || job4b.attempts !== 0) throw new Error('retry rust tidak mengembalikan job ke pending');
+  if (job4b.order_id !== order4.code) throw new Error('ref_id retry rust berubah');
+  if (getOrder(order4.id).status !== 'submit_failed') throw new Error('retry rust mengubah status order');
+  // Worker berhasil: job done -> order selesai.
+  getDb().prepare("UPDATE provider_jobs SET status='done', provider_ref=?, last_error=NULL WHERE id=?").run(order4.code, job4.id);
+  await finalizeRustJobs();
+  const done4 = getOrder(order4.id);
+  console.log('order4', done4.status, 'job', job4b.status, 'ref', job4b.order_id === order4.code);
+  if (done4.status !== 'completed' || done4.profit !== 1000) throw new Error('order rust tidak selesai setelah job done');
+} finally {
+  config.dryRun = oldDry;
+  config.useRustWorker = oldRust;
+}
 
 // 5) Bot & express app bisa dibuat tanpa koneksi Telegram.
 const bot = createBot();

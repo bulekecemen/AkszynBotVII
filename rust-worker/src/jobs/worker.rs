@@ -33,7 +33,11 @@ pub fn run_once(cfg: &Config, conn: &Connection, _version: &str) -> Result<bool,
             Ok(true)
         }
         Err(err) => {
-            if job.attempts + 1 >= cfg.max_retries {
+            if err.contains("BALANCE_IS_INSUFFICIENT") {
+                // Saldo reseller belum cukup: tahan job, jangan hitung sebagai gagal.
+                // Node menandai order submit_failed lalu mengirim ulang dengan ref_id yang sama.
+                db::mark_waiting_balance(&conn_mut, job.id, &err).map_err(|e| e.to_string())?;
+            } else if job.attempts + 1 >= cfg.max_retries {
                 db::mark_job(&conn_mut, job.id, "failed", None, Some(&err)).map_err(|e| e.to_string())?;
                 notify::send_telegram(
                     cfg,

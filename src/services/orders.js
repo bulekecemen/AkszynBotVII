@@ -603,6 +603,16 @@ async function processOrderInner(orderId) {
         costAmount: order.cost_amount,
         idempotencyKey: `${order.code}:${serviceRow.id}`,
       });
+      // Retry otomatis order submit_failed: status order tetap submit_failed,
+      // job dikembalikan ke pending dengan ref_id yang sama.
+      const autoRetry = waitingBalance && order.status === 'submit_failed';
+      if (autoRetry || ['waiting_balance', 'failed'].includes(job?.status)) {
+        updateJob(job.id, { status: 'pending', attempts: 0, last_error: null });
+      }
+      if (autoRetry) {
+        releaseOrderDeposit(order.code);
+        return getOrder(order.id);
+      }
       updateOrder(order.id, { status: 'processing', provider_status: 'queued' });
       const queued = getOrder(order.id);
       await pushOrderStatus(queued);
@@ -962,7 +972,7 @@ export async function cancelOrderByUser(orderId, userId) {
 
 /** Job sweep: order yang tertahan karena saldo SekaliPay kurang dicoba ulang saat saldo cukup. */
 export async function processWaitingBalanceOrders(limit = 10) {
-  if (config.dryRun || config.useRustWorker) return 0;
+  if (config.dryRun) return 0;
   const rows = getDb()
     .prepare("SELECT id, cost_amount FROM skp_orders WHERE status = 'submit_failed' OR (status = 'processing' AND provider_status IN ('submit_failed','waiting_balance')) ORDER BY id ASC LIMIT ?")
     .all(limit);
@@ -1065,11 +1075,31 @@ export async function pollProcessingOrders(limit = 5) {
 export async function finalizeRustJobs() {
   if (!config.useRustWorker) return 0;
   const db = getDb();
-  const jobs = db.prepare("SELECT * FROM provider_jobs WHERE status IN ('done','failed') ORDER BY id ASC LIMIT 20").all();
+  const jobs = db
+    .prepare(
+      `SELECT * FROM provider_jobs
+       WHERE status IN ('done','failed')
+          OR (status = 'waiting_balance' AND order_id IN (
+            SELECT code FROM skp_orders WHERE status NOT IN ('submit_failed','completed','failed','cancelled','expired','refunded_to_balance','refunded_manual')
+          ))
+       ORDER BY id ASC LIMIT 20`,
+    )
+    .all();
   let changed = 0;
   for (const job of jobs) {
     const order = getOrderByCode(job.order_id);
     if (!order) continue;
+    const balanceError = job.status === 'waiting_balance'
+      || (job.status === 'failed' && String(job.last_error || '').includes('BALANCE_IS_INSUFFICIENT'));
+    if (balanceError) {
+      // Saldo reseller kurang: order ditahan submit_failed, bukan digagalkan.
+      // Sweep 60 dtk mengembalikan job ke pending agar worker mengirim ulang dengan ref_id sama.
+      if (!isSubmitFailed(order) && !['completed', 'failed', 'cancelled', 'expired', 'refunded_to_balance', 'refunded_manual'].includes(order.status)) {
+        await holdWaitingBalance(order, 'BALANCE_IS_INSUFFICIENT');
+        changed += 1;
+      }
+      continue;
+    }
     if (job.status === 'done' && !['completed', 'refunded_to_balance', 'refunded_manual', 'cancelled'].includes(order.status)) {
       const fresh = await completeOrder(order.id, { detail: { status: 'completed', ref_id: job.provider_ref || order.code } });
       if (fresh) changed += 1;
