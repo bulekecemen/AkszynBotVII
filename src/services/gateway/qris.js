@@ -26,6 +26,28 @@ function logTopupResponse(tag, res) {
   console.log(`[qris-debug] POST /v1/balance (${tag}) response:`, JSON.stringify({ topLevelKeys: Object.keys(res || {}), dataKeys: Object.keys(data), data: safe }));
 }
 
+/** Semua link pembayaran dari respons SekaliPay (tanpa duplikat, urutan tetap). */
+export function paymentLinksOf(data) {
+  const keys = [
+    ['payment_link', 'Link Pembayaran'],
+    ['payment_url', 'Link Pembayaran (URL)'],
+    ['checkout_url', 'Link Checkout'],
+    ['qr_link', 'Link Gambar QR'],
+    ['qr_url', 'Link Gambar QR (URL)'],
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const [key, label] of keys) {
+    const value = data?.[key];
+    if (typeof value !== 'string') continue;
+    const url = value.trim();
+    if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ key, label, url });
+  }
+  return out;
+}
+
 let channelCache = { list: [], at: 0 };
 const CHANNEL_CACHE_MS = 60_000;
 
@@ -134,17 +156,21 @@ export async function createTopupInvoice(user, amount, service = null) {
       expires_at: expiresAt,
     });
     const qrImage = await resolveQrImage(data);
-    const paymentLink = data.payment_link || data.payment_url || null;
+    const paymentLinks = paymentLinksOf(data);
+    const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
+    const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
     return {
       ok: true,
       topup: getTopup(topup.id),
       qrImage,
       paymentLink,
+      paymentLinks,
+      qrLink,
       data,
       channelName: channel.name || channel.service,
       channelType: channel.type || '',
       virtualAccount: data.virtual_account || null,
-      checkoutUrl: data.checkout_url || null,
+      checkoutUrl: data.checkout_url || data.checkoutUrl || null,
       feeEstimate: estimateChannelFee(channel, value),
       feeFlat: Number(channel.fee_flat) || 0,
       feePercent: Number(channel.fee_percentage) || 0,
@@ -231,7 +257,10 @@ export async function createOrderInvoice(order) {
       unique_amount: null,
     });
     const qrImage = await resolveQrImage(data);
-    return { ok: true, order: updated, qrImage, expiresAt, paymentLink: data.payment_link || data.payment_url || null, data };
+    const paymentLinks = paymentLinksOf(data);
+    const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
+    const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
+    return { ok: true, order: updated, qrImage, expiresAt, paymentLink, paymentLinks, qrLink, data };
   } catch (err) {
     console.error('[qris] gagal buat invoice order:', err?.code || err?.message);
     return { ok: false, reason: 'Gagal membuat tagihan QRIS. Coba lagi nanti.' };

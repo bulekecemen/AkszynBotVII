@@ -532,14 +532,18 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       session.flow = null;
       const inv = created.order;
       const totalBill = Number(created.data?.amount) || Number(inv.sell_amount) || 0;
+      const payLinks = Array.isArray(created.paymentLinks) && created.paymentLinks.length
+        ? created.paymentLinks
+        : (created.paymentLink ? [{ key: 'payment_link', label: 'Link Pembayaran', url: created.paymentLink }] : []);
+      const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
       const lines = [
         `🧾 <b>Invoice QRIS Order #${inv.id}</b>`,
         `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nHarga: ${rupiah(inv.sell_amount)}${totalBill !== Number(inv.sell_amount) ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
-        created.qrImage ? 'Scan QRIS di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.' : 'Buka tautan pembayaran di bawah untuk membayar QRIS.',
-        ...(created.paymentLink ? [`🔗 Link pembayaran: ${escapeHtml(created.paymentLink)}`] : []),
+        created.qrImage ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Status pesan ini berubah otomatis setelah pembayaran masuk.' : 'Buka tautan pembayaran di bawah untuk membayar QRIS.',
+        ...(linkLines.length ? ['', '<b>Link Pembayaran:</b>', ...linkLines] : []),
       ].join('\n');
       const kbRows = [];
-      if (created.paymentLink) kbRows.push([{ text: '🔗 Buka Link Pembayaran QRIS', url: created.paymentLink }]);
+      for (const l of payLinks) kbRows.push([{ text: `🔗 ${l.label}`, url: l.url }]);
       kbRows.push([button('🔄 Cek Status Bayar', `pay:check:${inv.id}`)]);
       kbRows.push([button('❌ Batalkan Order', `order:cancel:${inv.id}`)]);
       const kb = { reply_markup: { inline_keyboard: kbRows } };

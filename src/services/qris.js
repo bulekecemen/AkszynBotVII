@@ -1,59 +1,10 @@
 // Ambil gambar QRIS dari respons SekaliPay (POST /v1/balance).
-// Sumber QR hanya field QR (qr_link) dari SekaliPay; payment_link bukan QR.
-// Gambar diunduh dari SekaliPay lalu dikirim sebagai file ke Telegram,
-// supaya QR yang tampil persis gambar dari SekaliPay (bukan cache URL Telegram).
+// Sumber QR hanya gambar dari link QR (qr_link) SekaliPay; payment_link bukan QR.
+// Gambar diunduh apa adanya dari SekaliPay lalu dikirim sebagai file ke Telegram,
+// tanpa digambar ulang, supaya QR yang tampil persis gambar dari SekaliPay.
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
-import { encodeQr } from './qrEncode.js';
-
-const require = createRequire(import.meta.url);
-let canvasLib = null;
-function loadCanvas() {
-  if (canvasLib !== null) return canvasLib;
-  try {
-    canvasLib = require('@napi-rs/canvas');
-  } catch (err) {
-    console.warn('[qris] @napi-rs/canvas tidak tersedia:', err.message);
-    canvasLib = false;
-  }
-  return canvasLib;
-}
 
 const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
-const QR_STRING_KEYS = ['qr_string', 'qr_content', 'qr_payload', 'qr_data'];
-
-/** Ambil string QRIS (EMVCo) dari SekaliPay, mis. field qr_string. */
-export function qrStringCandidate(data) {
-  for (const key of QR_STRING_KEYS) {
-    const value = data?.[key];
-    if (typeof value !== 'string') continue;
-    const v = value.trim();
-    if (v.length >= 20 && !/^https?:\/\//i.test(v) && !/^data:image\//i.test(v)) return v;
-  }
-  return null;
-}
-
-/** Gambar QR dibuat sendiri dari qr_string SekaliPay (isinya persis dari provider). */
-async function renderQrPng(text) {
-  const canvas = loadCanvas();
-  if (!canvas) throw new Error('canvas tidak tersedia');
-  const { size, modules } = encodeQr(text);
-  const margin = 4;
-  const total = size + margin * 2;
-  const scale = Math.max(4, Math.floor(720 / total));
-  const dim = total * scale;
-  const canvasEl = canvas.createCanvas(dim, dim);
-  const ctx = canvasEl.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, dim, dim);
-  ctx.fillStyle = '#000000';
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      if (modules[y][x]) ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale);
-    }
-  }
-  return canvasEl.toBuffer('image/png');
-}
 
 export function qrCandidate(data) {
   for (const key of QR_KEYS) {
@@ -157,29 +108,23 @@ async function downloadImage(url, depth = 0) {
 /** Ambil gambar QR dari SekaliPay dan kembalikan buffer siap kirim ke Telegram. */
 export async function resolveQrImage(data) {
   const url = qrCandidate(data);
-  const qrStr = qrStringCandidate(data);
-  // QR diambil LANGSUNG dari SekaliPay (qr_link) tanpa diubah ulang.
-  if (url) {
-    try {
-      const img = await downloadImage(url);
-      if (img) {
-        const sha = crypto.createHash('sha256').update(img.source).digest('hex').slice(0, 16);
-        console.log('[qris-debug] Gambar QR langsung dari SekaliPay:', JSON.stringify({ url, finalUrl: img.finalUrl || url, contentType: img.contentType, bytes: img.source.length, sha256_16: sha }));
-        return img;
-      }
+  if (!url) {
+    console.log('[qris-debug] QR tidak ditemukan di respons (qr_link kosong).');
+    return null;
+  }
+  // QR diambil langsung dari link qr_link SekaliPay, tidak digambar ulang.
+  try {
+    const img = await downloadImage(url);
+    if (!img) {
       console.log('[qris-debug] Gagal unduh gambar QR dari:', url);
-    } catch (err) {
-      console.log('[qris-debug] Error unduh QR:', url, err?.message || err);
+      return null;
     }
+    const sha = crypto.createHash('sha256').update(img.source).digest('hex').slice(0, 16);
+    console.log('[qris-debug] Gambar QR langsung dari SekaliPay:', JSON.stringify({ url, finalUrl: img.finalUrl || url, contentType: img.contentType, bytes: img.source.length, sha256_16: sha }));
+    return img;
+  } catch (err) {
+    console.log('[qris-debug] Error unduh QR:', url, err?.message || err);
+    return null;
   }
-  // Fallback: render sendiri dari qr_string bila qr_link tidak memberi gambar.
-  if (qrStr) {
-    try {
-      const buffer = await renderQrPng(qrStr);
-      return { source: buffer, contentType: 'image/png', filename: 'qris.png', fromString: true };
-    } catch (err) {
-      console.log('[qris-debug] Gagal render qr_string:', err?.message || err);
-    }
-  }
-  return null;
 }
+

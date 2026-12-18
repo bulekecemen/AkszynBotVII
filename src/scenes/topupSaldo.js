@@ -266,20 +266,22 @@ export async function handleTopupText(ctx, session, user, text) {
     const feeInfo = result.feeEstimate > 0
       ? `Perkiraan biaya: ${rupiah(result.feeEstimate)} (flat ${rupiah(result.feeFlat)}${result.feePercent ? ` + ${result.feePercent}%` : ''})`
       : 'Perkiraan biaya: tanpa biaya';
-    let lines = [
+    const payLinks = Array.isArray(result.paymentLinks) && result.paymentLinks.length
+      ? result.paymentLinks
+      : (result.checkoutUrl || result.paymentLink ? [{ key: 'payment_link', label: 'Link Pembayaran', url: result.checkoutUrl || result.paymentLink }] : []);
+    const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
+    const lines = [
       `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
       `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
       result.qrImage
-        ? 'Scan QR di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
+        ? 'Scan QR di atas, atau bayar lewat link pembayaran di bawah. Saldo masuk otomatis setelah pembayaran terverifikasi.'
         : result.virtualAccount
           ? 'Bayar ke nomor Virtual Account di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
           : 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran. Saldo masuk otomatis setelah terverifikasi.',
+      ...(linkLines.length ? ['', '<b>Link Pembayaran:</b>', ...linkLines] : []),
     ].join('\n');
     const kbRows = [];
-    const payUrl = result.checkoutUrl || result.paymentLink;
-    const linkLine = payUrl ? `\n🔗 Link pembayaran: ${escapeHtml(payUrl)}` : '';
-    if (payUrl) kbRows.push([{ text: '🔗 Buka Link Pembayaran', url: payUrl }]);
-    lines = `${lines}${linkLine}`;
+    for (const l of payLinks) kbRows.push([{ text: `🔗 ${l.label}`, url: l.url }]);
     kbRows.push([button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)]);
     kbRows.push([button('🏠 Menu Utama', 'm:main')]);
     const kb = { reply_markup: { inline_keyboard: kbRows } };
