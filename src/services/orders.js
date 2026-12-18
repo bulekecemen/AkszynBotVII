@@ -8,6 +8,8 @@ import {
   listUserOrders,
   unpaidOrders,
   ordersByStatus,
+  WAITING_PAYMENT,
+  WAITING_CONFIRMATION,
 } from '../db/orders.js';
 import { getServiceRow, rowToVariant, updateService, isServiceAvailableRow } from '../db/catalog.js';
 import { getUserById } from '../db/users.js';
@@ -16,7 +18,15 @@ import { logAdmin } from '../db/adminLog.js';
 import { upsertJob, updateJob } from '../db/provider.js';
 import { commitOrderDeposit, releaseOrderDeposit, ensureDepositFresh, depositSummary } from './deposit.js';
 import { reserveDeposit } from '../db/deposit.js';
-import { notifyAdmin, notifyUser } from './notify.js';
+import { notifyAdmin, notifyAdminPhoto, notifyUser } from './notify.js';
+import {
+  createSkpTopup,
+  activeSkpTopup,
+  cancelActiveSkpTopups,
+  expireSkpTopupsForOrder,
+  markSkpTopupPaid,
+  updateSkpTopup,
+} from '../db/skpTopups.js';
 import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail, releaseStockLock } from './resellerApi.js';
 import { sendReceipt, receiptText } from './receipt.js';
 import { validateVoucher, redeemVoucher } from './voucher.js';
@@ -40,7 +50,17 @@ const SUBMIT_FAILED_STATUSES = ['submit_failed', 'waiting_balance'];
 
 /** Order sudah dibayar tetapi saldo reseller SekaliPay kurang saat submit. */
 export function isSubmitFailed(order) {
-  return order?.status === 'processing' && SUBMIT_FAILED_STATUSES.includes(String(order.provider_status || ''));
+  if (!order) return false;
+  if (order.status === 'submit_failed') return true;
+  return order.status === 'processing' && SUBMIT_FAILED_STATUSES.includes(String(order.provider_status || ''));
+}
+
+export function isWaitingPayment(order) {
+  return ['waiting_payment', 'awaiting_payment'].includes(String(order?.status || ''));
+}
+
+export function isWaitingConfirmation(order) {
+  return ['waiting_confirmation', 'awaiting_confirmation'].includes(String(order?.status || ''));
 }
 
 function uniqueSuffix() {
@@ -52,7 +72,8 @@ export function uniqueOrderAmount(base) {
   for (let i = 0; i < 30; i += 1) {
     const value = base + uniqueSuffix();
     const clash =
-      db.prepare("SELECT 1 FROM orders WHERE unique_amount = ? AND status IN ('awaiting_payment','awaiting_confirmation')").get(value) ||
+      db.prepare("SELECT 1 FROM skp_orders WHERE unique_amount = ? AND status IN ('waiting_payment','awaiting_payment','waiting_confirmation','awaiting_confirmation')").get(value) ||
+      db.prepare("SELECT 1 FROM skp_topups WHERE unique_amount = ? AND status IN ('waiting_payment','waiting_confirmation')").get(value) ||
       db.prepare("SELECT 1 FROM topups WHERE unique_amount = ? AND status IN ('awaiting_payment','waiting_manual')").get(value);
     if (!clash) return value;
   }
@@ -118,7 +139,7 @@ export function createOrderForFlow({ user, service, flowData = {}, chatId = null
     discountAmount: totals.discount,
     voucherCode: totals.voucher?.code || null,
     flowData,
-    status: 'awaiting_payment',
+    status: 'waiting_payment',
     chatId: chatId || user.telegram_id,
     messageId,
   });
@@ -130,14 +151,28 @@ export async function payOrderWithBalance(orderId, user) {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (Number(order.user_id) !== Number(user.id)) return { ok: false, reason: 'Order ini bukan milik Anda.' };
-  if (order.status !== 'draft' && order.status !== 'awaiting_payment') return { ok: false, reason: 'Order sudah diproses.' };
+  if (order.status !== 'draft' && !isWaitingPayment(order)) return { ok: false, reason: 'Order sudah diproses.' };
   try {
     tx(() => {
       debitBalance(user.id, order.sell_amount, 'deduct', { orderId: order.code, note: `Pembayaran order ${order.code}` });
+      cancelActiveSkpTopups(order.id, 'Dibayar dengan saldo');
+      const now = nowIso();
+      const topup = createSkpTopup({
+        orderId: order.id,
+        userId: order.user_id,
+        ref: `SKP-BAL-${order.code}`,
+        method: 'balance',
+        amount: order.sell_amount,
+        uniqueAmount: order.sell_amount,
+        price: order.sell_amount,
+        status: 'paid',
+        expiresAt: now,
+      });
+      updateSkpTopup(topup.id, { paid_at: now });
       updateOrder(order.id, {
         payment_method: 'balance',
         status: 'awaiting_provider',
-        paid_at: nowIso(),
+        paid_at: now,
         unique_amount: null,
       });
     });
@@ -149,19 +184,101 @@ export async function payOrderWithBalance(orderId, user) {
   return { ok: true, order: getOrder(order.id) };
 }
 
-/** Buat order transfer manual dengan nominal unik. */
+/** Buat order transfer manual dengan nominal unik + tagihan di skp_topups. */
 export function startManualPayment(orderId, { method = 'manual', chatId = null, messageId = null } = {}) {
   const order = getOrder(orderId);
   if (!order) return null;
-  if (!['draft', 'awaiting_payment'].includes(order.status)) return order;
+  if (!['draft', ...WAITING_PAYMENT, ...WAITING_CONFIRMATION].includes(order.status)) return order;
+  // Tagihan manual yang masih aktif dipakai ulang agar nominal unik tidak berubah.
+  let topup = activeSkpTopup(order.id, 'manual');
+  if (!topup) {
+    cancelActiveSkpTopups(order.id, 'Ganti ke transfer manual');
+    const amount = Number(order.sell_amount) || 0;
+    const uniqueAmount = uniqueOrderAmount(amount);
+    const expiresAt = new Date(Date.now() + config.topupTtlHours * 3600_000).toISOString();
+    const ref = `SKP-MAN-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+    topup = createSkpTopup({
+      orderId: order.id,
+      userId: order.user_id,
+      ref,
+      method: 'manual',
+      amount,
+      uniqueAmount,
+      status: 'waiting_payment',
+      expiresAt,
+    });
+  }
   const updated = updateOrder(order.id, {
     payment_method: method,
-    status: 'awaiting_payment',
-    unique_amount: uniqueOrderAmount(order.sell_amount),
+    status: 'waiting_payment',
+    invoice_ref: topup.ref,
+    unique_amount: topup.unique_amount,
+    expires_at: topup.expires_at,
     ...(chatId ? { chat_id: chatId } : {}),
     ...(messageId ? { message_id: messageId } : {}),
   });
   return updated;
+}
+
+async function notifyAdminOrderProof(order, topup, title = 'Pembayaran order menunggu konfirmasi') {
+  const user = getUserById(order.user_id);
+  const caption = [
+    `🕓 <b>${escapeHtml(title)}</b>`,
+    `<blockquote>Order: #${order.id} (${escapeHtml(order.code)})`,
+    `User: ${escapeHtml(user?.first_name || '-')} (@${escapeHtml(user?.username || '-')})`,
+    `Layanan: ${escapeHtml(order.service_name || '-')}`,
+    `Tujuan: ${escapeHtml(order.destination || '-')}`,
+    `Total: <b>${rupiah(order.sell_amount)}</b>`,
+    `Transfer tepat: <b>${rupiah(order.unique_amount || topup?.unique_amount || order.sell_amount)}</b>`,
+    `Metode: ${escapeHtml(paymentMethodLabel(order.payment_method))}`,
+    `Bukti transfer: ${topup?.proof_file_id ? 'terlampir' : 'belum ada'}</blockquote>`,
+  ].join('\n');
+  const buttons = {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: '✅ Tandai Lunas & Kirim', callback_data: `adm:ord:confirm:${order.id}`, style: 'success' },
+          { text: '❌ Tolak', callback_data: `adm:ord:reject:${order.id}`, style: 'danger' },
+        ],
+        [{ text: '📄 Detail Order', callback_data: `adm:ord:view:${order.id}` }],
+      ],
+    },
+  };
+  if (topup?.proof_file_id) {
+    const sent = await notifyAdminPhoto(topup.proof_file_id, caption, buttons);
+    if (sent) return true;
+  }
+  return notifyAdmin(caption, buttons);
+}
+
+/** User mengirim foto bukti transfer untuk order manual. */
+export async function attachOrderProof(orderId, userId, fileId) {
+  const order = getOrder(orderId);
+  if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
+  if (Number(order.user_id) !== Number(userId)) return { ok: false, reason: 'Order ini bukan milik Anda.' };
+  if (!fileId) return { ok: false, reason: 'Foto bukti tidak terbaca.' };
+  if (!['draft', ...WAITING_PAYMENT, ...WAITING_CONFIRMATION].includes(order.status)) {
+    return { ok: false, reason: `Order berstatus ${order.status}; bukti tidak disimpan.` };
+  }
+  let topup = activeSkpTopup(order.id, 'manual');
+  if (!topup) {
+    const started = startManualPayment(order.id, {});
+    if (!started) return { ok: false, reason: 'Gagal membuat tagihan manual.' };
+    topup = activeSkpTopup(order.id, 'manual');
+  }
+  if (!topup) return { ok: false, reason: 'Tagihan manual tidak ditemukan.' };
+  const updatedTopup = updateSkpTopup(topup.id, { proof_file_id: fileId, status: 'waiting_confirmation' });
+  const fresh = updateOrder(order.id, {
+    payment_method: 'manual',
+    status: 'waiting_confirmation',
+    invoice_ref: updatedTopup.ref,
+    unique_amount: updatedTopup.unique_amount,
+    message_id: order.message_id,
+  });
+  logAdmin(null, 'order_proof_upload', 'order', order.code, 'Bukti transfer diterima');
+  await notifyAdminOrderProof(fresh, updatedTopup, 'Bukti transfer order diterima');
+  await pushOrderStatus(fresh).catch(() => {});
+  return { ok: true, order: fresh, topup: updatedTopup };
 }
 
 /** User menekan [✅ Saya Sudah Bayar] untuk order transfer manual. */
@@ -170,32 +287,34 @@ export async function markOrderPaidByUser(orderId, userId) {
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (Number(order.user_id) !== Number(userId)) return { ok: false, reason: 'Order ini bukan milik Anda.' };
   if (order.payment_method === 'balance') return { ok: false, reason: 'Order ini sudah dibayar dengan saldo.' };
-  if (order.status === 'awaiting_confirmation') return { ok: true, order };
-  if (order.status !== 'awaiting_payment') return { ok: false, reason: 'Status order tidak bisa dikonfirmasi.' };
-  const fresh = updateOrder(order.id, { status: 'awaiting_confirmation' });
-  const user = getUserById(order.user_id);
-  await notifyAdmin(
-    `🕓 <b>Pembayaran order menunggu konfirmasi</b>\n<blockquote>Order: #${fresh.id} (${escapeHtml(fresh.code)})\nUser: ${escapeHtml(user?.first_name || '-')} (@${escapeHtml(user?.username || '-')})\nLayanan: ${escapeHtml(fresh.service_name)}\nTujuan: ${escapeHtml(fresh.destination)}\nTotal: <b>${rupiah(fresh.sell_amount)}</b>\nMetode: ${escapeHtml(paymentMethodLabel(fresh.payment_method))}</blockquote>`,
-    {
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: '✅ Tandai Lunas & Kirim', callback_data: `adm:ord:confirm:${fresh.id}`, style: 'success' },
-            { text: '❌ Tolak', callback_data: `adm:ord:reject:${fresh.id}`, style: 'danger' },
-          ],
-          [{ text: '📄 Detail Order', callback_data: `adm:ord:view:${fresh.id}` }],
-        ],
-      },
-    },
-  );
+  if (isWaitingConfirmation(order)) return { ok: true, order };
+  if (!isWaitingPayment(order)) return { ok: false, reason: 'Status order tidak bisa dikonfirmasi.' };
+  let topup = activeSkpTopup(order.id, 'manual');
+  if (!topup) {
+    const started = startManualPayment(order.id, {});
+    topup = started ? activeSkpTopup(order.id, 'manual') : null;
+  }
+  if (topup && topup.status === 'waiting_payment') {
+    topup = updateSkpTopup(topup.id, { status: 'waiting_confirmation' });
+  }
+  const fresh = updateOrder(order.id, {
+    payment_method: 'manual',
+    status: 'waiting_confirmation',
+    ...(topup ? { invoice_ref: topup.ref, unique_amount: topup.unique_amount } : {}),
+  });
+  await notifyAdminOrderProof(fresh, topup, 'Pembayaran order menunggu konfirmasi');
+  await pushOrderStatus(fresh).catch(() => {});
   return { ok: true, order: fresh };
 }
 
 export async function confirmManualOrder(adminId, orderId) {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
-  if (order.status !== 'awaiting_confirmation') return { ok: false, reason: `Status order: ${order.status}` };
-  updateOrder(order.id, { status: 'awaiting_provider', paid_at: nowIso() });
+  if (!isWaitingConfirmation(order)) return { ok: false, reason: `Status order: ${order.status}` };
+  const paidAt = nowIso();
+  const topup = activeSkpTopup(order.id, 'manual');
+  if (topup) updateSkpTopup(topup.id, { status: 'paid', paid_at: paidAt });
+  updateOrder(order.id, { status: 'awaiting_provider', paid_at: paidAt });
   logAdmin(adminId, 'order_confirm_payment', 'order', order.code, rupiah(order.sell_amount));
   await processOrder(order.id);
   return { ok: true, order: getOrder(order.id) };
@@ -204,7 +323,10 @@ export async function confirmManualOrder(adminId, orderId) {
 export async function rejectManualOrder(adminId, orderId, reason = 'Pembayaran tidak ditemukan') {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
-  if (!['awaiting_payment', 'awaiting_confirmation'].includes(order.status)) return { ok: false, reason: `Status order: ${order.status}` };
+  if (!['waiting_payment', 'awaiting_payment', 'waiting_confirmation', 'awaiting_confirmation'].includes(order.status)) {
+    return { ok: false, reason: `Status order: ${order.status}` };
+  }
+  cancelActiveSkpTopups(order.id, `Ditolak admin: ${reason}`);
   const cancelled = updateOrder(order.id, { status: 'cancelled', error: reason });
   releaseOrderDeposit(order.code);
   await releaseStockLock(order.flowData?.lock_token);
@@ -396,7 +518,7 @@ async function holdWaitingBalance(order, reasonText = 'Saldo SekaliPay belum cuk
   const before = getOrder(order.id);
   if (!before) return null;
   const waiting = updateOrder(before.id, {
-    status: 'processing',
+    status: 'submit_failed',
     provider_status: 'submit_failed',
     error: null,
     profit: 0,
@@ -656,6 +778,11 @@ export async function completeOrder(orderId, { detail = null, note = '' } = {}) 
   });
   const order = transition.order;
   if (!order) return null;
+  // Pembayaran sudah pasti diterima saat order selesai: tandai tagihan skp_topups lunas.
+  if (!transition.alreadyFinal) {
+    const active = activeSkpTopup(order.id);
+    if (active && active.status !== 'paid') updateSkpTopup(active.id, { status: 'paid', paid_at: order.paid_at || nowIso() });
+  }
   if (transition.results?.length) await deliverOrderResult(order, transition.results).catch(() => {});
   if (transition.alreadyFinal) return getOrder(order.id);
   commitOrderDeposit(order.code);
@@ -765,7 +892,7 @@ export async function refundOrderManual(adminId, orderId, note = '') {
     const order = getOrder(orderId);
     if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
     if (['refunded_to_balance', 'refunded_manual'].includes(order.status)) return { ok: false, reason: 'Order sudah direfund.' };
-    if (!['failed', 'processing', 'awaiting_provider', 'awaiting_confirmation'].includes(order.status)) {
+    if (!['failed', 'processing', 'submit_failed', 'awaiting_provider', 'waiting_confirmation', 'awaiting_confirmation'].includes(order.status)) {
       return { ok: false, reason: `Status order ${order.status} tidak bisa direfund manual.` };
     }
     updateOrder(order.id, { status: 'refunded_manual', refund_type: 'manual', note: note || order.note, profit: 0 });
@@ -822,9 +949,10 @@ export async function cancelOrderByUser(orderId, userId) {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (Number(order.user_id) !== Number(userId)) return { ok: false, reason: 'Order ini bukan milik Anda.' };
-  if (!['awaiting_payment', 'awaiting_confirmation', 'draft'].includes(order.status)) {
+  if (!['waiting_payment', 'awaiting_payment', 'waiting_confirmation', 'awaiting_confirmation', 'draft'].includes(order.status)) {
     return { ok: false, reason: 'Order sudah diproses dan tidak bisa dibatalkan.' };
   }
+  cancelActiveSkpTopups(order.id, 'Dibatalkan user');
   releaseOrderDeposit(order.code);
   await releaseStockLock(order.flowData?.lock_token);
   const cancelled = updateOrder(order.id, { status: 'cancelled', unique_amount: null });
@@ -836,7 +964,7 @@ export async function cancelOrderByUser(orderId, userId) {
 export async function processWaitingBalanceOrders(limit = 10) {
   if (config.dryRun || config.useRustWorker) return 0;
   const rows = getDb()
-    .prepare("SELECT id, cost_amount FROM orders WHERE status = 'processing' AND provider_status IN ('submit_failed','waiting_balance') ORDER BY id ASC LIMIT ?")
+    .prepare("SELECT id, cost_amount FROM skp_orders WHERE status = 'submit_failed' OR (status = 'processing' AND provider_status IN ('submit_failed','waiting_balance')) ORDER BY id ASC LIMIT ?")
     .all(limit);
   if (!rows.length) return 0;
   // Order submit_failed tidak boleh menyimpan hold modal; lepas sisa hold lama.
@@ -861,6 +989,7 @@ export async function expireStaleOrders() {
   for (const order of rows) {
     if (new Date(order.created_at).getTime() > new Date(cutoff).getTime()) continue;
     const expired = updateOrder(order.id, { status: 'expired', unique_amount: null });
+    expireSkpTopupsForOrder(order.id);
     releaseOrderDeposit(order.code);
     await releaseStockLock(order.flowData?.lock_token);
     await pushOrderStatus(expired).catch(() => {});
@@ -881,7 +1010,7 @@ export async function applyProviderEvent(event, payload) {
   let order = ref ? getOrderByCode(ref) : null;
   if (!order && ref && String(ref).endsWith('-F')) order = getOrderByCode(String(ref).slice(0, -2));
   if (!order && ref) {
-    const byRef = getDb().prepare('SELECT id FROM orders WHERE provider_ref = ?').get(String(ref));
+    const byRef = getDb().prepare('SELECT id FROM skp_orders WHERE provider_ref = ?').get(String(ref));
     if (byRef) order = getOrder(byRef.id);
   }
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };

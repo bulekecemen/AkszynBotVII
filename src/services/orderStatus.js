@@ -3,8 +3,8 @@ import { getBot } from './notify.js';
 import { escapeHtml, rupiah, statusLabel } from '../ui/format.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
 
-const PENDING = ['draft', 'awaiting_payment', 'awaiting_confirmation'];
-const PROCESSING = ['awaiting_provider', 'processing'];
+const PENDING = ['draft', 'waiting_payment', 'awaiting_payment', 'waiting_confirmation', 'awaiting_confirmation'];
+const PROCESSING = ['awaiting_provider', 'processing', 'submit_failed'];
 
 function stateOf(order) {
   if (PENDING.includes(order.status)) return 'pending';
@@ -32,6 +32,7 @@ export function orderStatusText(order, { forAdmin = false } = {}) {
     `Status: ${statusLabel(order.status)}`,
   ];
   if (state === 'failed' && order.error) lines.push(`Alasan: ${escapeHtml(order.error)}`);
+  if (order.status === 'submit_failed') lines.push('Info: saldo reseller belum cukup; pesanan dikirim ulang otomatis dengan ref_id yang sama.');
   if (state === 'pending' && order.payment_method) lines.push(`Metode: ${escapeHtml(order.payment_method)}`);
   if (state === 'pending' && order.expires_at) lines.push(`Kedaluwarsa: ${escapeHtml(new Date(order.expires_at).toLocaleString('id-ID'))}`);
   lines.push('</blockquote>');

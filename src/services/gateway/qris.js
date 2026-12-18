@@ -4,6 +4,7 @@ import { getDb } from '../../db/index.js';
 import { api } from '../../api/client.js';
 import { validateTopupAmount, updateTopup, creditAutoTopup, getTopup } from '../topup.js';
 import { getOrder, getOrderByInvoiceRef, updateOrder } from '../../db/orders.js';
+import { createSkpTopup, getSkpTopupByRef, activeSkpTopup, updateSkpTopup, waitingChannelSkpTopups } from '../../db/skpTopups.js';
 import { nowIso, tx } from '../../db/index.js';
 import { pushOrderStatus } from '../orderStatus.js';
 import { notifyAdmin } from '../notify.js';
@@ -317,7 +318,7 @@ export async function handleQrisCallback(rawBody, signature) {
   // Bukan topup saldo: cek invoice QRIS order (ref_id maupun nomor invoice provider).
   const order = getOrderByInvoiceRef(ref);
   if (order) {
-    const paid = await payOrderFromQrisInvoice(order.invoice_ref || ref, 'Callback QRIS otomatis');
+    const paid = await payOrderFromQrisInvoice(ref, 'Callback QRIS otomatis');
     if (paid.ok) return { status: 200, body: { status: 'ok', order: order.id } };
   }
   notifyAdmin(`⚠️ <b>Callback QRIS</b>\nRef: ${escapeHtml(ref)}\n${escapeHtml(result.reason || '')}`).catch(() => {});
@@ -330,31 +331,32 @@ function hasPaymentInfo(data) {
   return Boolean(data?.qr_link || data?.qr_url || data?.payment_url || data?.payment_link || data?.checkout_url || qrStringCandidate(data));
 }
 
-function linksFromStored(meta) {
-  const stored = Array.isArray(meta?.payment_links) ? meta.payment_links : [];
+function linksFromStored(topup) {
+  const stored = Array.isArray(topup?.paymentLinks) ? topup.paymentLinks : [];
   const paymentLinks = stored.filter((l) => l && typeof l.url === 'string' && /^https?:\/\//i.test(l.url));
-  const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || meta?.payment_link || null;
-  const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || meta?.qr_link || null;
-  const qrString = qrStringCandidate(meta) || null;
+  const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || topup?.payment_link || null;
+  const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || topup?.qr_link || null;
+  const qrString = topup?.qr_string || null;
   return { paymentLinks, paymentLink, qrLink, qrString };
 }
 
-function reusedOrderResult(order, oldData, meta) {
+function reusedOrderResult(order, oldData, topup) {
   const fromProvider = invoiceLinks(oldData || {});
-  const fromStore = linksFromStored(meta);
+  const fromStore = linksFromStored(topup);
   const paymentLinks = fromProvider.paymentLinks.length ? fromProvider.paymentLinks : fromStore.paymentLinks;
   const paymentLink = fromProvider.paymentLink || fromStore.paymentLink;
   const qrLink = fromProvider.qrLink || fromStore.qrLink;
   const qrString = fromProvider.qrString || fromStore.qrString;
   const totalBill = Number(oldData?.amount) > 0
     ? Number(oldData.amount)
-    : Number(meta?.bill_amount) || Number(order.payment_amount) || Number(order.unique_amount) || Number(order.sell_amount) || 0;
+    : Number(topup?.unique_amount) || Number(order.payment_amount) || Number(order.unique_amount) || Number(order.sell_amount) || 0;
   return {
     ok: true,
     reused: true,
     order,
+    topup,
     qrImage: null,
-    expiresAt: order.expires_at,
+    expiresAt: topup?.expires_at || order.expires_at,
     paymentLink,
     paymentLinks,
     qrLink,
@@ -366,9 +368,9 @@ function reusedOrderResult(order, oldData, meta) {
       ...(qrString ? { qr_string: qrString } : {}),
     },
     totalBill,
-    channelName: meta?.channel_name || order.channel || 'SekaliPay',
-    channelType: meta?.channel_type || '',
-    virtualAccount: oldData?.virtual_account || meta?.virtual_account || null,
+    channelName: topup?.channel_name || 'SekaliPay',
+    channelType: '',
+    virtualAccount: oldData?.virtual_account || topup?.virtual_account || null,
   };
 }
 
@@ -376,20 +378,28 @@ function reusedOrderResult(order, oldData, meta) {
 export async function createOrderInvoice(order, service = null) {
   if (!isQrisActive()) return { ok: false, reason: 'Pembayaran otomatis nonaktif.' };
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
-  if (!['draft', 'awaiting_payment'].includes(order.status)) return { ok: false, reason: 'Order ini sudah diproses.' };
+  if (!['draft', 'waiting_payment', 'awaiting_payment'].includes(order.status)) return { ok: false, reason: 'Order ini sudah diproses.' };
   const fresh = getOrder(order.id) || order;
   // Satu order hanya boleh punya satu tagihan aktif. Tampilkan tagihan lama bila belum kedaluwarsa.
-  if (fresh.status === 'awaiting_payment' && fresh.invoice_ref && fresh.payment_method === 'qris') {
-    const expired = fresh.expires_at && new Date(fresh.expires_at).getTime() < Date.now();
-    if (!expired) {
+  const existing = activeSkpTopup(fresh.id, 'channel');
+  if (existing && existing.status === 'waiting_payment') {
+    const expired = existing.expires_at && new Date(existing.expires_at).getTime() < Date.now();
+    if (expired) {
+      updateSkpTopup(existing.id, { status: 'expired' });
+    } else {
       const paid = await checkOrderPayment(fresh);
       if (paid?.ok) {
         return { ok: false, paid: true, reason: 'Pembayaran order ini sudah diterima dan sedang diproses.' };
       }
-      const meta = fresh.flowData?.qris_payment || {};
-      const oldData = await fetchOldInvoice(fresh.invoice_ref);
-      return reusedOrderResult(fresh, oldData || null, meta);
+      const oldData = await fetchOldInvoice(existing.ref);
+      return reusedOrderResult(fresh, oldData || null, existing);
     }
+  } else if (existing) {
+    // Tagihan channel sudah pernah dibuat untuk order ini dan menunggu pengecekan.
+    const paid = await checkOrderPayment(fresh);
+    if (paid?.ok) return { ok: false, paid: true, reason: 'Pembayaran order ini sudah diterima dan sedang diproses.' };
+    const oldData = await fetchOldInvoice(existing.ref);
+    return reusedOrderResult(fresh, oldData || null, existing);
   }
   let channel = null;
   try {
@@ -464,9 +474,29 @@ export async function createOrderInvoice(order, service = null) {
       channel_type: channel.type || '',
       virtual_account: data.virtual_account || null,
     };
+    // Tagihan dicatat di skp_topups (tabel khusus order SekaliPay, terpisah dari saldo user).
+    const topup = createSkpTopup({
+      orderId: fresh.id,
+      userId: fresh.user_id,
+      ref: realRef,
+      method: 'channel',
+      channel: channel.service,
+      channelName: channel.name || channel.service,
+      amount: Number(fresh.sell_amount) || 0,
+      uniqueAmount: totalBill,
+      price: providerPrice,
+      providerInvoice: data.invoice || null,
+      qrLink,
+      qrString,
+      paymentLink,
+      paymentLinks,
+      virtualAccount: data.virtual_account || null,
+      status: 'waiting_payment',
+      expiresAt,
+    });
     const updated = updateOrder(fresh.id, {
       payment_method: 'qris',
-      status: 'awaiting_payment',
+      status: 'waiting_payment',
       invoice_ref: realRef,
       provider_invoice: data.invoice || null,
       payment_amount: totalBill,
@@ -481,6 +511,7 @@ export async function createOrderInvoice(order, service = null) {
     return {
       ok: true,
       order: updated,
+      topup,
       qrImage: null,
       expiresAt,
       paymentLink,
@@ -500,19 +531,22 @@ export async function createOrderInvoice(order, service = null) {
   }
 }
 
-/** Tandai order lunas dari invoice QRIS lalu proses ke provider (idempoten). */
+/** Tandai order lunas dari invoice channel lalu proses ke provider (idempoten). */
 export async function payOrderFromQrisInvoice(ref, note = '') {
-  const order = getOrderByInvoiceRef(ref);
+  const topup = getSkpTopupByRef(ref);
+  const order = topup ? getOrder(topup.order_id) : getOrderByInvoiceRef(ref);
   if (!order) return { ok: false, reason: 'Invoice order tidak ditemukan.' };
   if (order.status === 'completed') return { ok: true, order };
-  if (!['awaiting_payment', 'draft', 'expired'].includes(order.status)) {
+  if (!['waiting_payment', 'awaiting_payment', 'draft', 'expired'].includes(order.status)) {
     return { ok: false, reason: `Order berstatus ${order.status}.` };
   }
   if (order.paid_at) return { ok: true, order };
   // Tandai lunas secara atomik agar callback dan polling tidak memproses dua kali.
   const paid = tx(() => {
     const fresh = getOrder(order.id);
-    if (!fresh || fresh.paid_at || !['awaiting_payment', 'draft', 'expired'].includes(fresh.status)) return null;
+    if (!fresh || fresh.paid_at || !['waiting_payment', 'awaiting_payment', 'draft', 'expired'].includes(fresh.status)) return null;
+    const active = activeSkpTopup(fresh.id, 'channel');
+    if (active && active.status !== 'paid') updateSkpTopup(active.id, { status: 'paid', paid_at: nowIso() });
     return updateOrder(fresh.id, {
       status: 'awaiting_provider',
       payment_method: 'qris',
@@ -567,16 +601,18 @@ export async function checkTopupPayment(topup) {
   return { ok: false, reason: 'Belum lunas.' };
 }
 
-/** Cek pembayaran invoice QRIS order: mutasi kredit topup SekaliPay, lalu detail trx sebagai cadangan. */
+/** Cek pembayaran invoice channel order: mutasi kredit topup SekaliPay, lalu detail trx sebagai cadangan. */
 export async function checkOrderPayment(order) {
-  if (!order || !order.invoice_ref) return { ok: false, reason: 'Invoice order tidak ditemukan.' };
-  const refs = [order.provider_invoice, order.flowData?.qris_payment?.provider_invoice, order.invoice_ref];
+  const topup = activeSkpTopup(order?.id, 'channel') || getSkpTopupByRef(order?.invoice_ref || '');
+  const ref = topup?.ref || order?.invoice_ref;
+  if (!order || !ref) return { ok: false, reason: 'Invoice order tidak ditemukan.' };
+  const refs = [topup?.provider_invoice, topup?.ref, order.provider_invoice, order.flowData?.qris_payment?.provider_invoice, order.invoice_ref];
   const hit = await paidMutationFor(refs);
-  if (hit) return payOrderFromQrisInvoice(order.invoice_ref, 'Mutasi topup SekaliPay');
+  if (hit) return payOrderFromQrisInvoice(ref, 'Mutasi topup SekaliPay');
   try {
-    const res = await api.trxDetail(order.invoice_ref);
+    const res = await api.trxDetail(ref);
     const status = String(res?.data?.status || '').toLowerCase();
-    if (PAID_STATUSES.has(status)) return payOrderFromQrisInvoice(order.invoice_ref, 'Cek status QRIS otomatis');
+    if (PAID_STATUSES.has(status)) return payOrderFromQrisInvoice(ref, 'Cek status QRIS otomatis');
   } catch {
     /* status belum bisa dicek */
   }
@@ -603,17 +639,20 @@ export async function pollQrisTopups(limit = 10) {
   return changed;
 }
 
-/** Polling order QRIS: cek status bayar & kedaluwarsa 15 menit (dipanggil sweep 60 detik). */
+/** Job skp_topup (25 dtk): cek tagihan channel di skp_topups & kedaluwarsa 15 menit. */
 export async function pollQrisOrders(limit = 10) {
   if (!isQrisActive()) return 0;
-  const db = getDb();
-  const rows = db
-    .prepare("SELECT id FROM orders WHERE payment_method = 'qris' AND status = 'awaiting_payment' AND invoice_ref IS NOT NULL ORDER BY id ASC LIMIT ?")
-    .all(limit);
+  const rows = waitingChannelSkpTopups(limit);
   let changed = 0;
-  for (const row of rows) {
-    const order = getOrder(row.id);
+  for (const topup of rows) {
+    const order = getOrder(topup.order_id);
     if (!order) continue;
+    if (!['waiting_payment', 'awaiting_payment'].includes(order.status)) {
+      // Order sudah dibatalkan/kedaluwarsa/berpindah metode: tutup tagihan channel.
+      updateSkpTopup(topup.id, { status: 'cancelled', note: 'Order tidak lagi menunggu tagihan channel' });
+      changed += 1;
+      continue;
+    }
     // Cek pembayaran dulu sebelum menandai kedaluwarsa agar pembayaran tepat waktu tidak hilang.
     try {
       const paid = await checkOrderPayment(order);
@@ -624,13 +663,15 @@ export async function pollQrisOrders(limit = 10) {
     } catch {
       /* status belum bisa dicek */
     }
-    if (order.expires_at && new Date(order.expires_at).getTime() < Date.now()) {
+    const expiresAt = topup.expires_at || order.expires_at;
+    if (expiresAt && new Date(expiresAt).getTime() < Date.now()) {
+      updateSkpTopup(topup.id, { status: 'expired' });
       const expired = updateOrder(order.id, { status: 'expired', unique_amount: null });
       await pushOrderStatus(expired).catch(() => {});
       const user = getDb().prepare('SELECT telegram_id FROM users WHERE id = ?').get(Number(order.user_id));
       if (user?.telegram_id) {
         const { notifyUser } = await import('../notify.js');
-        notifyUser(user.telegram_id, `⌛ <b>Invoice QRIS order #${order.id} kedaluwarsa</b>\nBuat order baru bila masih ingin membeli.`).catch(() => {});
+        notifyUser(user.telegram_id, `⌛ <b>Invoice order #${order.id} kedaluwarsa</b>\nBuat order baru bila masih ingin membeli.`).catch(() => {});
       }
       changed += 1;
     }

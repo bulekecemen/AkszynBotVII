@@ -12,6 +12,7 @@ export async function handleCancel(ctx, user, session) {
   session.admin = null;
   session.awaitingVoucherOrderId = null;
   session.awaitingProofTopupId = null;
+  session.awaitingProofOrderId = null;
   session.search = null;
   if (flow?.orderId) {
     const order = getOrder(flow.orderId);

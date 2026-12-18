@@ -24,10 +24,10 @@ import { handleReviewAdminCallback } from '../review.js';
 
 export async function showAdminPanel(ctx) {
   const db = getDb();
-  const pendingOrder = db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status IN ('awaiting_confirmation')").get().n;
-  const failedOrder = db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'failed'").get().n;
+  const pendingOrder = db.prepare("SELECT COUNT(*) AS n FROM skp_orders WHERE status IN ('waiting_confirmation','awaiting_confirmation')").get().n;
+  const failedOrder = db.prepare("SELECT COUNT(*) AS n FROM skp_orders WHERE status = 'failed'").get().n;
   const pendingTopup = db.prepare("SELECT COUNT(*) AS n FROM topups WHERE status = 'waiting_manual'").get().n;
-  const completed = db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'completed'").get().n;
+  const completed = db.prepare("SELECT COUNT(*) AS n FROM skp_orders WHERE status = 'completed'").get().n;
   const deposit = depositSummary();
   const text = [
     `⚙️ <b>Panel Admin — ${escapeHtml(storeName())}</b>`,

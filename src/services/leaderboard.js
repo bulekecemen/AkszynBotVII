@@ -19,7 +19,7 @@ export function computeLeaderboard() {
   const buyers = db
     .prepare(
       `SELECT u.id AS user_id, u.username, u.first_name, COUNT(*) AS orders, SUM(o.sell_amount) AS total
-       FROM orders o JOIN users u ON u.id = o.user_id
+       FROM skp_orders o JOIN users u ON u.id = o.user_id
        WHERE o.status = 'completed' GROUP BY o.user_id ORDER BY total DESC LIMIT 10`,
     )
     .all()

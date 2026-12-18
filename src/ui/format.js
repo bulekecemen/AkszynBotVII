@@ -116,6 +116,8 @@ export function slugify(value) {
 
 export const STATUS = {
   draft: { label: 'Draft', mark: '📝' },
+  waiting_payment: { label: 'Menunggu pembayaran', mark: '⏳' },
+  waiting_confirmation: { label: 'Menunggu konfirmasi admin', mark: '🕓' },
   awaiting_payment: { label: 'Menunggu pembayaran', mark: '⏳' },
   awaiting_confirmation: { label: 'Menunggu konfirmasi admin', mark: '🕓' },
   awaiting_provider: { label: 'Dikirim ke provider', mark: '📤' },

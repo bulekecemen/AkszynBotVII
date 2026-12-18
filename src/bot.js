@@ -31,7 +31,7 @@ import { isMaintenance } from './services/settings.js';
 import { promptSearch, runSearch, handleSearchCallback } from './handlers/search.js';
 import { handleCatalogCallback } from './handlers/catalog.js';
 import { showHistory, showOrderByInput, handleHistoryCallback } from './handlers/order.js';
-import { handleBuyCallback, handleBuyText, handleVoucherText } from './scenes/buyWizard.js';
+import { handleBuyCallback, handleBuyText, handleOrderPhoto, handleVoucherText } from './scenes/buyWizard.js';
 import { handleBalanceCb, handleBalancePhoto, handleBalanceText, showBalance } from './handlers/balance.js';
 import { showNokos } from './handlers/nokos.js';
 import { showGuide, handleGuideCallback } from './handlers/panduan.js';
@@ -235,8 +235,9 @@ export function createBot() {
       if (user && needsVerification(user) && !isAdmin(user.telegram_id)) return await showVerification(ctx, user);
       if (user && !(await requireMembership(ctx, user))) return undefined;
       if (await handleBalancePhoto(ctx, session)) return;
+      if (user && (await handleOrderPhoto(ctx, session))) return;
       if (user) {
-        return respondText(ctx, { text: 'Foto diterima. Untuk bukti transfer, buka menu Isi Saldo lalu tekan 📎 Bukti.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
+        return respondText(ctx, { text: 'Foto diterima. Untuk bukti transfer order, tekan 📎 Kirim Bukti Transfer di pesan order. Untuk isi saldo, buka menu Isi Saldo lalu tekan 📎 Bukti.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
       }
       return undefined;
     } catch (err) {

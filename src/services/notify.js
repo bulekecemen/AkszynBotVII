@@ -49,6 +49,30 @@ export async function notifyAdmin(text, extra = {}) {
   return false;
 }
 
+export async function notifyAdminPhoto(fileId, caption, extra = {}) {
+  if (!botRef || !fileId) return false;
+  const targets = adminTargets().filter((id) => !badTargets.has(String(id)));
+  if (!targets.length) return false;
+  for (const chatId of targets) {
+    try {
+      await retryNet(() => botRef.telegram.sendPhoto(chatId, fileId, {
+        caption: truncate(caption, 1000),
+        parse_mode: 'HTML',
+        ...extra,
+      }));
+      return true;
+    } catch (err) {
+      const desc = err?.description || err?.message || '';
+      if (/chat not found|bot was blocked|user is deactivated|PEER_ID_INVALID/i.test(desc)) {
+        badTargets.add(String(chatId));
+        continue;
+      }
+      console.error('[notify] gagal kirim foto ke admin:', err.message);
+    }
+  }
+  return false;
+}
+
 export async function notifyUser(telegramId, text, extra = {}) {
   if (!botRef || !telegramId) return false;
   try {

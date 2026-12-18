@@ -3,6 +3,7 @@ import { countUsers, findUser, listUsers } from '../../db/users.js';
 import { listTransactions } from '../../db/balance.js';
 import { failedOrders, waitingBalanceOrders, getOrder } from '../../db/orders.js';
 import { pendingTopups } from '../../services/topup.js';
+import { waitingManualSkpTopups, countWaitingManualSkpTopups } from '../../db/skpTopups.js';
 import { orderDetailText } from '../../services/receipt.js';
 import { usersAdminKeyboard } from '../../keyboards/admin.js';
 import { promptAdminBalance, handleAdminBalanceText, handleAddSaldoCommand } from '../../scenes/adminBalance.js';
@@ -12,28 +13,29 @@ import { answerCb, respondText } from '../../ui/respond.js';
 import { escapeHtml, formatDate, rupiah, statusLabel, truncate } from '../../ui/format.js';
 
 function waitingBalanceCount() {
-  return getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'processing' AND provider_status IN ('submit_failed','waiting_balance')").get().n;
+  return getDb().prepare("SELECT COUNT(*) AS n FROM skp_orders WHERE status = 'submit_failed' OR (status = 'processing' AND provider_status IN ('submit_failed','waiting_balance'))").get().n;
 }
 
 function usersText() {
   const pending = pendingTopups().length;
-  const failed = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'failed'").get().n;
+  const failed = getDb().prepare("SELECT COUNT(*) AS n FROM skp_orders WHERE status = 'failed'").get().n;
   const waiting = waitingBalanceCount();
   return [
     '👥 <b>Pengguna & Saldo</b>',
-    `<blockquote>Total user: ${countUsers()}\nAntrean isi saldo manual: ${pending}\nAntrean order gagal: ${failed}\nOrder menunggu saldo: ${waiting}</blockquote>Pilih menu di bawah.`,
+    `<blockquote>Total user: ${countUsers()}\nAntrean isi saldo manual: ${pending}\nAntrean bukti transfer order: ${countWaitingManualSkpTopups()}\nAntrean order gagal: ${failed}\nOrder menunggu saldo (submit_failed): ${waiting}</blockquote>Pilih menu di bawah.`,
   ].join('\n');
 }
 
 export async function viewUsersAdmin(ctx) {
   const pending = pendingTopups().length;
-  const failed = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'failed'").get().n;
+  const failed = getDb().prepare("SELECT COUNT(*) AS n FROM skp_orders WHERE status = 'failed'").get().n;
   const waiting = waitingBalanceCount();
   return respondText(ctx, { text: usersText(), keyboard: usersAdminKeyboard({ pendingTopups: pending, failedOrders: failed, waitingBalance: waiting }) });
 }
 
 async function showPendingTopups(ctx) {
   const rows = pendingTopups();
+  const orderRows = waitingManualSkpTopups(10);
   const lines = ['🕓 <b>Antrean Isi Saldo Manual</b>'];
   const kb = [];
   if (!rows.length) {
@@ -54,6 +56,34 @@ async function showPendingTopups(ctx) {
           await ctx.telegram.sendPhoto(ctx.chat.id, row.proof_file_id, {
             caption: `📎 Bukti transfer topup #${row.id} · ${escapeHtml(row.first_name || '')} · ${rupiah(row.unique_amount)}`,
             parse_mode: 'HTML',
+          });
+        } catch {
+          /* file bukti tidak bisa dikirim */
+        }
+      }
+    }
+  }
+  if (orderRows.length) {
+    lines.push('', '🧾 <b>Antrean Bukti Transfer Order</b>');
+    for (const topup of orderRows.slice(0, 5)) {
+      const order = getOrder(topup.order_id);
+      if (!order) continue;
+      lines.push(
+        `<blockquote>Order #${order.id} (${escapeHtml(order.code || '-')}) · ${escapeHtml(order.service_name || '')}\nTujuan: ${escapeHtml(order.destination || '-')}\nTotal: ${rupiah(order.sell_amount)} → transfer ${rupiah(topup.unique_amount || order.unique_amount)}\nBukti: ${topup.proof_file_id ? 'ada' : 'belum ada'} · ${formatDate(topup.created_at)}</blockquote>`,
+      );
+      kb.push([
+        button(`✅ Tandai Lunas #${order.id}`, `adm:ord:confirm:${order.id}`),
+        button(`❌ Tolak #${order.id}`, `adm:ord:reject:${order.id}`),
+      ]);
+      if (topup.proof_file_id) {
+        try {
+          await ctx.telegram.sendPhoto(ctx.chat.id, topup.proof_file_id, {
+            caption: `📎 Bukti transfer order #${order.id} · ${rupiah(topup.unique_amount || order.unique_amount)}`,
+            parse_mode: 'HTML',
+            reply_markup: { inline_keyboard: [[
+              { text: '✅ Tandai Lunas & Kirim', callback_data: `adm:ord:confirm:${order.id}`, style: 'success' },
+              { text: '❌ Tolak', callback_data: `adm:ord:reject:${order.id}`, style: 'danger' },
+            ]] },
           });
         } catch {
           /* file bukti tidak bisa dikirim */
@@ -162,7 +192,7 @@ export async function handleUsersAdminText(ctx, session, admin, text) {
     session.admin = null;
     const user = findUser(text);
     if (!user) return ctx.reply('User tidak ditemukan.');
-    const total = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE user_id = ?").get(user.id).n;
+    const total = getDb().prepare("SELECT COUNT(*) AS n FROM skp_orders WHERE user_id = ?").get(user.id).n;
     return respondText(ctx, {
       text: `👤 <b>${escapeHtml(user.first_name || '-')}</b> ${user.username ? `(@${escapeHtml(user.username)})` : ''}\n<blockquote>Telegram ID: <code>${user.telegram_id}</code>\nUser ID: <code>${user.id}</code>\nSaldo: ${rupiah(user.balance)}\nTotal order: ${total}\nBergabung: ${formatDate(user.created_at)}\nVerified: ${user.verified_at ? 'ya' : 'belum'}</blockquote>`,
       keyboard: keyboard([

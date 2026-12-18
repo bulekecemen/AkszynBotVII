@@ -88,7 +88,7 @@ export function activeUserIds(sinceIso) {
   return getDb()
     .prepare(
       `SELECT DISTINCT u.telegram_id FROM users u
-       WHERE u.created_at >= ? OR EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id AND o.created_at >= ?)`,
+       WHERE u.created_at >= ? OR EXISTS (SELECT 1 FROM skp_orders o WHERE o.user_id = u.id AND o.created_at >= ?)`,
     )
     .all(sinceIso, sinceIso)
     .map((r) => r.telegram_id);

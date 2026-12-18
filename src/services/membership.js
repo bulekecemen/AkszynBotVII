@@ -12,7 +12,7 @@ export const TIERS = [
 
 export function totalSpend(userId) {
   const row = getDb()
-    .prepare("SELECT COALESCE(SUM(sell_amount), 0) AS total FROM orders WHERE user_id = ? AND status = 'completed'")
+    .prepare("SELECT COALESCE(SUM(sell_amount), 0) AS total FROM skp_orders WHERE user_id = ? AND status = 'completed'")
     .get(Number(userId));
   return Number(row?.total) || 0;
 }

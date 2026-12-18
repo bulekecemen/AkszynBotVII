@@ -17,6 +17,7 @@ export function confirmKeyboard(order, { balance = 0, voucherEnabled = false } =
 
 export function manualPaymentKeyboard(orderId) {
   return keyboard([
+    [button('📎 Kirim Bukti Transfer', `order:proof:${orderId}`)],
     [button('✅ Saya Sudah Bayar', `order:paid:${orderId}`)],
     [button('❌ Batalkan Order', `order:cancel:${orderId}`)],
     [button('🏠 Menu Utama', 'm:main')],
@@ -33,7 +34,7 @@ export function orderDetailKeyboard(order) {
   const rows = [];
   if (order.status === 'completed' && order.service_id) rows.push([button('🔁 Beli Lagi', `b:again:${order.id}`), button('🧾 Struk PDF', `hist:pdf:${order.id}`)]);
   else rows.push([button('🧾 Struk PDF', `hist:pdf:${order.id}`)]);
-  if (['awaiting_payment', 'awaiting_confirmation'].includes(order.status)) rows.push([button('❌ Batalkan Order', `order:cancel:${order.id}`)]);
+  if (['waiting_payment', 'awaiting_payment', 'waiting_confirmation', 'awaiting_confirmation'].includes(order.status)) rows.push([button('❌ Batalkan Order', `order:cancel:${order.id}`)]);
   rows.push([button('◀️ Riwayat', 'hist:list'), button('🏠 Menu Utama', 'm:main')]);
   return keyboard(rows);
 }

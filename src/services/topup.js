@@ -39,7 +39,8 @@ export function uniqueTopupAmount(base) {
     const value = base + randomSuffix();
     const clash =
       db.prepare("SELECT 1 FROM topups WHERE unique_amount = ? AND status IN ('awaiting_payment','waiting_manual')").get(value) ||
-      db.prepare("SELECT 1 FROM orders WHERE unique_amount = ? AND status IN ('awaiting_payment','awaiting_confirmation')").get(value);
+      db.prepare("SELECT 1 FROM skp_orders WHERE unique_amount = ? AND status IN ('waiting_payment','awaiting_payment','waiting_confirmation','awaiting_confirmation')").get(value) ||
+      db.prepare("SELECT 1 FROM skp_topups WHERE unique_amount = ? AND status IN ('waiting_payment','waiting_confirmation')").get(value);
     if (!clash) return value;
   }
   return base + randomSuffix();

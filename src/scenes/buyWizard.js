@@ -4,6 +4,7 @@ import { getServiceRow, rowToVariant } from '../db/catalog.js';
 import { getBalance } from '../db/balance.js';
 import { updateOrder, getOrder } from '../db/orders.js';
 import {
+  attachOrderProof,
   cancelOrderByUser,
   createOrderForFlow,
   markOrderPaidByUser,
@@ -301,7 +302,7 @@ export async function startBuy(ctx, user, serviceId) {
   session.admin = null;
   if (session.flow?.orderId) {
     const old = getOrder(session.flow.orderId);
-    if (old && ['draft', 'awaiting_payment'].includes(old.status)) await cancelOrderByUser(old.id, user.id);
+    if (old && ['draft', 'waiting_payment', 'awaiting_payment'].includes(old.status)) await cancelOrderByUser(old.id, user.id);
   }
   session.flow = { type: 'buy', serviceId: Number(serviceId), steps: stepsFor(variant), i: 0, data: { quantity: 1 }, orderId: null };
   return promptStep(ctx, session);
@@ -455,7 +456,10 @@ export function manualPaymentText(order) {
   return [
     `💸 <b>Transfer Manual — Order #${order.id}</b>`,
     `<blockquote>Transfer tepat: <b>${rupiah(order.unique_amount)}</b>\nTotal tagihan: ${rupiah(order.sell_amount)}\n${escapeHtml(info)}</blockquote>`,
-    'Setelah transfer, tekan <b>Saya Sudah Bayar</b>. Admin akan memeriksa lalu memproses pesanan.',
+    'Langkah setelah transfer:',
+    '1. Tekan <b>📎 Kirim Bukti Transfer</b>, lalu kirim satu foto bukti transfer.',
+    '2. Bisa juga tekan <b>✅ Saya Sudah Bayar</b> bila tidak punya foto bukti.',
+    'Admin memeriksa bukti lalu memproses pesanan. Status order berubah otomatis.',
   ].join('\n');
 }
 
@@ -467,7 +471,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       await answerCb(ctx);
       if (session.flow?.orderId) {
         const old = getOrder(session.flow.orderId);
-        if (old && ['draft', 'awaiting_payment'].includes(old.status)) await cancelOrderByUser(old.id, user.id);
+        if (old && ['draft', 'waiting_payment', 'awaiting_payment'].includes(old.status)) await cancelOrderByUser(old.id, user.id);
       }
       session.flow = null;
       return respondText(ctx, { text: t(langOf(user), 'cancelled'), keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
@@ -550,7 +554,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       });
     }
     if (method === 'manual') {
-      if (!['draft', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
+      if (!['draft', 'waiting_payment', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
       await answerCb(ctx);
       session.flow = null;
       const updated = startManualPayment(order.id, { chatId: ctx.chat?.id, messageId: ctx.callbackQuery?.message?.message_id });
@@ -558,7 +562,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
     }
     if (method === 'qris') {
       if (!isQrisActive()) return answerCb(ctx, 'Pembayaran otomatis nonaktif.', true);
-      if (!['draft', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
+      if (!['draft', 'waiting_payment', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
       await answerCb(ctx);
       let channels = [];
       try {
@@ -592,7 +596,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
     if (method === 'chan') {
       const service = parts.slice(3).join(':');
       if (!isQrisActive()) return answerCb(ctx, 'Pembayaran otomatis nonaktif.', true);
-      if (!['draft', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
+      if (!['draft', 'waiting_payment', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
       await answerCb(ctx, 'Membuat tagihan...');
       const created = await createOrderInvoice(order, service || null);
       if (!created.ok) {
@@ -655,7 +659,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       const fresh = getOrder(order.id);
       if (!fresh || Number(fresh.user_id) !== Number(user.id)) return answerCb(ctx, 'Order tidak ditemukan.', true);
       await answerCb(ctx, 'Mengecek status pembayaran...');
-      if (fresh.payment_method === 'qris' && fresh.status === 'awaiting_payment' && fresh.invoice_ref) {
+      if (fresh.payment_method === 'qris' && ['waiting_payment', 'awaiting_payment'].includes(fresh.status) && fresh.invoice_ref) {
         try {
           await checkOrderPayment(fresh);
         } catch {
@@ -681,9 +685,27 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       const result = await markOrderPaidByUser(orderId, user.id);
       if (!result.ok) return answerCb(ctx, result.reason, true);
       return respondText(ctx, {
-        text: `${t(langOf(user), 'waitingConfirm')}\n<blockquote>Order #${result.order.id}\nTotal: ${rupiah(result.order.sell_amount)}</blockquote>Pesanan diproses otomatis setelah admin mengonfirmasi.`,
-        keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+        text: `${t(langOf(user), 'waitingConfirm')}\n<blockquote>Order #${result.order.id}\nTransfer: ${rupiah(result.order.unique_amount || result.order.sell_amount)}\nStatus: menunggu konfirmasi admin</blockquote>Pesanan diproses otomatis setelah admin mengonfirmasi. Anda juga bisa mengirim foto bukti transfer lewat tombol di bawah.`,
+        keyboard: keyboard([[button('📎 Kirim Bukti Transfer', `order:proof:${result.order.id}`)], [button('🏠 Menu Utama', 'm:main')]]),
       });
+    }
+    if (action === 'proof') {
+      const order = getOrder(orderId);
+      if (!order || Number(order.user_id) !== Number(user.id)) return answerCb(ctx, 'Order tidak ditemukan.', true);
+      if (!['draft', 'waiting_payment', 'awaiting_payment', 'waiting_confirmation', 'awaiting_confirmation'].includes(order.status)) {
+        return answerCb(ctx, `Order berstatus ${order.status}; bukti tidak bisa dikirim.`, true);
+      }
+      await answerCb(ctx);
+      session.awaitingProofOrderId = order.id;
+      return respondText(ctx, {
+        text: `📎 Kirim satu foto bukti transfer untuk order #${order.id}.\n<blockquote>Transfer tepat: <b>${rupiah(order.unique_amount || order.sell_amount)}</b>\nTotal tagihan: ${rupiah(order.sell_amount)}</blockquote>`,
+        keyboard: keyboard([[button('❌ Batal', `order:cancelmsg:${order.id}`)], [button('🏠 Menu Utama', 'm:main')]]),
+      });
+    }
+    if (action === 'cancelmsg') {
+      await answerCb(ctx);
+      session.awaitingProofOrderId = null;
+      return respondText(ctx, { text: 'Pengiriman bukti dibatalkan. Order tetap aktif.', keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]) });
     }
     if (action === 'cancel') {
       await answerCb(ctx);
@@ -716,7 +738,7 @@ export async function handleVoucherText(ctx, session, user, text) {
   session.awaiting = null;
   session.awaitingVoucherOrderId = null;
   if (!order || Number(order.user_id) !== Number(user.id)) return ctx.reply('Order tidak ditemukan.');
-  if (!['draft', 'awaiting_payment'].includes(order.status)) return ctx.reply('Order sudah diproses.');
+  if (!['draft', 'waiting_payment', 'awaiting_payment'].includes(order.status)) return ctx.reply('Order sudah diproses.');
   const baseAmount = order.sell_amount + (order.discount_amount || 0);
   const check = validateVoucher(text, baseAmount);
   if (!check.ok) {
@@ -738,6 +760,30 @@ export async function handleVoucherText(ctx, session, user, text) {
     text: `✅ Voucher <b>${escapeHtml(check.voucher.code)}</b> dipakai. Diskon ${rupiah(check.discount)}.\n\n${orderSummaryText(updated)}`,
     keyboard: confirmKeyboard(updated, { balance: getBalance(user.id), voucherEnabled: true }),
   });
+}
+
+/** Foto bukti transfer untuk order manual (skp_topups.proof_file_id). */
+export async function handleOrderPhoto(ctx, session) {
+  if (!session.awaitingProofOrderId) return false;
+  const orderId = session.awaitingProofOrderId;
+  const fileId = ctx.message?.photo?.[ctx.message.photo.length - 1]?.file_id;
+  if (!fileId) return false;
+  const order = getOrder(orderId);
+  const user = ctx.state.user;
+  session.awaitingProofOrderId = null;
+  if (!order) {
+    await ctx.reply('Order tidak ditemukan.');
+    return true;
+  }
+  const result = await attachOrderProof(order.id, user?.id, fileId);
+  if (!result.ok) {
+    await ctx.reply(result.reason || 'Bukti transfer gagal disimpan.');
+    return true;
+  }
+  await ctx.reply(
+    `✅ Bukti transfer order #${order.id} diterima.\nAdmin akan memeriksa bukti lalu memproses pesanan. Status order berubah otomatis.`,
+  );
+  return true;
 }
 
 export { CATEGORY_MAP };

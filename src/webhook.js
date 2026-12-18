@@ -64,8 +64,8 @@ async function processProviderEvent(event, payload) {
       const credited = creditAutoTopup(ref, Number(pdata.amount) || 0, 'Webhook QRIS SekaliPay');
       if (credited.ok || credited.reason === 'Invoice sudah dikreditkan.') return;
       const qrisOrder = getOrderByInvoiceRef(ref);
-      if (qrisOrder && qrisOrder.payment_method === 'qris' && ['awaiting_payment', 'draft', 'expired'].includes(qrisOrder.status)) {
-        await payOrderFromQrisInvoice(qrisOrder.invoice_ref || ref, 'Webhook QRIS SekaliPay');
+      if (qrisOrder && qrisOrder.payment_method === 'qris' && ['waiting_payment', 'awaiting_payment', 'draft', 'expired'].includes(qrisOrder.status)) {
+        await payOrderFromQrisInvoice(ref, 'Webhook QRIS SekaliPay');
         return;
       }
     }
@@ -131,7 +131,7 @@ export function createExpressApp(bot) {
       maintenance: config.maintenanceMode,
       catalog: { variants: status.count, total: status.total, syncedAt: status.syncedAt, lastError: status.lastError },
       users: db.prepare('SELECT COUNT(*) AS n FROM users').get().n,
-      orders: db.prepare('SELECT COUNT(*) AS n FROM orders').get().n,
+      orders: db.prepare('SELECT COUNT(*) AS n FROM skp_orders').get().n,
       apiKeyConfigured: Boolean(config.sekalipayApiKey),
       webhookSecretConfigured: Boolean(config.sekalipayWebhookSecret),
       adminGroupConfigured: Boolean(config.adminGroupId),
