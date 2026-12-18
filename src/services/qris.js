@@ -1,6 +1,7 @@
 // Ambil gambar QRIS dari respons SekaliPay (POST /v1/balance).
 // Sumber QR hanya field QR (qr_link) dari SekaliPay; payment_link bukan QR.
-// Bila qr_link berupa halaman HTML, ambil gambar QR di dalam halaman itu.
+// Gambar diunduh dari SekaliPay lalu dikirim sebagai file ke Telegram,
+// supaya QR yang tampil persis gambar dari SekaliPay (bukan cache URL Telegram).
 const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
 
 export function qrCandidate(data) {
@@ -27,18 +28,29 @@ export function extractQrImageFromHtml(html, baseUrl) {
   for (const tag of tags) {
     const srcMatch = /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(tag);
     const src = decodeHtmlAttr((srcMatch?.[1] || srcMatch?.[2] || srcMatch?.[3] || '').trim());
-    if (!src || src.startsWith('data:')) continue;
+    if (!src) continue;
+    const isDataImage = /^data:image\//i.test(src);
+    if (!isDataImage && !/^(https?:)?\/\//i.test(src) && !src.startsWith('/')) continue;
     const lower = tag.toLowerCase();
     let score = 0;
     if (/qr|qris/.test(lower)) score += 2;
     if (/logo|icon|avatar|banner|brand|favicon|sprite|headline|hero/.test(lower)) score -= 3;
     if (/qr|qris/.test(src.toLowerCase())) score += 2;
     if (/logo|icon|avatar|banner|brand|favicon|sprite/.test(src.toLowerCase())) score -= 3;
+    // Gambar QR asli biasanya besar; logo/ikon kecil.
+    const dims = /(?:width|height)\s*=\s*["']?(\d+)/gi;
+    let m;
+    let big = false;
+    while ((m = dims.exec(tag))) {
+      if (Number(m[1]) >= 180) big = true;
+    }
+    if (big) score += 2;
     candidates.push({ src, score });
   }
   candidates.sort((a, b) => b.score - a.score);
   const best = candidates.find((c) => c.score > 0);
   if (!best) return null;
+  if (/^data:image\//i.test(best.src)) return best.src;
   try {
     return new URL(best.src, baseUrl).toString();
   } catch {
@@ -46,30 +58,55 @@ export function extractQrImageFromHtml(html, baseUrl) {
   }
 }
 
-function looksLikeImageUrl(url) {
-  return /\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(String(url || ''));
+function dataUriToImage(uri) {
+  const m = /^data:(image\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,(.+)$/i.exec(uri);
+  if (!m) return null;
+  try {
+    const buffer = Buffer.from(m[2], 'base64');
+    if (!buffer.length) return null;
+    return { source: buffer, contentType: m[1].toLowerCase(), filename: `qris.${m[1].toLowerCase() === 'image/png' ? 'png' : 'jpg'}` };
+  } catch {
+    return null;
+  }
 }
 
+function imageExtension(contentType) {
+  if (contentType.includes('png')) return 'png';
+  if (contentType.includes('webp')) return 'webp';
+  if (contentType.includes('gif')) return 'gif';
+  return 'jpg';
+}
+
+async function downloadImage(url, depth = 0) {
+  if (/^data:image\//i.test(url)) return dataUriToImage(url);
+  const res = await fetch(url, {
+    redirect: 'follow',
+    headers: { Accept: 'image/*,text/html;q=0.9,*/*;q=0.1' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) return null;
+  const type = (res.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+  if (type.startsWith('image/')) {
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (!buffer.length) return null;
+    return { source: buffer, contentType: type, filename: `qris.${imageExtension(type)}` };
+  }
+  if (type.includes('html') && depth < 2) {
+    const html = await res.text();
+    const img = extractQrImageFromHtml(html, res.url || url);
+    if (!img) return null;
+    return downloadImage(img, depth + 1);
+  }
+  return null;
+}
+
+/** Unduh gambar QR SekaliPay dan kembalikan buffer siap kirim ke Telegram. */
 export async function resolveQrImage(data) {
   const url = qrCandidate(data);
   if (!url) return null;
-
   try {
-    const res = await fetch(url, {
-      redirect: 'follow',
-      headers: { Accept: 'image/*,text/html;q=0.9,*/*;q=0.1' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return null;
-    const type = (res.headers.get('content-type') || '').toLowerCase();
-    if (type.startsWith('image/')) return url;
-    if (type.includes('html')) {
-      const html = await res.text();
-      return extractQrImageFromHtml(html, res.url || url);
-    }
-    return null;
+    return await downloadImage(url);
   } catch {
-    // Bila server bot gagal mengambil URL, kirim URL hanya jika jelas file gambar.
-    return looksLikeImageUrl(url) ? url : null;
+    return null;
   }
 }

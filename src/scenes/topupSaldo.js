@@ -12,6 +12,7 @@ import {
   updateTopup,
 } from '../services/topup.js';
 import { createTopupInvoice, isQrisActive, listPaymentChannels, channelIsOn, estimateChannelFee } from '../services/gateway/qris.js';
+import { sendPhotoBuffer } from '../services/telegramUpload.js';
 import { api } from '../api/client.js';
 import { balanceMenuKeyboard, topupAmountKeyboard, topupPayKeyboard } from '../keyboards/order.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
@@ -282,7 +283,14 @@ export async function handleTopupText(ctx, session, user, text) {
     const kb = { reply_markup: { inline_keyboard: kbRows } };
     if (result.qrImage) {
       try {
-        return await retryNet(() => ctx.replyWithPhoto(result.qrImage, { caption: lines, parse_mode: 'HTML', ...kb }));
+        const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
+        return await sendPhotoBuffer(chatId, result.qrImage.source, {
+          filename: result.qrImage.filename || 'qris.jpg',
+          contentType: result.qrImage.contentType || 'image/jpeg',
+          caption: lines,
+          parse_mode: 'HTML',
+          reply_markup: kb.reply_markup,
+        });
       } catch {
         /* kirim teks */
       }

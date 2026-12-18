@@ -21,6 +21,7 @@ import { escapeHtml, rupiah } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
 import { friendlyError, isPostpaid, purchaseCheck, lockStockForOrder, releaseStockLock } from '../services/resellerApi.js';
 import { createOrderInvoice, isQrisActive } from '../services/gateway/qris.js';
+import { sendPhotoBuffer } from '../services/telegramUpload.js';
 import { retryNet } from '../services/netRetry.js';
 import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
 import { formatDate } from '../ui/format.js';
@@ -543,7 +544,14 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       const kb = { reply_markup: { inline_keyboard: kbRows } };
       if (created.qrImage) {
         try {
-          const sent = await retryNet(() => ctx.replyWithPhoto(created.qrImage, { caption: lines, parse_mode: 'HTML', ...kb }));
+          const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
+          const sent = await sendPhotoBuffer(chatId, created.qrImage.source, {
+            filename: created.qrImage.filename || 'qris.jpg',
+            contentType: created.qrImage.contentType || 'image/jpeg',
+            caption: lines,
+            parse_mode: 'HTML',
+            reply_markup: kb.reply_markup,
+          });
           if (sent?.message_id) updateOrder(inv.id, { chat_id: sent.chat?.id || ctx.chat?.id, message_id: sent.message_id });
           return;
         } catch {
