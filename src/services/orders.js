@@ -14,7 +14,7 @@ import { getUserById } from '../db/users.js';
 import { creditBalance, debitBalance, getBalance } from '../db/balance.js';
 import { logAdmin } from '../db/adminLog.js';
 import { upsertJob, updateJob } from '../db/provider.js';
-import { commitOrderDeposit, releaseOrderDeposit, reserveForOrder, ensureDepositFresh, refreshDeposit } from './deposit.js';
+import { commitOrderDeposit, releaseOrderDeposit, reserveForOrder, ensureDepositFresh, refreshDeposit, depositSummary } from './deposit.js';
 import { reserveDeposit } from '../db/deposit.js';
 import { notifyAdmin, notifyUser } from './notify.js';
 import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail, fetchBalance, releaseStockLock } from './resellerApi.js';
@@ -397,8 +397,21 @@ async function holdWaitingBalance(order, reasonText = 'Saldo SekaliPay belum cuk
   releaseOrderDeposit(waiting.code);
   await pushOrderStatus(waiting).catch(() => {});
   if (before.provider_status !== 'waiting_balance' || before.status !== 'processing') {
+    const dep = depositSummary();
+    const depText =
+      `Saldo API: ${dep.balance === null ? '-' : rupiah(dep.balance)}\n` +
+      `Hold order lain: ${rupiah(dep.reserved)}\n` +
+      `Tersedia: ${dep.available === null ? '-' : rupiah(dep.available)}`;
     await notifyAdmin(
-      `⏳ <b>Order menunggu saldo SekaliPay</b>\n<blockquote>Order: #${waiting.id} (${escapeHtml(waiting.code)})\nLayanan: ${escapeHtml(waiting.service_name)}\nModal: ${rupiah(waiting.cost_amount)}\nAlasan: ${escapeHtml(reasonText)}</blockquote>Order tidak digagalkan. Bot akan mengirim ulang otomatis setelah saldo SekaliPay cukup.`,
+      `⏳ <b>Order menunggu saldo SekaliPay</b>\n<blockquote>Order: #${waiting.id} (${escapeHtml(waiting.code)})\nLayanan: ${escapeHtml(waiting.service_name)}\nModal: ${rupiah(waiting.cost_amount)}\n${depText}\nAlasan: ${escapeHtml(reasonText)}</blockquote>Order tidak digagalkan. Bot akan mengirim ulang otomatis setelah saldo SekaliPay cukup.`,
+      {
+        reply_markup: {
+          inline_keyboard: [[
+            { text: '🔁 Coba Lagi', callback_data: `adm:ord:retry:${waiting.id}`, style: 'primary' },
+            { text: '📄 Detail', callback_data: `adm:ord:view:${waiting.id}` },
+          ]],
+        },
+      },
     ).catch(() => {});
   }
   return getOrder(waiting.id);
@@ -672,8 +685,13 @@ export async function refundOrderManual(adminId, orderId, note = '') {
 export async function retryOrder(adminId, orderId) {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
-  if (order.status !== 'failed') return { ok: false, reason: `Hanya order gagal yang bisa diulang (status: ${order.status}).` };
+  const waitingBalance = order.status === 'processing' && order.provider_status === 'waiting_balance';
+  if (order.status !== 'failed' && !waitingBalance) {
+    return { ok: false, reason: `Hanya order gagal atau menunggu saldo yang bisa diulang (status: ${order.status}${order.provider_status ? `/${order.provider_status}` : ''}).` };
+  }
   releaseOrderDeposit(order.code);
+  // Order menunggu saldo: ambil saldo terbaru dulu sebelum mencoba lagi.
+  if (waitingBalance) await refreshDeposit();
   const serviceRow = getServiceRow(order.service_id);
   const qty = Math.max(1, Number(order.qty) || 1);
   const primaryCost = serviceRow ? Math.round((Number(serviceRow.cost_amount) || 0) * qty) : null;

@@ -101,7 +101,7 @@ export async function handleOrderAdminCallback(ctx, parts) {
     const fresh = result.order;
     return editOrReply(
       ctx,
-      `🔁 <b>Order #${orderId} dicoba ulang</b>\n<blockquote>Status: ${escapeHtml(fresh.status)}\nProvider Ref: ${escapeHtml(fresh.provider_ref || '-')}${fresh.error ? `\nError: ${escapeHtml(fresh.error)}` : ''}</blockquote>`,
+      `🔁 <b>Order #${orderId} dicoba ulang</b>\n<blockquote>Status: ${escapeHtml(fresh.status)}${fresh.provider_status ? `\nProvider Status: ${escapeHtml(fresh.provider_status)}` : ''}\nProvider Ref: ${escapeHtml(fresh.provider_ref || '-')}${fresh.error ? `\nError: ${escapeHtml(fresh.error)}` : ''}</blockquote>${fresh.provider_status === 'waiting_balance' ? 'Saldo SekaliPay masih belum cukup. Order tetap menunggu dan dicoba otomatis.' : ''}`,
       keyboard([[button('📄 Detail', `adm:ord:view:${order.id}`)], [button('🏠 Menu Utama', 'm:main')]]),
     );
   }
