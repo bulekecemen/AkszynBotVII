@@ -230,17 +230,24 @@ export async function handleQrisCallback(rawBody, signature) {
 
 export const ORDER_PAYMENT_TTL_MINS = 15;
 
-/** Buat invoice QRIS untuk order (masa berlaku dari respons provider). */
-export async function createOrderInvoice(order) {
-  if (!isQrisActive()) return { ok: false, reason: 'Pembayaran QRIS otomatis nonaktif.' };
+/** Buat invoice pembayaran order memakai channel SekaliPay (QRIS/VA/E-Wallet, sesuai pilihan). */
+export async function createOrderInvoice(order, service = null) {
+  if (!isQrisActive()) return { ok: false, reason: 'Pembayaran otomatis nonaktif.' };
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (!['draft', 'awaiting_payment'].includes(order.status)) return { ok: false, reason: 'Order ini sudah diproses.' };
-  const channel = await pickQrisChannel();
-  if (!channel?.service) return { ok: false, reason: 'Channel QRIS otomatis belum tersedia di provider.' };
+  let channel = null;
+  try {
+    channel = service ? await pickChannel(service) : await pickQrisChannel();
+  } catch (err) {
+    console.error('[qris] gagal ambil channel order:', err?.code || err?.message);
+    return { ok: false, reason: 'Daftar metode pembayaran belum bisa diambil. Coba lagi nanti.' };
+  }
+  if (!channel?.service) return { ok: false, reason: 'Metode pembayaran tidak ditemukan di provider.' };
+  if (!channelIsOn(channel)) return { ok: false, reason: `Metode ${channel.name || channel.service} sedang sementara tidak tersedia. Pilih metode lain.` };
   const min = Number(channel.minimum) || 0;
   const max = Number(channel.maximum) || 0;
   if ((min && order.sell_amount < min) || (max && order.sell_amount > max)) {
-    return { ok: false, reason: `Nominal order di luar batas QRIS (${rupiah(min)} – ${rupiah(max)}).` };
+    return { ok: false, reason: `Nominal order di luar batas ${channel.name || 'metode'} (${rupiah(min)} – ${rupiah(max)}).` };
   }
   const invoiceRef = `INV-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
   try {
@@ -260,10 +267,22 @@ export async function createOrderInvoice(order) {
     const paymentLinks = paymentLinksOf(data);
     const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
     const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
-    return { ok: true, order: updated, qrImage, expiresAt, paymentLink, paymentLinks, qrLink, data };
+    return {
+      ok: true,
+      order: updated,
+      qrImage,
+      expiresAt,
+      paymentLink,
+      paymentLinks,
+      qrLink,
+      data,
+      channelName: channel.name || channel.service,
+      channelType: channel.type || '',
+      virtualAccount: data.virtual_account || null,
+    };
   } catch (err) {
     console.error('[qris] gagal buat invoice order:', err?.code || err?.message);
-    return { ok: false, reason: 'Gagal membuat tagihan QRIS. Coba lagi nanti.' };
+    return { ok: false, reason: 'Gagal membuat tagihan pembayaran. Coba lagi nanti.' };
   }
 }
 

@@ -20,7 +20,7 @@ import { answerCb, respondText } from '../ui/respond.js';
 import { escapeHtml, rupiah } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
 import { friendlyError, isPostpaid, purchaseCheck, lockStockForOrder, releaseStockLock } from '../services/resellerApi.js';
-import { createOrderInvoice, isQrisActive } from '../services/gateway/qris.js';
+import { createOrderInvoice, isQrisActive, listPaymentChannels, channelIsOn } from '../services/gateway/qris.js';
 import { sendPhotoBuffer } from '../services/telegramUpload.js';
 import { retryNet } from '../services/netRetry.js';
 import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
@@ -519,9 +519,44 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       return respondText(ctx, { text: manualPaymentText(updated), keyboard: manualPaymentKeyboard(updated.id) });
     }
     if (method === 'qris') {
-      await answerCb(ctx, 'Membuat invoice QRIS...');
-      if (!isQrisActive()) return answerCb(ctx, 'Pembayaran QRIS otomatis nonaktif.', true);
-      const created = await createOrderInvoice(order);
+      if (!isQrisActive()) return answerCb(ctx, 'Pembayaran otomatis nonaktif.', true);
+      if (!['draft', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
+      await answerCb(ctx);
+      let channels = [];
+      try {
+        channels = await listPaymentChannels({ force: true });
+      } catch (err) {
+        return respondText(ctx, {
+          text: '❌ Daftar metode pembayaran SekaliPay belum bisa diambil. Coba lagi nanti.',
+          keyboard: confirmKeyboard(order, { balance: getBalance(user.id), voucherEnabled: config.voucherEnabled }),
+        });
+      }
+      if (!channels.length) {
+        return respondText(ctx, {
+          text: 'Belum ada metode pembayaran yang tersedia di SekaliPay.',
+          keyboard: confirmKeyboard(order, { balance: getBalance(user.id), voucherEnabled: config.voucherEnabled }),
+        });
+      }
+      const rows = channels.map((c) => {
+        const on = channelIsOn(c);
+        return [button(`${on ? '✅' : '⏸'} ${c.name || c.service}`, `pay:chan:${order.id}:${c.service}`)];
+      });
+      rows.push([button('◀️ Kembali', `svc:${order.service_id}`), button('❌ Batalkan Order', `order:cancel:${order.id}`)]);
+      return respondText(ctx, {
+        text: [
+          `💳 <b>Pilih Metode Pembayaran — Order #${order.id}</b>`,
+          `<blockquote>Total: <b>${rupiah(order.sell_amount)}</b></blockquote>`,
+          'Pilih salah satu metode dari SekaliPay. Metode bertanda ⏸ sedang sementara tidak tersedia.',
+        ].join('\n'),
+        keyboard: keyboard(rows),
+      });
+    }
+    if (method === 'chan') {
+      const service = parts.slice(3).join(':');
+      if (!isQrisActive()) return answerCb(ctx, 'Pembayaran otomatis nonaktif.', true);
+      if (!['draft', 'awaiting_payment'].includes(order.status)) return answerCb(ctx, 'Order sudah diproses.', true);
+      await answerCb(ctx, 'Membuat tagihan...');
+      const created = await createOrderInvoice(order, service || null);
       if (!created.ok) {
         return respondText(ctx, {
           text: `❌ ${escapeHtml(created.reason)}`,
@@ -530,15 +565,20 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       }
       session.flow = null;
       const inv = created.order;
+      const channelName = created.channelName || 'SekaliPay';
       const totalBill = Number(created.data?.amount) || Number(inv.sell_amount) || 0;
       const payLinks = Array.isArray(created.paymentLinks) && created.paymentLinks.length
         ? created.paymentLinks
         : (created.paymentLink ? [{ key: 'payment_link', label: 'Link Pembayaran', url: created.paymentLink }] : []);
       const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
       const lines = [
-        `🧾 <b>Invoice QRIS Order #${inv.id}</b>`,
-        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nHarga: ${rupiah(inv.sell_amount)}${totalBill !== Number(inv.sell_amount) ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
-        created.qrImage ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Status pesan ini berubah otomatis setelah pembayaran masuk.' : 'Buka tautan pembayaran di bawah untuk membayar QRIS.',
+        `🧾 <b>Tagihan ${escapeHtml(channelName)} — Order #${inv.id}</b>`,
+        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nMetode: ${escapeHtml(channelName)}\nHarga: ${rupiah(inv.sell_amount)}${totalBill !== Number(inv.sell_amount) ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}${created.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(created.virtualAccount)}</code>` : ''}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
+        created.qrImage
+          ? 'Scan QR di atas, atau bayar lewat link pembayaran di bawah. Status pesan ini berubah otomatis setelah pembayaran masuk.'
+          : created.virtualAccount
+            ? 'Bayar ke nomor Virtual Account di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.'
+            : 'Buka tautan pembayaran di bawah untuk menyelesaikan pembayaran. Status pesan ini berubah otomatis setelah pembayaran masuk.',
         ...(linkLines.length ? ['', '<b>Link Pembayaran:</b>', ...linkLines] : []),
       ].join('\n');
       const kbRows = [];

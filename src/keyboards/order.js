@@ -7,7 +7,7 @@ export function confirmKeyboard(order, { balance = 0, voucherEnabled = false } =
   const rows = [];
   const enough = Number(balance) >= Number(order.sell_amount);
   if (enough) rows.push([button(`💳 Bayar dengan Saldo (${rupiah(order.sell_amount)})`, `pay:bal:${order.id}`)]);
-  if (isAutoTopupEnabled()) rows.push([button(`📱 Bayar QRIS (${rupiah(order.sell_amount)})`, `pay:qris:${order.id}`)]);
+  if (isAutoTopupEnabled()) rows.push([button(`💳 Pilih Metode Bayar (${rupiah(order.sell_amount)})`, `pay:qris:${order.id}`)]);
   rows.push([button('💸 Transfer Manual', `pay:manual:${order.id}`)]);
   if (voucherEnabled && !order.voucher_code) rows.push([button('🎟️ Pakai Voucher', `voucher:use:${order.id}`)]);
   rows.push([button('❌ Batalkan Order', `order:cancel:${order.id}`)]);
