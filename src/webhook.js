@@ -107,6 +107,8 @@ export function createProviderWebhookHandler() {
     if (processed.size > 5000) processed.delete(processed.values().next().value);
     res.json({ status: 'ok' });
     processProviderEvent(event, payload).catch(async (err) => {
+      // Lepas kunci dedupe agar event yang sama bisa diproses ulang bila dikirim lagi.
+      processed.delete(key);
       console.error('[webhook] proses gagal:', err);
       await notifyAdmin(`⚠️ <b>Webhook gagal diproses</b>\nEvent: ${escapeHtml(event)}\n${escapeHtml(err.message || '')}`);
     });

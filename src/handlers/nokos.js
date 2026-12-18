@@ -28,7 +28,7 @@ export async function showNokos(ctx, user) {
   const rows = [];
   for (const s of services.slice(0, 8)) rows.push([itemButton(s)]);
   for (const o of activeOrders.slice(0, 3)) {
-    rows.push([button(`🔄 Perpanjang #${o.id}`, `b:start:${o.service_id}`), button(`🗑️ Hapus #${o.id}`, `order:cancel:${o.id}`)]);
+    rows.push([button(`🔄 Perpanjang #${o.id}`, `b:start:${o.service_id}`), button(`📄 Detail #${o.id}`, `hist:detail:${o.id}`)]);
   }
   rows.push([button('🏠 Menu Utama', 'm:main')]);
   return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });

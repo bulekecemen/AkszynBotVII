@@ -24,6 +24,7 @@ export function storeSettings() {
     receiptColor: getSetting('receipt_color', '#5b3df5') || '#5b3df5',
     receiptFooter: getSetting('receipt_footer', 'Terima kasih sudah berbelanja!') || 'Terima kasih sudah berbelanja!',
     archiveHideBuy: getSetting('receipt_archive_hide_buy', '1') === '1',
+    publicUrlOverride: getSetting('public_url_override', '') || '',
   };
 }
 
@@ -41,6 +42,7 @@ export const PANEL_KEYS = [
   'store_name', 'banner_active', 'banner_text', 'banner_menu_file_id', 'menu_photo_file_id', 'announcement',
   'support_contact', 'store_about', 'join1_url', 'join2_url', 'bot_username', 'maintenance_mode',
   'receipt_logo', 'receipt_color', 'receipt_footer', 'receipt_archive_hide_buy', 'public_url_override',
+  'manual_payment_info', 'store_tagline',
 ];
 
 export function resetPanelSettings() {

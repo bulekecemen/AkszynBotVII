@@ -40,7 +40,9 @@ export async function showAdminPanel(ctx) {
 export async function handleAdminCallback(ctx, session, rest) {
   const [section, ...args] = rest;
   // Setiap tombol panel memulai aksi baru; prompt teks lama dibuang.
-  session.admin = null;
+  // Kirim/jadwalkan broadcast masih membutuhkan isi prompt (pesan & target) dari session.admin.
+  const keepBroadcastDraft = section === 'bcast' && ['send', 'sched'].includes(args[0]);
+  if (!keepBroadcastDraft) session.admin = null;
   if (!section || section === 'home' || section === 'menu') {
     await answerCb(ctx);
     return showAdminPanel(ctx);

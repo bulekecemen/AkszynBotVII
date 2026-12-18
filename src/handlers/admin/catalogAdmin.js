@@ -1,7 +1,7 @@
 import { config } from '../../config.js';
 import { api } from '../../api/client.js';
 import { getDb } from '../../db/index.js';
-import { getServiceRow, listServices, deleteService, updateService, ensureCategory, listCategories, catalogInfo } from '../../db/catalog.js';
+import { getServiceRow, listServices, deleteService, updateService, listCategories, catalogInfo } from '../../db/catalog.js';
 import { logAdmin } from '../../db/adminLog.js';
 import { getSetting } from '../../db/settings.js';
 import { catalogStatus, hiddenSmmItems, markupSettings, recomputeSellAmounts, saveMarkup, syncCatalog } from '../../services/catalog.js';
@@ -225,8 +225,9 @@ export async function handleCatalogAdminText(ctx, session, admin, text) {
     }
     if (admin.step === 'category') {
       const key = value.toLowerCase();
-      if (!listCategories(true).some((c) => c.key === key)) return ctx.reply('Kategori tidak dikenal. Pilih salah satu key yang tersedia.');
-      const categoryId = ensureCategory({ key, name: key, sortOrder: 50 });
+      const category = listCategories(true).find((c) => c.key === key);
+      if (!category) return ctx.reply('Kategori tidak dikenal. Pilih salah satu key yang tersedia.');
+      const categoryId = category.id;
       const db = getDb();
       const info = db
         .prepare(

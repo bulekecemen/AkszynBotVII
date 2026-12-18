@@ -82,6 +82,9 @@ export function createManualTopup(user, amount) {
 export function markTopupTransfer(topupId) {
   const topup = getTopup(topupId);
   if (!topup) return { ok: false, reason: 'Topup tidak ditemukan.' };
+  if (!['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) {
+    return { ok: false, reason: `Topup berstatus ${topup.status}.` };
+  }
   if (topup.status === 'awaiting_payment') updateTopup(topupId, { status: 'waiting_manual' });
   const fresh = getTopup(topupId);
   const user = getUserById(fresh.user_id);
@@ -101,7 +104,11 @@ export function markTopupTransfer(topupId) {
 }
 
 export function attachTopupProof(topupId, fileId) {
-  updateTopup(topupId, { proof_file_id: fileId, status: 'waiting_manual' });
+  const topup = getTopup(topupId);
+  if (!topup) return null;
+  const patch = { proof_file_id: fileId };
+  if (['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) patch.status = 'waiting_manual';
+  updateTopup(topupId, patch);
   return getTopup(topupId);
 }
 

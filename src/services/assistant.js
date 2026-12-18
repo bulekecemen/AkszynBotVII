@@ -153,7 +153,9 @@ export function topQuestions(limit = 5) {
 
 export function unansweredQuestions(limit = 5) {
   return getDb()
-    .prepare("SELECT content, created_at FROM ai_chat_logs WHERE role = 'assistant' AND context_ref LIKE '%miss%' ORDER BY id DESC LIMIT ?")
+    .prepare(
+      "SELECT a.content, a.created_at, u.telegram_id FROM ai_chat_logs a LEFT JOIN users u ON u.id = a.user_id WHERE a.role = 'assistant' AND a.context_ref LIKE '%miss%' ORDER BY a.id DESC LIMIT ?",
+    )
     .all(limit);
 }
 

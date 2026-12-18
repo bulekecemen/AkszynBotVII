@@ -59,7 +59,8 @@ export async function handleAssistantAdmin(ctx, session, rest) {
     const rows = unansweredQuestions(10);
     const kb = [];
     for (const row of rows.slice(0, 5)) {
-      kb.push([button(`✉️ Balas: ${String(row.content || '').slice(0, 28)}`, `adm:ai:reply:${row.user_id || 0}`)]);
+      if (!row.telegram_id) continue;
+      kb.push([button(`✉️ Balas: ${String(row.content || '').slice(0, 28)}`, `adm:ai:reply:${row.telegram_id}`)]);
     }
     return respondText(ctx, {
       text: `❓ <b>Pertanyaan Belum Terjawab</b>\n<blockquote>${rows.map((r) => `${formatDate(r.created_at)} · ${escapeHtml(String(r.content || '').slice(0, 120))}`).join('\n') || 'Tidak ada pertanyaan yang belum terjawab.'}</blockquote>`,
@@ -68,7 +69,7 @@ export async function handleAssistantAdmin(ctx, session, rest) {
   }
   if (action === 'reply') {
     await answerCb(ctx);
-    const target = rest[2];
+    const target = rest[1];
     session.admin = { action: 'ai_reply', target };
     return respondText(ctx, { text: '✉️ Kirim balasan manual ke user (akan dikirim oleh bot).', keyboard: keyboard([[button('❌ Batal', 'adm:ai')]]) });
   }

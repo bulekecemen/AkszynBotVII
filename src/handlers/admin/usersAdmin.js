@@ -102,11 +102,24 @@ async function showWaitingBalanceOrders(ctx) {
   return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard(kb) });
 }
 
+async function showUserTransactions(ctx, user) {
+  const txs = listTransactions(user.id, 10);
+  const lines = ['💸 <b>Mutasi Saldo</b>', `<blockquote>${user.username ? `@${escapeHtml(user.username)}` : escapeHtml(user.first_name || '-')} · <code>${user.telegram_id}</code>\nSaldo: ${rupiah(user.balance)}</blockquote>`];
+  lines.push(`<blockquote>${txs.map((tx) => `${tx.amount >= 0 ? '+' : '-'}${rupiah(Math.abs(tx.amount))} · ${escapeHtml(tx.type)} · ${formatDate(tx.created_at)}${tx.note ? `\n   ${escapeHtml(tx.note)}` : ''}`).join('\n') || 'Belum ada mutasi.'}</blockquote>`);
+  return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard([[button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]) });
+}
+
 export async function handleUsersAdmin(ctx, session, rest) {
   const action = rest[0];
   if (!action) {
     await answerCb(ctx);
     return viewUsersAdmin(ctx);
+  }
+  if (action === 'txq') {
+    await answerCb(ctx);
+    const user = findUser(rest[1]);
+    if (!user) return respondText(ctx, { text: 'User tidak ditemukan.', keyboard: keyboard([[button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]) });
+    return showUserTransactions(ctx, user);
   }
   if (action === 'find') {
     await answerCb(ctx);
@@ -158,14 +171,11 @@ export async function handleUsersAdminText(ctx, session, admin, text) {
       ]),
     });
   }
-  if (admin.action === 'usr:tx' || admin.action === 'usr:txq') {
+  if (admin.action === 'usr:tx') {
     session.admin = null;
     const user = findUser(text);
     if (!user) return ctx.reply('User tidak ditemukan.');
-    const txs = listTransactions(user.id, 10);
-    const lines = ['💸 <b>Mutasi Saldo</b>', `<blockquote>${user.username ? `@${escapeHtml(user.username)}` : escapeHtml(user.first_name || '-')} · <code>${user.telegram_id}</code>\nSaldo: ${rupiah(user.balance)}</blockquote>`];
-    lines.push(`<blockquote>${txs.map((tx) => `${tx.amount >= 0 ? '+' : '-'}${rupiah(Math.abs(tx.amount))} · ${escapeHtml(tx.type)} · ${formatDate(tx.created_at)}${tx.note ? `\n   ${escapeHtml(tx.note)}` : ''}`).join('\n') || 'Belum ada mutasi.'}</blockquote>`);
-    return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard([[button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]]) });
+    return showUserTransactions(ctx, user);
   }
   return false;
 }

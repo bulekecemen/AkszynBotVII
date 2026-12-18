@@ -494,9 +494,16 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       await answerCb(ctx, 'Memproses pembayaran saldo...');
       const result = await payOrderWithBalance(order.id, user);
       if (!result.ok) {
+        if (result.reason === 'Saldo tidak cukup.') {
+          await respondText(ctx, {
+            text: `${t(langOf(user), 'insufficient')}\n${t(langOf(user), 'topupHint')}`,
+            keyboard: keyboard([[button('💰 Isi Saldo', 'bal:menu')], [button('◀️ Kembali', `svc:${order.service_id}`)]]),
+          });
+          return;
+        }
         await respondText(ctx, {
-          text: `${t(langOf(user), 'insufficient')}\n${t(langOf(user), 'topupHint')}`,
-          keyboard: keyboard([[button('💰 Isi Saldo', 'bal:menu')], [button('◀️ Kembali', `svc:${order.service_id}`)]]),
+          text: `❌ ${escapeHtml(result.reason)}`,
+          keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
         });
         return;
       }

@@ -51,7 +51,7 @@ function rootKeyboard(owner) {
     });
     rows.push(row);
   }
-  rows.push([button('♻️ Reset Semua ke .env', 'adm:env:resetall')]);
+  if (owner) rows.push([button('♻️ Reset Semua ke .env', 'adm:env:resetall')]);
   rows.push([button('🔌 Koneksi API', 'adm:conn'), button('⚙️ Panel Admin', 'adm:home')]);
   return keyboard(rows);
 }
@@ -196,6 +196,7 @@ export async function handleEnvAdmin(ctx, session, args) {
     return showKey(ctx, def);
   }
   if (action === 'resetall') {
+    if (!owner) return answerCb(ctx, 'Hanya OWNER yang bisa mengembalikan semua pengaturan ke .env.', true);
     await answerCb(ctx);
     return respondText(ctx, {
       text: '♻️ <b>Reset Semua Pengaturan .env</b>\n<blockquote>Semua nilai yang diubah dari panel akan dihapus dan kembali mengikuti file .env.</blockquote>Yakin?',
@@ -203,6 +204,7 @@ export async function handleEnvAdmin(ctx, session, args) {
     });
   }
   if (action === 'resetall_yes') {
+    if (!owner) return answerCb(ctx, 'Hanya OWNER yang bisa mengembalikan semua pengaturan ke .env.', true);
     resetAllEnvValues();
     logAdmin(ctx.from.id, 'env_reset_all', 'settings', 'env');
     await answerCb(ctx, '♻️ Semua dikembalikan ke .env.');

@@ -180,9 +180,10 @@ export async function handleBalanceCallback(ctx, session, user, parts) {
   }
   if (action === 'sent') {
     const topup = getTopup(Number(parts[2]));
-    if (!topup) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    if (!topup || Number(topup.user_id) !== Number(user.id)) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    const marked = markTopupTransfer(topup.id);
+    if (!marked.ok) return answerCb(ctx, marked.reason, true);
     await answerCb(ctx, 'Konfirmasi dikirim ke admin.');
-    markTopupTransfer(topup.id);
     return respondText(ctx, {
       text: `✅ <b>Konfirmasi terkirim</b>\n<blockquote>Topup #${topup.id}\nTransfer: ${rupiah(topup.unique_amount)}</blockquote>Admin akan memeriksa bukti transfer dan menambahkan saldo Anda.`,
       keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
@@ -190,7 +191,10 @@ export async function handleBalanceCallback(ctx, session, user, parts) {
   }
   if (action === 'proof') {
     const topup = getTopup(Number(parts[2]));
-    if (!topup) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    if (!topup || Number(topup.user_id) !== Number(user.id)) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    if (!['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) {
+      return answerCb(ctx, `Topup berstatus ${topup.status}.`, true);
+    }
     await answerCb(ctx);
     session.awaitingProofTopupId = topup.id;
     return respondText(ctx, {
@@ -201,14 +205,14 @@ export async function handleBalanceCallback(ctx, session, user, parts) {
   if (action === 'cancel') {
     const topup = getTopup(Number(parts[2]));
     await answerCb(ctx);
-    if (topup && ['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) {
+    if (topup && Number(topup.user_id) === Number(user.id) && ['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) {
       updateTopup(topup.id, { status: 'rejected', note: 'Dibatalkan user' });
     }
     return respondText(ctx, { text: '❌ Permintaan isi saldo dibatalkan.', keyboard: keyboard([[button('💰 Isi Saldo', 'bal:menu')], [button('🏠 Menu Utama', 'm:main')]]) });
   }
   if (action === 'check') {
     const topup = getTopup(Number(parts[2]));
-    if (!topup) return answerCb(ctx, 'Topup tidak ditemukan.', true);
+    if (!topup || Number(topup.user_id) !== Number(user.id)) return answerCb(ctx, 'Topup tidak ditemukan.', true);
     await answerCb(ctx, 'Mengecek status...');
     if (!['paid', 'confirmed'].includes(topup.status) && topup.invoice_ref) {
       try {
@@ -305,9 +309,13 @@ export async function handleTopupPhoto(ctx, session) {
   const topup = getTopup(session.awaitingProofTopupId);
   const fileId = ctx.message?.photo?.[ctx.message.photo.length - 1]?.file_id;
   if (!topup || !fileId) return false;
+  session.awaitingProofTopupId = null;
+  if (!['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) {
+    await ctx.reply(`Topup #${topup.id} sudah berstatus ${topup.status}; bukti tidak disimpan.`);
+    return true;
+  }
   attachTopupProof(topup.id, fileId);
   markTopupTransfer(topup.id);
-  session.awaitingProofTopupId = null;
   await ctx.reply(`✅ Bukti transfer topup #${topup.id} diterima. Admin akan mengonfirmasi saldo Anda.`);
   return true;
 }
