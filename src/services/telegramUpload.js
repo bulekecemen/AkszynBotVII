@@ -115,6 +115,87 @@ export async function sendDocumentBuffer(chatId, buffer, options = {}) {
   });
 }
 
+function requestJson(pathname, payload, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify(payload));
+    const req = https.request(
+      {
+        hostname: 'api.telegram.org',
+        path: pathname,
+        method: 'POST',
+        agent: false,
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': body.length,
+          Connection: 'close',
+        },
+      },
+      (res) => {
+        const parts = [];
+        res.on('data', (chunk) => parts.push(chunk));
+        res.on('end', () => {
+          const raw = Buffer.concat(parts).toString('utf8');
+          let data = null;
+          try {
+            data = JSON.parse(raw);
+          } catch {
+            /* respons bukan JSON */
+          }
+          if (data?.ok) return resolve(data.result);
+          const description = data?.description || raw.slice(0, 200) || `HTTP ${res.statusCode}`;
+          const err = new Error(`${res.statusCode || ''} ${description}`.trim());
+          err.description = description;
+          err.statusCode = res.statusCode;
+          return reject(err);
+        });
+      },
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+/**
+ * Kirim foto langsung dari URL (mis. qr_link SekaliPay) tanpa mengunduh atau
+ * mengubah gambar di bot. Telegram yang mengambil gambar dari URL aslinya.
+ */
+export async function sendPhotoUrl(chatId, photoUrl, options = {}) {
+  const {
+    caption = '',
+    parse_mode = 'HTML',
+    reply_markup,
+    retries = 2,
+    timeoutMs = 15000,
+    delayMs = 1200,
+    totalTimeoutMs = 45000,
+  } = options;
+  const token = config.botToken;
+  if (!token) throw new Error('BOT_TOKEN belum diisi.');
+  const payload = { chat_id: chatId, photo: photoUrl };
+  if (caption) payload.caption = caption;
+  if (parse_mode) payload.parse_mode = parse_mode;
+  if (reply_markup) payload.reply_markup = reply_markup;
+  const pathname = `/bot${token}/sendPhoto`;
+  const deadline = Date.now() + totalTimeoutMs;
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 500) break;
+    try {
+      return await requestJson(pathname, payload, Math.min(timeoutMs, remaining));
+    } catch (err) {
+      lastErr = err;
+      const waitMs = delayMs * (attempt + 1);
+      if (attempt >= retries || !retryable(err) || Date.now() + waitMs >= deadline) throw err;
+      await sleep(waitMs);
+    }
+  }
+  throw lastErr || Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' });
+}
+
 async function sendBuffer(method, fileField, chatId, buffer, options) {
   const {
     filename, contentType, caption, parse_mode, reply_markup,

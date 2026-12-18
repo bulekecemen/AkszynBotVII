@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { config, isAutoTopupEnabled, qrisProviderName, qrisApiKeyValue } from '../../config.js';
 import { getDb } from '../../db/index.js';
 import { api } from '../../api/client.js';
-import { resolveQrImage } from '../qris.js';
 import { validateTopupAmount, updateTopup, creditAutoTopup, getTopup } from '../topup.js';
 import { getOrder, getOrderByInvoiceRef, updateOrder } from '../../db/orders.js';
 import { nowIso, tx } from '../../db/index.js';
@@ -132,31 +131,51 @@ export async function createTopupInvoice(user, amount, service = null) {
   const topup = getTopup(info.lastInsertRowid);
 
   try {
-    const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
-    logTopupResponse('topup', res);
-    const data = res?.data || {};
+    let res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
+    let data = res?.data || {};
+    // Bila qr_link/link pembayaran belum ada, ulangi POST dengan ref_id yang SAMA (idempoten).
+    let retries = 0;
+    while (!data.qr_link && !data.payment_url && !data.payment_link && retries < 5) {
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      try {
+        res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
+        data = res?.data || {};
+      } catch (retryErr) {
+        if (retryErr?.code === 'REF_ID_ALREADY_EXIST') {
+          const old = await api.trxDetail(invoiceRef);
+          data = old?.data || data;
+        } else {
+          throw retryErr;
+        }
+      }
+      retries += 1;
+    }
     const realRef = data.ref_id || invoiceRef;
     // Total bayar final selalu dari field amount respons POST /v1/balance.
     const totalBill = Number(data.amount) || value;
+    const price = Number(data.price) > 0 ? Number(data.price) : value;
     const expiresAt = data.expired_at || data.expires_at || fallbackExpiry;
     updateTopup(topup.id, {
       invoice_ref: realRef,
+      provider_invoice: data.invoice || null,
+      price,
       channel: data.payment_code || channel.service,
       unique_amount: totalBill,
       expires_at: expiresAt,
     });
-    const qrImage = await resolveQrImage(data);
     const paymentLinks = paymentLinksOf(data);
     const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
     const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
     return {
       ok: true,
       topup: getTopup(topup.id),
-      qrImage,
+      qrImage: null,
       paymentLink,
       paymentLinks,
       qrLink,
       data,
+      price,
+      totalBill,
       channelName: channel.name || channel.service,
       channelType: channel.type || '',
       virtualAccount: data.virtual_account || null,
@@ -253,14 +272,13 @@ export async function createOrderInvoice(order, service = null) {
       expires_at: expiresAt,
       unique_amount: null,
     });
-    const qrImage = await resolveQrImage(data);
     const paymentLinks = paymentLinksOf(data);
     const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
     const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
     return {
       ok: true,
       order: updated,
-      qrImage,
+      qrImage: null,
       expiresAt,
       paymentLink,
       paymentLinks,
@@ -302,7 +320,39 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   return { ok: true, order: getOrder(order.id) };
 }
 
-/** Polling topup saldo QRIS: cek status bayar via GET /v1/trx/:ref (dipanggil sweep 60 detik, cadangan bila webhook belum diatur). */
+/** Cek satu topup otomatis: utama lewat mutasi credit topup yang cocok invoice, cadangan lewat detail trx. */
+export async function checkTopupPayment(topup) {
+  if (!topup) return { ok: false, reason: 'Topup tidak ditemukan.' };
+  // 1) Utama: mutation type=topup direction=credit dengan invoice yang cocok.
+  try {
+    const mut = await api.mutations({ type: 'topup', direction: 'credit', per_page: 20 });
+    const list = Array.isArray(mut?.data) ? mut.data : [];
+    const hit = list.find((m) => {
+      const inv = String(m?.invoice || '');
+      if (!inv) return false;
+      return inv === String(topup.provider_invoice || '') || inv === String(topup.invoice_ref || '');
+    });
+    if (hit) {
+      return creditAutoTopup(topup.invoice_ref, topup.price ?? topup.amount, 'Mutasi topup SekaliPay');
+    }
+  } catch {
+    /* lanjut cadangan */
+  }
+  // 2) Cadangan: GET /v1/trx/:ref menyatakan paid.
+  try {
+    const res = await api.trxDetail(topup.invoice_ref);
+    const status = String(res?.data?.status || '').toLowerCase();
+    if (['paid', 'completed', 'success', 'settled'].includes(status)) {
+      const paidPrice = Number(res?.data?.price) > 0 ? Number(res.data.price) : (topup.price ?? topup.amount);
+      return creditAutoTopup(topup.invoice_ref, paidPrice, 'Cek status QRIS otomatis');
+    }
+  } catch {
+    /* status belum bisa dicek */
+  }
+  return { ok: false, reason: 'Belum lunas.' };
+}
+
+/** Polling topup saldo QRIS: cek mutasi + status bayar via GET /v1/trx/:ref (dipanggil sweep 60 detik). */
 export async function pollQrisTopups(limit = 10) {
   if (!isQrisActive()) return 0;
   const rows = getDb()
@@ -313,12 +363,8 @@ export async function pollQrisTopups(limit = 10) {
     const topup = getTopup(row.id);
     if (!topup) continue;
     try {
-      const res = await api.trxDetail(topup.invoice_ref);
-      const status = String(res?.data?.status || '').toLowerCase();
-      if (['paid', 'completed', 'success', 'settled'].includes(status)) {
-        const result = creditAutoTopup(topup.invoice_ref, Number(res?.data?.amount) || topup.amount, 'Cek status QRIS otomatis');
-        if (result.ok) changed += 1;
-      }
+      const result = await checkTopupPayment(topup);
+      if (result.ok) changed += 1;
     } catch {
       /* status belum bisa dicek */
     }

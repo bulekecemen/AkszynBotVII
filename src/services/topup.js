@@ -7,7 +7,7 @@ import { logAdmin } from '../db/adminLog.js';
 import { notifyAdmin, notifyUser } from './notify.js';
 import { rupiah, escapeHtml } from '../ui/format.js';
 
-const ALLOWED = ['status', 'proof_file_id', 'note', 'admin_id', 'paid_at', 'chat_id', 'message_id', 'invoice_ref', 'channel', 'method', 'unique_amount', 'expires_at'];
+const ALLOWED = ['status', 'proof_file_id', 'note', 'admin_id', 'paid_at', 'chat_id', 'message_id', 'invoice_ref', 'channel', 'method', 'unique_amount', 'expires_at', 'price', 'provider_invoice'];
 
 export function getTopup(id) {
   return getDb().prepare('SELECT * FROM topups WHERE id = ?').get(Number(id)) || null;
@@ -143,12 +143,14 @@ export function creditAutoTopup(invoiceRef, amount, note = '') {
     const topup = db.prepare('SELECT * FROM topups WHERE invoice_ref = ?').get(String(invoiceRef));
     if (!topup) return { ok: false, reason: 'Invoice tidak ditemukan.' };
     if (['confirmed', 'paid'].includes(topup.status)) return { ok: false, reason: 'Invoice sudah dikreditkan.' };
-    const bonus = topupBonusFor(topup.amount);
-    creditBalance(topup.user_id, topup.amount, 'topup_auto', { topupId: topup.id, note: note || 'Topup QRIS otomatis' });
+    // Saldo yang dikreditkan = price dari respons SekaliPay (bukan amount total bayar).
+    const creditAmount = Number(topup.price) > 0 ? Number(topup.price) : Number(topup.amount) || Number(amount) || 0;
+    const bonus = topupBonusFor(creditAmount);
+    creditBalance(topup.user_id, creditAmount, 'topup_auto', { topupId: topup.id, note: note || 'Topup QRIS otomatis' });
     if (bonus > 0) creditBalance(topup.user_id, bonus, 'bonus', { topupId: topup.id, note: 'Bonus isi saldo' });
     updateTopup(topup.id, { status: 'paid', paid_at: nowIso() });
     const user = getUserById(topup.user_id);
-    notifyUser(user?.telegram_id, `✅ <b>Saldo masuk otomatis</b>\nNominal: ${rupiah(topup.amount)}${bonus > 0 ? ` + bonus ${rupiah(bonus)}` : ''}`).catch(() => {});
+    notifyUser(user?.telegram_id, `✅ <b>Saldo masuk otomatis</b>\nNominal: ${rupiah(creditAmount)}${bonus > 0 ? ` + bonus ${rupiah(bonus)}` : ''}`).catch(() => {});
     return { ok: true, topup: getTopup(topup.id) };
   });
 }

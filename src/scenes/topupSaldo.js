@@ -11,9 +11,8 @@ import {
   markTopupTransfer,
   updateTopup,
 } from '../services/topup.js';
-import { createTopupInvoice, isQrisActive, listPaymentChannels, channelIsOn, estimateChannelFee } from '../services/gateway/qris.js';
-import { sendDocumentBuffer } from '../services/telegramUpload.js';
-import { api } from '../api/client.js';
+import { createTopupInvoice, isQrisActive, listPaymentChannels, channelIsOn, estimateChannelFee, checkTopupPayment } from '../services/gateway/qris.js';
+import { sendPhotoUrl } from '../services/telegramUpload.js';
 import { balanceMenuKeyboard, topupAmountKeyboard, topupPayKeyboard } from '../keyboards/order.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
 import { answerCb, respondText } from '../ui/respond.js';
@@ -213,12 +212,7 @@ export async function handleBalanceCallback(ctx, session, user, parts) {
     await answerCb(ctx, 'Mengecek status...');
     if (!['paid', 'confirmed'].includes(topup.status) && topup.invoice_ref) {
       try {
-        const res = await api.trxDetail(topup.invoice_ref);
-        const status = String(res?.data?.status || '').toLowerCase();
-        if (['paid', 'completed', 'success', 'settled'].includes(status)) {
-          const { creditAutoTopup } = await import('../services/topup.js');
-          creditAutoTopup(topup.invoice_ref, topup.amount, 'Cek status QRIS');
-        }
+        await checkTopupPayment(topup);
       } catch {
         /* status belum bisa dicek */
       }
@@ -272,9 +266,9 @@ export async function handleTopupText(ctx, session, user, text) {
     const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
     const lines = [
       `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
-      `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
-      result.qrImage
-        ? 'QR asli dari SekaliPay ada di file di atas (gambar tidak diubah). Buka gambarnya lalu scan, atau bayar lewat link pembayaran di bawah. Saldo masuk otomatis setelah pembayaran terverifikasi.'
+      `<blockquote>Nominal saldo: ${rupiah(result.price || topup.price || topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
+      result.qrLink
+        ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Gambar QR diambil langsung dari link SekaliPay. Saldo masuk otomatis setelah pembayaran terverifikasi.'
         : result.virtualAccount
           ? 'Bayar ke nomor Virtual Account di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
           : 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran. Saldo masuk otomatis setelah terverifikasi.',
@@ -285,18 +279,16 @@ export async function handleTopupText(ctx, session, user, text) {
     kbRows.push([button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)]);
     kbRows.push([button('🏠 Menu Utama', 'm:main')]);
     const kb = { reply_markup: { inline_keyboard: kbRows } };
-    if (result.qrImage) {
+    if (result.qrLink) {
       try {
         const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
-        return await sendDocumentBuffer(chatId, result.qrImage.source, {
-          filename: result.qrImage.filename || 'qris.jpg',
-          contentType: result.qrImage.contentType || 'image/jpeg',
+        return await sendPhotoUrl(chatId, result.qrLink, {
           caption: lines,
           parse_mode: 'HTML',
           reply_markup: kb.reply_markup,
         });
       } catch {
-        /* kirim teks */
+        /* kirim teks dengan link */
       }
     }
     return retryNet(() => ctx.reply(lines, { parse_mode: 'HTML', ...kb }));
