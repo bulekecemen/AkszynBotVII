@@ -12,7 +12,7 @@ import {
   updateTopup,
 } from '../services/topup.js';
 import { createTopupInvoice, isQrisActive, listPaymentChannels, channelIsOn, estimateChannelFee } from '../services/gateway/qris.js';
-import { sendPhotoBuffer } from '../services/telegramUpload.js';
+import { sendDocumentBuffer } from '../services/telegramUpload.js';
 import { api } from '../api/client.js';
 import { balanceMenuKeyboard, topupAmountKeyboard, topupPayKeyboard } from '../keyboards/order.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
@@ -274,7 +274,7 @@ export async function handleTopupText(ctx, session, user, text) {
       `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
       `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
       result.qrImage
-        ? 'Scan QR di atas, atau bayar lewat link pembayaran di bawah. Saldo masuk otomatis setelah pembayaran terverifikasi.'
+        ? 'QR asli dari SekaliPay ada di file di atas (gambar tidak diubah). Buka gambarnya lalu scan, atau bayar lewat link pembayaran di bawah. Saldo masuk otomatis setelah pembayaran terverifikasi.'
         : result.virtualAccount
           ? 'Bayar ke nomor Virtual Account di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
           : 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran. Saldo masuk otomatis setelah terverifikasi.',
@@ -288,7 +288,7 @@ export async function handleTopupText(ctx, session, user, text) {
     if (result.qrImage) {
       try {
         const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
-        return await sendPhotoBuffer(chatId, result.qrImage.source, {
+        return await sendDocumentBuffer(chatId, result.qrImage.source, {
           filename: result.qrImage.filename || 'qris.jpg',
           contentType: result.qrImage.contentType || 'image/jpeg',
           caption: lines,

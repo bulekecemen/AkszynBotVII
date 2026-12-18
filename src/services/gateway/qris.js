@@ -14,17 +14,7 @@ function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 }
 
-// LOG SEMENTARA: catat field respons POST /v1/balance (termasuk qr_link) untuk cek QR.
-function logTopupResponse(tag, res) {
-  const data = res?.data && typeof res.data === 'object' ? res.data : {};
-  const safe = {};
-  for (const [key, value] of Object.entries(data)) {
-    if (typeof value === 'string' && value.length > 500) safe[key] = `${value.slice(0, 500)}...[${value.length}]`;
-    else if (value && typeof value === 'object') safe[key] = value;
-    else safe[key] = value;
-  }
-  console.log(`[qris-debug] POST /v1/balance (${tag}) response:`, JSON.stringify({ topLevelKeys: Object.keys(res || {}), dataKeys: Object.keys(data), data: safe }));
-}
+function logTopupResponse() {}
 
 /** Semua link pembayaran dari respons SekaliPay (tanpa duplikat, urutan tetap). */
 export function paymentLinksOf(data) {

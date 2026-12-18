@@ -1,8 +1,9 @@
 // Ambil gambar QRIS dari respons SekaliPay (POST /v1/balance).
 // Sumber QR hanya gambar dari link QR (qr_link) SekaliPay; payment_link bukan QR.
-// Gambar diunduh apa adanya dari SekaliPay lalu dikirim sebagai file ke Telegram,
-// tanpa digambar ulang, supaya QR yang tampil persis gambar dari SekaliPay.
-import crypto from 'node:crypto';
+// Gambar diunduh apa adanya dari SekaliPay lalu dikirim sebagai dokumen (file asli)
+// ke Telegram lewat sendDocument, tanpa kompresi dan tanpa digambar ulang, supaya
+// QR yang tampil persis gambar dari SekaliPay.
+
 
 const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
 
@@ -108,22 +109,12 @@ async function downloadImage(url, depth = 0) {
 /** Ambil gambar QR dari SekaliPay dan kembalikan buffer siap kirim ke Telegram. */
 export async function resolveQrImage(data) {
   const url = qrCandidate(data);
-  if (!url) {
-    console.log('[qris-debug] QR tidak ditemukan di respons (qr_link kosong).');
-    return null;
-  }
+  if (!url) return null;
   // QR diambil langsung dari link qr_link SekaliPay, tidak digambar ulang.
   try {
-    const img = await downloadImage(url);
-    if (!img) {
-      console.log('[qris-debug] Gagal unduh gambar QR dari:', url);
-      return null;
-    }
-    const sha = crypto.createHash('sha256').update(img.source).digest('hex').slice(0, 16);
-    console.log('[qris-debug] Gambar QR langsung dari SekaliPay:', JSON.stringify({ url, finalUrl: img.finalUrl || url, contentType: img.contentType, bytes: img.source.length, sha256_16: sha }));
-    return img;
+    return await downloadImage(url);
   } catch (err) {
-    console.log('[qris-debug] Error unduh QR:', url, err?.message || err);
+    console.error('[qris] gagal unduh gambar QR:', err?.message || err);
     return null;
   }
 }

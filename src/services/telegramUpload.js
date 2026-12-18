@@ -89,9 +89,42 @@ export async function sendPhotoBuffer(chatId, buffer, options = {}) {
   } = options;
   const token = config.botToken;
   if (!token) throw new Error('BOT_TOKEN belum diisi.');
+  return sendBuffer('sendPhoto', 'photo', chatId, buffer, {
+    filename, contentType, caption, parse_mode, reply_markup, retries, timeoutMs, delayMs, totalTimeoutMs,
+  });
+}
+
+/**
+ * Kirim file asli tanpa kompresi Telegram (sendDocument). Dipakai untuk gambar QRIS
+ * agar byte gambar dari SekaliPay tidak diubah/dikompresi dan QR tetap bisa discan.
+ */
+export async function sendDocumentBuffer(chatId, buffer, options = {}) {
+  const {
+    filename = 'qris.png',
+    contentType = 'image/png',
+    caption = '',
+    parse_mode = 'HTML',
+    reply_markup,
+    retries = 2,
+    timeoutMs = 15000,
+    delayMs = 1200,
+    totalTimeoutMs = 45000,
+  } = options;
+  return sendBuffer('sendDocument', 'document', chatId, buffer, {
+    filename, contentType, caption, parse_mode, reply_markup, retries, timeoutMs, delayMs, totalTimeoutMs,
+  });
+}
+
+async function sendBuffer(method, fileField, chatId, buffer, options) {
+  const {
+    filename, contentType, caption, parse_mode, reply_markup,
+    retries, timeoutMs, delayMs, totalTimeoutMs,
+  } = options;
+  const token = config.botToken;
+  if (!token) throw new Error('BOT_TOKEN belum diisi.');
   const fields = { chat_id: chatId, caption, parse_mode, reply_markup };
-  const { boundary, body } = buildMultipart(fields, 'photo', filename, contentType, buffer);
-  const pathname = `/bot${token}/sendPhoto`;
+  const { boundary, body } = buildMultipart(fields, fileField, filename, contentType, buffer);
+  const pathname = `/bot${token}/${method}`;
   const deadline = Date.now() + totalTimeoutMs;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt += 1) {

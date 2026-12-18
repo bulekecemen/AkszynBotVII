@@ -21,7 +21,7 @@ import { escapeHtml, rupiah } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
 import { friendlyError, isPostpaid, purchaseCheck, lockStockForOrder, releaseStockLock } from '../services/resellerApi.js';
 import { createOrderInvoice, isQrisActive, listPaymentChannels, channelIsOn } from '../services/gateway/qris.js';
-import { sendPhotoBuffer } from '../services/telegramUpload.js';
+import { sendDocumentBuffer } from '../services/telegramUpload.js';
 import { retryNet } from '../services/netRetry.js';
 import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
 import { formatDate } from '../ui/format.js';
@@ -575,7 +575,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
         `🧾 <b>Tagihan ${escapeHtml(channelName)} — Order #${inv.id}</b>`,
         `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nMetode: ${escapeHtml(channelName)}\nHarga: ${rupiah(inv.sell_amount)}${totalBill !== Number(inv.sell_amount) ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}${created.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(created.virtualAccount)}</code>` : ''}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
         created.qrImage
-          ? 'Scan QR di atas, atau bayar lewat link pembayaran di bawah. Status pesan ini berubah otomatis setelah pembayaran masuk.'
+          ? 'QR asli dari SekaliPay ada di file di atas (gambar tidak diubah). Buka gambarnya lalu scan, atau bayar lewat link pembayaran di bawah. Status pesan ini berubah otomatis setelah pembayaran masuk.'
           : created.virtualAccount
             ? 'Bayar ke nomor Virtual Account di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.'
             : 'Buka tautan pembayaran di bawah untuk menyelesaikan pembayaran. Status pesan ini berubah otomatis setelah pembayaran masuk.',
@@ -589,7 +589,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       if (created.qrImage) {
         try {
           const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
-          const sent = await sendPhotoBuffer(chatId, created.qrImage.source, {
+          const sent = await sendDocumentBuffer(chatId, created.qrImage.source, {
             filename: created.qrImage.filename || 'qris.jpg',
             contentType: created.qrImage.contentType || 'image/jpeg',
             caption: lines,
