@@ -160,28 +160,32 @@ function requestJson(pathname, payload, timeoutMs) {
 }
 
 /**
- * Kirim gambar QR: utama langsung dari URL qr_link SekaliPay. Bila Telegram
- * gagal mengambil URL (mis. diblokir), unduh byte asli dari provider lalu kirim
- * sebagai dokumen tanpa kompresi/digambar ulang sebagai cadangan.
+ * Kirim gambar QR: utama unduh byte asli dari qr_link SekaliPay lalu kirim
+ * sebagai dokumen tanpa kompresi Telegram (sendPhoto mengompres gambar sehingga
+ * QR jadi buram). Bila unduhan gagal, kirim langsung dari URL sebagai cadangan.
+ * Gambar tidak pernah digambar ulang.
  */
 export async function sendQrImage(chatId, qrUrl, data, options = {}) {
   let firstErr;
+  if (data) {
+    try {
+      const img = await resolveQrImage(data);
+      if (img?.source?.length) {
+        return await sendDocumentBuffer(chatId, img.source, {
+          filename: img.filename || 'qris.png',
+          contentType: img.contentType || 'image/png',
+          ...options,
+        });
+      }
+    } catch (err) {
+      firstErr = err;
+    }
+  }
   try {
     return await sendPhotoUrl(chatId, qrUrl, options);
   } catch (err) {
-    firstErr = err;
+    throw firstErr || err;
   }
-  if (data) {
-    const img = await resolveQrImage(data);
-    if (img?.source?.length) {
-      return sendDocumentBuffer(chatId, img.source, {
-        filename: img.filename || 'qris.png',
-        contentType: img.contentType || 'image/png',
-        ...options,
-      });
-    }
-  }
-  throw firstErr;
 }
 
 /**

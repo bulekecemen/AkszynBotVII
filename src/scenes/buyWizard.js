@@ -591,7 +591,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
         `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nMetode: ${escapeHtml(channelName)}\nHarga: ${rupiah(orderPrice)}${totalBill !== orderPrice ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}${created.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(created.virtualAccount)}</code>` : ''}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
         created.reused ? 'Order ini masih punya tagihan berjalan. Bayar tagihan ini; bot tidak membuat invoice baru.' : '',
         created.qrLink
-          ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Nominal QR harus sama dengan Total bayar di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.'
+          ? 'Buka gambar QRIS di atas (ketuk file gambar), lalu scan. Atau bayar lewat link pembayaran di bawah. Nominal QR harus sama dengan Total bayar di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.'
           : created.virtualAccount
             ? 'Bayar ke nomor Virtual Account di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.'
             : linkLines.length
