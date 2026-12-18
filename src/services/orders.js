@@ -14,10 +14,10 @@ import { getUserById } from '../db/users.js';
 import { creditBalance, debitBalance, getBalance } from '../db/balance.js';
 import { logAdmin } from '../db/adminLog.js';
 import { upsertJob, updateJob } from '../db/provider.js';
-import { commitOrderDeposit, releaseOrderDeposit, reserveForOrder, ensureDepositFresh, depositSummary } from './deposit.js';
+import { commitOrderDeposit, releaseOrderDeposit, ensureDepositFresh, depositSummary } from './deposit.js';
 import { reserveDeposit } from '../db/deposit.js';
 import { notifyAdmin, notifyUser } from './notify.js';
-import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail, fetchBalance, releaseStockLock } from './resellerApi.js';
+import { destinationOf, quantityOf, submitOrder, friendlyError, ApiError, fetchTrxDetail, releaseStockLock } from './resellerApi.js';
 import { sendReceipt, receiptText } from './receipt.js';
 import { validateVoucher, redeemVoucher } from './voucher.js';
 import { payReferralCommission } from './referral.js';
@@ -450,14 +450,9 @@ async function processOrderInner(orderId) {
     return getOrder(order.id);
   }
 
-  const reserve = await reserveForOrder(order, serviceRow, { quiet: true });
-  if (!reserve.ok) {
-    if (reserve.reason === 'insufficient') {
-      return holdWaitingBalance(order, 'Saldo SekaliPay belum cukup untuk modal order.');
-    }
-    await failOrder(order.id, 'Stok provider sedang tidak tersedia. Silakan coba lagi nanti atau hubungi admin.');
-    return getOrder(order.id);
-  }
+  // Tidak ada cek saldo lokal yang menahan order: langsung kirim ke provider.
+  // Provider yang menentukan cukup atau tidaknya saldo.
+  reserveDeposit(order.code, Math.trunc(Number(order.cost_amount) || 0));
 
   // Layanan manual katalog (tanpa provider), atau mode DRY_RUN.
   if (serviceRow.manual === 1 || config.dryRun) {
@@ -738,21 +733,14 @@ export async function processWaitingBalanceOrders(limit = 10) {
     .prepare("SELECT id, cost_amount FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance' ORDER BY id ASC LIMIT ?")
     .all(limit);
   if (!rows.length) return 0;
-  // Order waiting_balance tidak boleh menyimpan hold modal; lepas sisa hold lama sebelum cek saldo.
+  // Order waiting_balance tidak boleh menyimpan hold modal; lepas sisa hold lama.
   for (const row of rows) {
     const waiting = getOrder(row.id);
     if (waiting) releaseOrderDeposit(waiting.code);
   }
-  let balance = null;
-  try {
-    balance = await fetchBalance();
-  } catch (err) {
-    console.warn('[order] cek saldo SekaliPay gagal:', err?.code || err?.message);
-    return 0;
-  }
   let count = 0;
+  // Coba ulang semua order menunggu saldo tanpa cek saldo lokal yang bisa menghambat.
   for (const row of rows) {
-    if (Number(balance) < Number(row.cost_amount || 0)) continue;
     await processOrder(row.id);
     count += 1;
   }

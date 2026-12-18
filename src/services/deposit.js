@@ -5,13 +5,10 @@ import {
   commitDeposit,
   lastDepositSnapshot,
   listDepositLogs,
-  claimDeposit,
   releaseDeposit,
-  reserveDeposit,
   reservedTotal,
 } from '../db/deposit.js';
 import { getSetting, setSetting } from '../db/settings.js';
-import { getServiceRow, updateService } from '../db/catalog.js';
 import { fetchBalance } from './resellerApi.js';
 import { notifyAdmin } from './notify.js';
 import { rupiah } from '../ui/format.js';
@@ -73,50 +70,6 @@ export function depositSummary() {
     minAlert: config.depositMinAlert,
     autoTopup: false,
   };
-}
-
-/**
- * Hold modal saat order diajukan. Bila deposit tidak cukup:
- * layanan ditandai tidak tersedia dan admin diberi tahu.
- */
-export async function reserveForOrder(order, serviceRow = null, { quiet = false } = {}) {
-  const amount = Math.trunc(Number(order.cost_amount ?? order.costAmount) || 0);
-  if (amount <= 0) return { ok: true };
-  // Selalu ambil saldo terbaru sebelum cek. Bila gagal, jangan pakai snapshot lama
-  // untuk menahan order; lanjut kirim ke provider dan biarkan provider yang menilai.
-  const freshBalance = await refreshDeposit();
-  if (freshBalance === null) {
-    if (!quiet && getSetting('deposit_unknown_alerted') !== '1') {
-      setSetting('deposit_unknown_alerted', '1');
-      notifyAdmin('⚠️ <b>Saldo SekaliPay tidak bisa diambil</b>\nOrder tetap dicoba kirim ke provider tanpa cek saldo lokal. Cek API key / koneksi SekaliPay.');
-    }
-    reserveDeposit(order.code, amount);
-    return { ok: true, unknown: true };
-  }
-  // Cek saldo dan pasang hold secara atomik dalam satu transaksi DB.
-  const claim = claimDeposit(order.code, amount);
-  const { available } = claim;
-  if (!claim.ok) {
-    if (!quiet) {
-      const row = serviceRow || (order.service_id ? getServiceRow(order.service_id) : null);
-      if (row && row.manual !== 1) {
-        updateService(row.id, { stock_status: 'deposit_low' });
-        setSetting('deposit_low_service_ids', JSON.stringify([...(JSON.parse(getSetting('deposit_low_service_ids', '[]') || '[]')), row.id]));
-      }
-      notifyAdmin(
-        `⚠️ <b>Deposit tidak cukup untuk order ${order.code}</b>\n<blockquote>Tersedia: ${rupiah(available)}\nModal dibutuhkan: ${rupiah(amount)}${row ? `\nLayanan: ${row.product_name || ''} ${row.name || ''}` : ''}</blockquote>Layanan ditandai tidak tersedia sementara. Isi deposit lalu jalankan Sync Katalog.`,
-      ).catch(() => {});
-    }
-    return { ok: false, reason: 'insufficient', available, amount };
-  }
-  if (claim.unknown) {
-    // Belum ada snapshot: jangan blokir order, tapi beri tahu admin sekali.
-    if (!quiet && getSetting('deposit_unknown_alerted') !== '1') {
-      setSetting('deposit_unknown_alerted', '1');
-      notifyAdmin('⚠️ <b>Snapshot deposit belum tersedia</b>\nBot tetap mencoba order. Cek API key / koneksi SekaliPay.');
-    }
-  }
-  return { ok: true, available, ...(claim.unknown ? { unknown: true } : {}) };
 }
 
 export function commitOrderDeposit(orderCode) {
