@@ -3,7 +3,21 @@
 // Gambar diunduh dari SekaliPay lalu dikirim sebagai file ke Telegram,
 // supaya QR yang tampil persis gambar dari SekaliPay (bukan cache URL Telegram).
 import crypto from 'node:crypto';
-import QRCode from 'qrcode';
+import { createRequire } from 'node:module';
+import { encodeQr } from './qrEncode.js';
+
+const require = createRequire(import.meta.url);
+let canvasLib = null;
+function loadCanvas() {
+  if (canvasLib !== null) return canvasLib;
+  try {
+    canvasLib = require('@napi-rs/canvas');
+  } catch (err) {
+    console.warn('[qris] @napi-rs/canvas tidak tersedia:', err.message);
+    canvasLib = false;
+  }
+  return canvasLib;
+}
 
 const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
 const QR_STRING_KEYS = ['qr_string', 'qr_content', 'qr_payload', 'qr_data'];
@@ -21,12 +35,24 @@ export function qrStringCandidate(data) {
 
 /** Gambar QR dibuat sendiri dari qr_string SekaliPay (isinya persis dari provider). */
 async function renderQrPng(text) {
-  return QRCode.toBuffer(text, {
-    type: 'png',
-    errorCorrectionLevel: 'M',
-    margin: 2,
-    width: 720,
-  });
+  const canvas = loadCanvas();
+  if (!canvas) throw new Error('canvas tidak tersedia');
+  const { size, modules } = encodeQr(text);
+  const margin = 4;
+  const total = size + margin * 2;
+  const scale = Math.max(4, Math.floor(720 / total));
+  const dim = total * scale;
+  const canvasEl = canvas.createCanvas(dim, dim);
+  const ctx = canvasEl.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, dim, dim);
+  ctx.fillStyle = '#000000';
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (modules[y][x]) ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale);
+    }
+  }
+  return canvasEl.toBuffer('image/png');
 }
 
 export function qrCandidate(data) {
