@@ -5,7 +5,7 @@ import { api } from '../../api/client.js';
 import { resolveQrImage } from '../qris.js';
 import { validateTopupAmount, updateTopup, creditAutoTopup, getTopup } from '../topup.js';
 import { getOrder, getOrderByInvoiceRef, updateOrder } from '../../db/orders.js';
-import { nowIso } from '../../db/index.js';
+import { nowIso, tx } from '../../db/index.js';
 import { pushOrderStatus } from '../orderStatus.js';
 import { notifyAdmin } from '../notify.js';
 import { escapeHtml, rupiah } from '../../ui/format.js';
@@ -274,13 +274,19 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   if (order.status === 'completed') return { ok: true, order };
   if (!['awaiting_payment', 'draft', 'expired'].includes(order.status)) return { ok: true, order };
   if (order.paid_at) return { ok: true, order };
-  const paid = updateOrder(order.id, {
-    status: 'awaiting_provider',
-    payment_method: 'qris',
-    paid_at: nowIso(),
-    unique_amount: null,
-    note: order.note ? `${order.note} | ${note}` : note || 'QRIS otomatis',
+  // Tandai lunas secara atomik agar callback dan polling tidak memproses dua kali.
+  const paid = tx(() => {
+    const fresh = getOrder(order.id);
+    if (!fresh || fresh.paid_at || !['awaiting_payment', 'draft', 'expired'].includes(fresh.status)) return null;
+    return updateOrder(fresh.id, {
+      status: 'awaiting_provider',
+      payment_method: 'qris',
+      paid_at: nowIso(),
+      unique_amount: null,
+      note: fresh.note ? `${fresh.note} | ${note}` : note || 'QRIS otomatis',
+    });
   });
+  if (!paid) return { ok: true, order: getOrder(order.id) };
   await pushOrderStatus(paid).catch(() => {});
   // Uang pembayaran baru masuk ke saldo SekaliPay: ambil snapshot saldo terbaru sebelum memproses.
   try {

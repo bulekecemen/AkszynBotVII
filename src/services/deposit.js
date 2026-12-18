@@ -5,10 +5,9 @@ import {
   commitDeposit,
   lastDepositSnapshot,
   listDepositLogs,
+  claimDeposit,
   releaseDeposit,
   reservedTotal,
-  reservedTotalExcept,
-  reserveDeposit,
 } from '../db/deposit.js';
 import { getSetting, setSetting } from '../db/settings.js';
 import { getServiceRow, updateService } from '../db/catalog.js';
@@ -83,19 +82,10 @@ export async function reserveForOrder(order, serviceRow = null, { quiet = false 
   const amount = Math.trunc(Number(order.cost_amount ?? order.costAmount) || 0);
   if (amount <= 0) return { ok: true };
   await ensureDepositFresh();
-  // Hitung saldo tersedia tanpa hold milik order ini sendiri, agar retry tidak terkunci.
-  const snap = lastDepositSnapshot();
-  const available = snap ? snap.balance - reservedTotalExcept(order.code) : null;
-  if (available === null) {
-    // Belum ada snapshot: jangan blokir order, tapi beri tahu admin sekali.
-    if (!quiet && getSetting('deposit_unknown_alerted') !== '1') {
-      setSetting('deposit_unknown_alerted', '1');
-      notifyAdmin('⚠️ <b>Snapshot deposit belum tersedia</b>\nBot tetap mencoba order. Cek API key / koneksi SekaliPay.');
-    }
-    reserveDeposit(order.code, amount);
-    return { ok: true, unknown: true };
-  }
-  if (available < amount) {
+  // Cek saldo dan pasang hold secara atomik dalam satu transaksi DB.
+  const claim = claimDeposit(order.code, amount);
+  const { available } = claim;
+  if (!claim.ok) {
     if (!quiet) {
       const row = serviceRow || (order.service_id ? getServiceRow(order.service_id) : null);
       if (row && row.manual !== 1) {
@@ -108,8 +98,14 @@ export async function reserveForOrder(order, serviceRow = null, { quiet = false 
     }
     return { ok: false, reason: 'insufficient', available, amount };
   }
-  reserveDeposit(order.code, amount);
-  return { ok: true, available };
+  if (claim.unknown) {
+    // Belum ada snapshot: jangan blokir order, tapi beri tahu admin sekali.
+    if (!quiet && getSetting('deposit_unknown_alerted') !== '1') {
+      setSetting('deposit_unknown_alerted', '1');
+      notifyAdmin('⚠️ <b>Snapshot deposit belum tersedia</b>\nBot tetap mencoba order. Cek API key / koneksi SekaliPay.');
+    }
+  }
+  return { ok: true, available, ...(claim.unknown ? { unknown: true } : {}) };
 }
 
 export function commitOrderDeposit(orderCode) {

@@ -404,7 +404,25 @@ async function holdWaitingBalance(order, reasonText = 'Saldo SekaliPay belum cuk
   return getOrder(waiting.id);
 }
 
-export async function processOrder(orderId) {
+// Kunci per order: sweep dan polling QRIS tidak boleh memproses order yang sama bersamaan.
+const processingLocks = new Map();
+
+export function processOrder(orderId) {
+  const key = String(orderId);
+  const active = processingLocks.get(key);
+  if (active) return active;
+  const task = (async () => {
+    try {
+      return await processOrderInner(orderId);
+    } finally {
+      processingLocks.delete(key);
+    }
+  })();
+  processingLocks.set(key, task);
+  return task;
+}
+
+async function processOrderInner(orderId) {
   let order = getOrder(orderId);
   if (!order) return null;
   const waitingBalance = order.status === 'processing' && order.provider_status === 'waiting_balance';

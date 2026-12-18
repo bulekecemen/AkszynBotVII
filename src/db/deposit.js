@@ -1,4 +1,4 @@
-import { getDb, nowIso } from './index.js';
+import { getDb, nowIso, tx } from './index.js';
 
 const PROVIDER = 'sekalipay';
 
@@ -48,6 +48,23 @@ export function reserveDeposit(orderId, amount, provider = PROVIDER) {
     .prepare("INSERT INTO deposit_holds (order_id, provider_code, amount, status) VALUES (?, ?, ?, 'reserved')")
     .run(String(orderId), provider, value);
   return Number(info.lastInsertRowid);
+}
+
+/**
+ * Hitung saldo tersedia (tanpa hold milik order ini) dan pasang hold dalam satu transaksi,
+ * agar dua order yang diproses bersamaan tidak bisa memakai saldo yang sama.
+ */
+export function claimDeposit(orderId, amount, provider = PROVIDER) {
+  const value = Math.trunc(Number(amount) || 0);
+  return tx(() => {
+    const snap = lastDepositSnapshot(provider);
+    const available = snap ? snap.balance - reservedTotalExcept(orderId, provider) : null;
+    if (available !== null && available < value) {
+      return { ok: false, reason: 'insufficient', available, amount: value };
+    }
+    reserveDeposit(orderId, value, provider);
+    return { ok: true, available, unknown: available === null };
+  });
 }
 
 export function commitDeposit(orderId, provider = PROVIDER) {
