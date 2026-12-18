@@ -13,6 +13,8 @@ function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 }
 
+const PAID_STATUSES = new Set(['paid', 'completed', 'success', 'settled']);
+
 function logTopupResponse() {}
 
 /** Semua link pembayaran dari respons SekaliPay (tanpa duplikat, urutan tetap). */
@@ -132,7 +134,9 @@ export async function createTopupInvoice(user, amount, service = null) {
     } else {
       // Bila ternyata sudah lunas, kredit dulu lalu izinkan invoice baru.
       const paid = await checkTopupPayment(existing);
-      if (!paid?.ok) {
+      if (paid?.reason === 'Invoice sudah dikreditkan.') {
+        updateTopup(existing.id, { status: 'paid', paid_at: existing.paid_at || nowIso() });
+      } else if (!paid?.ok) {
         const oldData = await fetchOldInvoice(existing.invoice_ref);
         const links = invoiceLinks(oldData);
         return {
@@ -281,7 +285,7 @@ function verifySignature(rawBody, signature, payload) {
   return sameHex(expected, signature);
 }
 
-/** Callback pembayaran QRIS otomatis: wajib signature valid, lalu kredit saldo sekali. */
+/** Pembayaran QRIS otomatis: wajib signature valid, lalu kredit saldo sekali. */
 export async function handleQrisCallback(rawBody, signature) {
   const body = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
   let payload = {};
@@ -293,17 +297,22 @@ export async function handleQrisCallback(rawBody, signature) {
   if (!verifySignature(body, signature, payload)) return { status: 401, body: { error: 'INVALID_SIGNATURE' } };
   const data = payload?.data || payload;
   const ref = data.ref_id || data.invoice || data.merchant_ref_id;
-  const status = String(data.status || payload?.status || '').toLowerCase();
+  const event = String(payload?.event || '').toLowerCase();
+  const eventPaid = ['order.paid', 'order.completed', 'payment.paid', 'balance.topup'].includes(event);
+  const status = String(data.status || payload?.status || (eventPaid ? 'paid' : '')).toLowerCase();
   if (!ref) return { status: 400, body: { error: 'MISSING_REF' } };
-  if (!['paid', 'completed', 'success', 'settled'].includes(status)) return { status: 200, body: { status: 'ignored' } };
+  if (!PAID_STATUSES.has(status) && !eventPaid) return { status: 200, body: { status: 'ignored' } };
   const result = creditAutoTopup(ref, Number(data.amount) || 0, 'Callback QRIS otomatis');
   if (result.ok) {
     return { status: 200, body: { status: 'ok', amount: rupiah(result.topup?.amount || 0) } };
   }
-  // Bukan topup saldo: cek invoice QRIS order.
+  if (result.reason === 'Invoice sudah dikreditkan.') {
+    return { status: 200, body: { status: 'ok', duplicate: true } };
+  }
+  // Bukan topup saldo: cek invoice QRIS order (ref_id maupun nomor invoice provider).
   const order = getOrderByInvoiceRef(ref);
   if (order) {
-    const paid = await payOrderFromQrisInvoice(ref, 'Callback QRIS otomatis');
+    const paid = await payOrderFromQrisInvoice(order.invoice_ref || ref, 'Callback QRIS otomatis');
     if (paid.ok) return { status: 200, body: { status: 'ok', order: order.id } };
   }
   notifyAdmin(`⚠️ <b>Callback QRIS</b>\nRef: ${escapeHtml(ref)}\n${escapeHtml(result.reason || '')}`).catch(() => {});
@@ -312,11 +321,63 @@ export async function handleQrisCallback(rawBody, signature) {
 
 export const ORDER_PAYMENT_TTL_MINS = 15;
 
+function hasPaymentInfo(data) {
+  return Boolean(data?.qr_link || data?.qr_url || data?.payment_url || data?.payment_link || data?.checkout_url);
+}
+
+function linksFromStored(meta) {
+  const stored = Array.isArray(meta?.payment_links) ? meta.payment_links : [];
+  const paymentLinks = stored.filter((l) => l && typeof l.url === 'string' && /^https?:\/\//i.test(l.url));
+  const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || meta?.payment_link || null;
+  const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || meta?.qr_link || null;
+  return { paymentLinks, paymentLink, qrLink };
+}
+
+function reusedOrderResult(order, oldData, meta) {
+  const fromProvider = invoiceLinks(oldData || {});
+  const fromStore = linksFromStored(meta);
+  const paymentLinks = fromProvider.paymentLinks.length ? fromProvider.paymentLinks : fromStore.paymentLinks;
+  const paymentLink = fromProvider.paymentLink || fromStore.paymentLink;
+  const qrLink = fromProvider.qrLink || fromStore.qrLink;
+  const totalBill = Number(oldData?.amount) > 0
+    ? Number(oldData.amount)
+    : Number(meta?.bill_amount) || Number(order.payment_amount) || Number(order.unique_amount) || Number(order.sell_amount) || 0;
+  return {
+    ok: true,
+    reused: true,
+    order,
+    qrImage: null,
+    expiresAt: order.expires_at,
+    paymentLink,
+    paymentLinks,
+    qrLink,
+    data: oldData || {},
+    totalBill,
+    channelName: meta?.channel_name || order.channel || 'SekaliPay',
+    channelType: meta?.channel_type || '',
+    virtualAccount: oldData?.virtual_account || meta?.virtual_account || null,
+  };
+}
+
 /** Buat invoice pembayaran order memakai channel SekaliPay (QRIS/VA/E-Wallet, sesuai pilihan). */
 export async function createOrderInvoice(order, service = null) {
   if (!isQrisActive()) return { ok: false, reason: 'Pembayaran otomatis nonaktif.' };
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
   if (!['draft', 'awaiting_payment'].includes(order.status)) return { ok: false, reason: 'Order ini sudah diproses.' };
+  const fresh = getOrder(order.id) || order;
+  // Satu order hanya boleh punya satu tagihan aktif. Tampilkan tagihan lama bila belum kedaluwarsa.
+  if (fresh.status === 'awaiting_payment' && fresh.invoice_ref && fresh.payment_method === 'qris') {
+    const expired = fresh.expires_at && new Date(fresh.expires_at).getTime() < Date.now();
+    if (!expired) {
+      const paid = await checkOrderPayment(fresh);
+      if (paid?.ok) {
+        return { ok: false, paid: true, reason: 'Pembayaran order ini sudah diterima dan sedang diproses.' };
+      }
+      const meta = fresh.flowData?.qris_payment || {};
+      const oldData = await fetchOldInvoice(fresh.invoice_ref);
+      return reusedOrderResult(fresh, oldData || null, meta);
+    }
+  }
   let channel = null;
   try {
     channel = service ? await pickChannel(service) : await pickQrisChannel();
@@ -328,26 +389,81 @@ export async function createOrderInvoice(order, service = null) {
   if (!channelIsOn(channel)) return { ok: false, reason: `Metode ${channel.name || channel.service} sedang sementara tidak tersedia. Pilih metode lain.` };
   const min = Number(channel.minimum) || 0;
   const max = Number(channel.maximum) || 0;
-  if ((min && order.sell_amount < min) || (max && order.sell_amount > max)) {
+  if ((min && fresh.sell_amount < min) || (max && fresh.sell_amount > max)) {
     return { ok: false, reason: `Nominal order di luar batas ${channel.name || 'metode'} (${rupiah(min)} – ${rupiah(max)}).` };
   }
   const invoiceRef = `INV-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
   try {
-    const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: order.sell_amount });
-    logTopupResponse('order', res);
-    const data = res?.data || {};
+    let data = {};
+    let fromOldInvoice = false;
+    try {
+      const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: fresh.sell_amount });
+      logTopupResponse('order', res);
+      data = res?.data || {};
+    } catch (firstErr) {
+      if (firstErr?.code === 'REF_ID_ALREADY_EXIST') {
+        data = (await fetchOldInvoice(invoiceRef)) || {};
+        fromOldInvoice = true;
+      } else {
+        throw firstErr;
+      }
+    }
+    // Bila link/QR belum siap, ulangi POST dengan ref_id yang SAMA (idempoten).
+    let retries = 0;
+    while (!fromOldInvoice && !hasPaymentInfo(data) && retries < 5) {
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      try {
+        const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: fresh.sell_amount });
+        logTopupResponse('order', res);
+        data = res?.data || {};
+      } catch (retryErr) {
+        if (retryErr?.code === 'REF_ID_ALREADY_EXIST') {
+          const old = await fetchOldInvoice(invoiceRef);
+          if (old) {
+            data = old;
+            fromOldInvoice = true;
+            break;
+          }
+          break;
+        }
+        throw retryErr;
+      }
+      retries += 1;
+    }
+    if (fromOldInvoice && !data.invoice && !data.ref_id && !hasPaymentInfo(data)) {
+      return { ok: false, reason: 'Tagihan order sudah pernah dibuat, tetapi detailnya belum bisa diambil dari SekaliPay. Coba lagi nanti.' };
+    }
     const realRef = data.ref_id || invoiceRef;
+    const totalBill = Number(data.amount) > 0 ? Number(data.amount) : Number(fresh.sell_amount) || 0;
+    const providerPrice = Number(data.price) > 0 ? Number(data.price) : Number(fresh.sell_amount) || 0;
     const expiresAt = data.expired_at || data.expires_at || new Date(Date.now() + ORDER_PAYMENT_TTL_MINS * 60_000).toISOString();
-    const updated = updateOrder(order.id, {
+    const { paymentLinks, paymentLink, qrLink } = invoiceLinks(data);
+    const flowData = { ...(fresh.flowData || {}) };
+    flowData.qris_payment = {
+      provider_invoice: data.invoice || null,
+      bill_amount: totalBill,
+      price_amount: providerPrice,
+      payment_links: paymentLinks,
+      payment_link: paymentLink,
+      qr_link: qrLink,
+      channel_name: channel.name || channel.service,
+      channel_type: channel.type || '',
+      virtual_account: data.virtual_account || null,
+    };
+    const updated = updateOrder(fresh.id, {
       payment_method: 'qris',
       status: 'awaiting_payment',
       invoice_ref: realRef,
+      provider_invoice: data.invoice || null,
+      payment_amount: totalBill,
       expires_at: expiresAt,
-      unique_amount: null,
+      unique_amount: totalBill,
+      flow_data: flowData,
     });
-    const paymentLinks = paymentLinksOf(data);
-    const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
-    const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
+    if (PAID_STATUSES.has(String(data.status || '').toLowerCase())) {
+      const paid = await payOrderFromQrisInvoice(realRef, 'Invoice QRIS langsung lunas');
+      return { ok: false, paid: true, reason: paid.ok ? 'Pembayaran order ini sudah diterima dan sedang diproses.' : 'Status pembayaran belum bisa dipastikan.' };
+    }
     return {
       ok: true,
       order: updated,
@@ -357,6 +473,8 @@ export async function createOrderInvoice(order, service = null) {
       paymentLinks,
       qrLink,
       data,
+      totalBill,
+      price: providerPrice,
       channelName: channel.name || channel.service,
       channelType: channel.type || '',
       virtualAccount: data.virtual_account || null,
@@ -372,7 +490,9 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   const order = getOrderByInvoiceRef(ref);
   if (!order) return { ok: false, reason: 'Invoice order tidak ditemukan.' };
   if (order.status === 'completed') return { ok: true, order };
-  if (!['awaiting_payment', 'draft', 'expired'].includes(order.status)) return { ok: true, order };
+  if (!['awaiting_payment', 'draft', 'expired'].includes(order.status)) {
+    return { ok: false, reason: `Order berstatus ${order.status}.` };
+  }
   if (order.paid_at) return { ok: true, order };
   // Tandai lunas secara atomik agar callback dan polling tidak memproses dua kali.
   const paid = tx(() => {
@@ -393,32 +513,55 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   return { ok: true, order: getOrder(order.id) };
 }
 
+/** Cari mutasi kredit topup yang invoice-nya cocok dengan salah satu ref. */
+async function paidMutationFor(refs) {
+  const wanted = new Set(refs.filter(Boolean).map(String));
+  if (!wanted.size) return null;
+  try {
+    const mut = await api.mutations({ type: 'topup', direction: 'credit', per_page: 100 });
+    const list = Array.isArray(mut?.data) ? mut.data : [];
+    return list.find((m) => {
+      const inv = String(m?.invoice || '');
+      const ref = String(m?.ref_id || '');
+      return (inv && wanted.has(inv)) || (ref && wanted.has(ref));
+    }) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Cek satu topup otomatis: utama lewat mutasi credit topup yang cocok invoice, cadangan lewat detail trx. */
 export async function checkTopupPayment(topup) {
   if (!topup) return { ok: false, reason: 'Topup tidak ditemukan.' };
   // 1) Utama: mutation type=topup direction=credit dengan invoice yang cocok.
-  try {
-    const mut = await api.mutations({ type: 'topup', direction: 'credit', per_page: 20 });
-    const list = Array.isArray(mut?.data) ? mut.data : [];
-    const hit = list.find((m) => {
-      const inv = String(m?.invoice || '');
-      if (!inv) return false;
-      return inv === String(topup.provider_invoice || '') || inv === String(topup.invoice_ref || '');
-    });
-    if (hit) {
-      return creditAutoTopup(topup.invoice_ref, topup.price ?? topup.amount, 'Mutasi topup SekaliPay');
-    }
-  } catch {
-    /* lanjut cadangan */
+  const hit = await paidMutationFor([topup.provider_invoice, topup.invoice_ref]);
+  if (hit) {
+    return creditAutoTopup(topup.invoice_ref, topup.price ?? topup.amount, 'Mutasi topup SekaliPay');
   }
   // 2) Cadangan: GET /v1/trx/:ref menyatakan paid.
   try {
     const res = await api.trxDetail(topup.invoice_ref);
     const status = String(res?.data?.status || '').toLowerCase();
-    if (['paid', 'completed', 'success', 'settled'].includes(status)) {
+    if (PAID_STATUSES.has(status)) {
       const paidPrice = Number(res?.data?.price) > 0 ? Number(res.data.price) : (topup.price ?? topup.amount);
       return creditAutoTopup(topup.invoice_ref, paidPrice, 'Cek status QRIS otomatis');
     }
+  } catch {
+    /* status belum bisa dicek */
+  }
+  return { ok: false, reason: 'Belum lunas.' };
+}
+
+/** Cek pembayaran invoice QRIS order: mutasi kredit topup SekaliPay, lalu detail trx sebagai cadangan. */
+export async function checkOrderPayment(order) {
+  if (!order || !order.invoice_ref) return { ok: false, reason: 'Invoice order tidak ditemukan.' };
+  const refs = [order.provider_invoice, order.flowData?.qris_payment?.provider_invoice, order.invoice_ref];
+  const hit = await paidMutationFor(refs);
+  if (hit) return payOrderFromQrisInvoice(order.invoice_ref, 'Mutasi topup SekaliPay');
+  try {
+    const res = await api.trxDetail(order.invoice_ref);
+    const status = String(res?.data?.status || '').toLowerCase();
+    if (PAID_STATUSES.has(status)) return payOrderFromQrisInvoice(order.invoice_ref, 'Cek status QRIS otomatis');
   } catch {
     /* status belum bisa dicek */
   }
@@ -456,6 +599,16 @@ export async function pollQrisOrders(limit = 10) {
   for (const row of rows) {
     const order = getOrder(row.id);
     if (!order) continue;
+    // Cek pembayaran dulu sebelum menandai kedaluwarsa agar pembayaran tepat waktu tidak hilang.
+    try {
+      const paid = await checkOrderPayment(order);
+      if (paid?.ok) {
+        changed += 1;
+        continue;
+      }
+    } catch {
+      /* status belum bisa dicek */
+    }
     if (order.expires_at && new Date(order.expires_at).getTime() < Date.now()) {
       const expired = updateOrder(order.id, { status: 'expired', unique_amount: null });
       await pushOrderStatus(expired).catch(() => {});
@@ -465,17 +618,6 @@ export async function pollQrisOrders(limit = 10) {
         notifyUser(user.telegram_id, `⌛ <b>Invoice QRIS order #${order.id} kedaluwarsa</b>\nBuat order baru bila masih ingin membeli.`).catch(() => {});
       }
       changed += 1;
-      continue;
-    }
-    try {
-      const res = await api.trxDetail(order.invoice_ref);
-      const status = String(res?.data?.status || '').toLowerCase();
-      if (['paid', 'completed', 'success', 'settled'].includes(status)) {
-        await payOrderFromQrisInvoice(order.invoice_ref, 'Cek status QRIS otomatis');
-        changed += 1;
-      }
-    } catch {
-      /* status belum bisa dicek */
     }
   }
   return changed;

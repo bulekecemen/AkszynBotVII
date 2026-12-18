@@ -61,10 +61,11 @@ async function processProviderEvent(event, payload) {
   if (paidStatus || ['order.paid', 'order.completed'].includes(event)) {
     const ref = pdata.ref_id || pdata.invoice;
     if (ref) {
-      if (creditAutoTopup(ref, Number(pdata.amount) || 0, 'Webhook QRIS SekaliPay').ok) return;
+      const credited = creditAutoTopup(ref, Number(pdata.amount) || 0, 'Webhook QRIS SekaliPay');
+      if (credited.ok || credited.reason === 'Invoice sudah dikreditkan.') return;
       const qrisOrder = getOrderByInvoiceRef(ref);
       if (qrisOrder && qrisOrder.payment_method === 'qris' && ['awaiting_payment', 'draft', 'expired'].includes(qrisOrder.status)) {
-        await payOrderFromQrisInvoice(ref, 'Webhook QRIS SekaliPay');
+        await payOrderFromQrisInvoice(qrisOrder.invoice_ref || ref, 'Webhook QRIS SekaliPay');
         return;
       }
     }

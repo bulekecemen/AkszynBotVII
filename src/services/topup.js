@@ -140,7 +140,10 @@ export function rejectTopup(adminId, topupId, reason = '') {
 export function creditAutoTopup(invoiceRef, amount, note = '') {
   return tx(() => {
     const db = getDb();
-    const topup = db.prepare('SELECT * FROM topups WHERE invoice_ref = ?').get(String(invoiceRef));
+    const ref = String(invoiceRef || '');
+    const topup = db
+      .prepare('SELECT * FROM topups WHERE invoice_ref = ? OR provider_invoice = ? ORDER BY id DESC LIMIT 1')
+      .get(ref, ref);
     if (!topup) return { ok: false, reason: 'Invoice tidak ditemukan.' };
     if (['confirmed', 'paid'].includes(topup.status)) return { ok: false, reason: 'Invoice sudah dikreditkan.' };
     // Saldo yang dikreditkan = price dari respons SekaliPay (bukan amount total bayar).

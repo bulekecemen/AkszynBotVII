@@ -20,8 +20,8 @@ import { answerCb, respondText } from '../ui/respond.js';
 import { escapeHtml, rupiah } from '../ui/format.js';
 import { t, langOf } from '../ui/messages.js';
 import { friendlyError, isPostpaid, purchaseCheck, lockStockForOrder, releaseStockLock } from '../services/resellerApi.js';
-import { createOrderInvoice, isQrisActive, listPaymentChannels, channelIsOn } from '../services/gateway/qris.js';
-import { sendPhotoUrl } from '../services/telegramUpload.js';
+import { createOrderInvoice, checkOrderPayment, isQrisActive, listPaymentChannels, channelIsOn } from '../services/gateway/qris.js';
+import { sendQrImage } from '../services/telegramUpload.js';
 import { retryNet } from '../services/netRetry.js';
 import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
 import { formatDate } from '../ui/format.js';
@@ -558,29 +558,38 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       await answerCb(ctx, 'Membuat tagihan...');
       const created = await createOrderInvoice(order, service || null);
       if (!created.ok) {
+        if (created.paid) {
+          const latest = getOrder(order.id) || order;
+          return respondText(ctx, { text: orderStatusText(latest), keyboard: orderUserKeyboard(latest) });
+        }
+        const latest = getOrder(order.id) || order;
         return respondText(ctx, {
           text: `❌ ${escapeHtml(created.reason)}`,
-          keyboard: confirmKeyboard(order, { balance: getBalance(user.id), voucherEnabled: config.voucherEnabled }),
+          keyboard: confirmKeyboard(latest, { balance: getBalance(user.id), voucherEnabled: config.voucherEnabled }),
         });
       }
       session.flow = null;
       const inv = created.order;
       const channelName = created.channelName || 'SekaliPay';
-      const totalBill = Number(created.data?.amount) || Number(inv.sell_amount) || 0;
+      const totalBill = Number(created.totalBill) || Number(created.data?.amount) || Number(inv.payment_amount) || Number(inv.sell_amount) || 0;
+      const orderPrice = Number(inv.sell_amount) || 0;
       const payLinks = Array.isArray(created.paymentLinks) && created.paymentLinks.length
         ? created.paymentLinks
         : (created.paymentLink ? [{ key: 'payment_link', label: 'Link Pembayaran', url: created.paymentLink }] : []);
       const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
       const lines = [
-        `🧾 <b>Tagihan ${escapeHtml(channelName)} — Order #${inv.id}</b>`,
-        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nMetode: ${escapeHtml(channelName)}\nHarga: ${rupiah(inv.sell_amount)}${totalBill !== Number(inv.sell_amount) ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}${created.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(created.virtualAccount)}</code>` : ''}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
+        `🧾 <b>${created.reused ? 'Tagihan Berjalan' : 'Tagihan'} ${escapeHtml(channelName)} — Order #${inv.id}</b>`,
+        `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nMetode: ${escapeHtml(channelName)}\nHarga: ${rupiah(orderPrice)}${totalBill !== orderPrice ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}${created.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(created.virtualAccount)}</code>` : ''}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
+        created.reused ? 'Order ini masih punya tagihan berjalan. Bayar tagihan ini; bot tidak membuat invoice baru.' : '',
         created.qrLink
-          ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Gambar QR diambil langsung dari link SekaliPay. Status pesan ini berubah otomatis setelah pembayaran masuk.'
+          ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Nominal QR harus sama dengan Total bayar di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.'
           : created.virtualAccount
             ? 'Bayar ke nomor Virtual Account di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.'
-            : 'Buka tautan pembayaran di bawah untuk menyelesaikan pembayaran. Status pesan ini berubah otomatis setelah pembayaran masuk.',
+            : linkLines.length
+              ? 'Buka tautan pembayaran di bawah untuk menyelesaikan pembayaran. Status pesan ini berubah otomatis setelah pembayaran masuk.'
+              : 'Tagihan masih disiapkan oleh SekaliPay. Tekan Cek Status Bayar beberapa saat lagi.',
         ...(linkLines.length ? ['', '<b>Link Pembayaran:</b>', ...linkLines] : []),
-      ].join('\n');
+      ].filter(Boolean).join('\n');
       const kbRows = [];
       for (const l of payLinks) kbRows.push([{ text: `🔗 ${l.label}`, url: l.url }]);
       kbRows.push([button('🔄 Cek Status Bayar', `pay:check:${inv.id}`)]);
@@ -589,7 +598,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       if (created.qrLink) {
         try {
           const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
-          const sent = await sendPhotoUrl(chatId, created.qrLink, {
+          const sent = await sendQrImage(chatId, created.qrLink, created.data, {
             caption: lines,
             parse_mode: 'HTML',
             reply_markup: kb.reply_markup,
@@ -610,13 +619,7 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
       await answerCb(ctx, 'Mengecek status pembayaran...');
       if (fresh.payment_method === 'qris' && fresh.status === 'awaiting_payment' && fresh.invoice_ref) {
         try {
-          const { api } = await import('../api/client.js');
-          const { payOrderFromQrisInvoice } = await import('../services/gateway/qris.js');
-          const res = await api.trxDetail(fresh.invoice_ref);
-          const status = String(res?.data?.status || '').toLowerCase();
-          if (['paid', 'completed', 'success', 'settled'].includes(status)) {
-            await payOrderFromQrisInvoice(fresh.invoice_ref, 'Cek status QRIS manual');
-          }
+          await checkOrderPayment(fresh);
         } catch {
           /* status belum bisa dicek */
         }

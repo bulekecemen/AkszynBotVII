@@ -275,10 +275,10 @@ function startSweeps(bot) {
   timers.push(
     setInterval(() => {
       Promise.resolve()
-        .then(() => expireStaleOrders())
-        .then(() => expireTopups())
         .then(() => pollQrisTopups())
         .then(() => pollQrisOrders())
+        .then(() => expireStaleOrders())
+        .then(() => expireTopups())
         .then(() => processWaitingBalanceOrders())
         .then(() => runDueBroadcasts())
         .catch((err) => console.error('[sweep] gagal:', err.message));

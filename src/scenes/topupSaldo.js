@@ -12,7 +12,7 @@ import {
   updateTopup,
 } from '../services/topup.js';
 import { createTopupInvoice, isQrisActive, listPaymentChannels, channelIsOn, estimateChannelFee, checkTopupPayment } from '../services/gateway/qris.js';
-import { sendPhotoUrl } from '../services/telegramUpload.js';
+import { sendQrImage } from '../services/telegramUpload.js';
 import { balanceMenuKeyboard, topupAmountKeyboard, topupPayKeyboard } from '../keyboards/order.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
 import { answerCb, respondText } from '../ui/respond.js';
@@ -114,8 +114,8 @@ export async function handleBalanceCallback(ctx, session, user, parts) {
     });
   }
   if (action === 'auto') {
-    await answerCb(ctx);
     if (!isQrisActive()) return answerCb(ctx, 'Isi saldo otomatis nonaktif.', true);
+    await answerCb(ctx);
     let channels = [];
     try {
       channels = await listPaymentChannels({ force: true });
@@ -257,22 +257,24 @@ export async function handleTopupText(ctx, session, user, text) {
     }
     const topup = result.topup;
     const totalBill = Number(topup.unique_amount) || Number(topup.amount) || 0;
-    const feeInfo = result.feeEstimate > 0
-      ? `Perkiraan biaya: ${rupiah(result.feeEstimate)} (flat ${rupiah(result.feeFlat)}${result.feePercent ? ` + ${result.feePercent}%` : ''})`
-      : 'Perkiraan biaya: tanpa biaya';
+    const creditAmount = Number(result.price) || Number(topup.price) || Number(topup.amount) || 0;
+    const adminFee = Math.max(0, totalBill - creditAmount);
+    const feeInfo = adminFee > 0 ? `Biaya admin: ${rupiah(adminFee)}` : 'Biaya admin: Rp0';
     const payLinks = Array.isArray(result.paymentLinks) && result.paymentLinks.length
       ? result.paymentLinks
       : (result.checkoutUrl || result.paymentLink ? [{ key: 'payment_link', label: 'Link Pembayaran', url: result.checkoutUrl || result.paymentLink }] : []);
     const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
     const lines = [
       `⚡ <b>${result.reused ? 'Tagihan Isi Saldo Berjalan' : 'Isi Saldo Otomatis'} #${topup.id}</b>`,
-      `<blockquote>Nominal saldo: ${rupiah(result.price || topup.price || topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
+      `<blockquote>Saldo yang masuk: <b>${rupiah(creditAmount)}</b>\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
       result.reused ? 'Anda masih punya tagihan berjalan. Selesaikan tagihan ini dulu; bot tidak membuat invoice baru.' : '',
       result.qrLink
-        ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Gambar QR diambil langsung dari link SekaliPay. Saldo masuk otomatis setelah pembayaran terverifikasi.'
+        ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Nominal QR harus sama dengan Total bayar di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
         : result.virtualAccount
           ? 'Bayar ke nomor Virtual Account di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
-          : 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran. Saldo masuk otomatis setelah terverifikasi.',
+          : linkLines.length
+            ? 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran. Saldo masuk otomatis setelah terverifikasi.'
+            : 'Tagihan masih disiapkan oleh SekaliPay. Tekan Cek Status Bayar beberapa saat lagi.',
       ...(linkLines.length ? ['', '<b>Link Pembayaran:</b>', ...linkLines] : []),
     ].join('\n');
     const kbRows = [];
@@ -283,7 +285,7 @@ export async function handleTopupText(ctx, session, user, text) {
     if (result.qrLink) {
       try {
         const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
-        return await sendPhotoUrl(chatId, result.qrLink, {
+        return await sendQrImage(chatId, result.qrLink, result.data, {
           caption: lines,
           parse_mode: 'HTML',
           reply_markup: kb.reply_markup,

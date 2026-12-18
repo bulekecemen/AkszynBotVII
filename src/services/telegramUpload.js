@@ -1,6 +1,7 @@
 import https from 'node:https';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
+import { resolveQrImage } from './qris.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -156,6 +157,31 @@ function requestJson(pathname, payload, timeoutMs) {
     req.on('error', reject);
     req.end(body);
   });
+}
+
+/**
+ * Kirim gambar QR: utama langsung dari URL qr_link SekaliPay. Bila Telegram
+ * gagal mengambil URL (mis. diblokir), unduh byte asli dari provider lalu kirim
+ * sebagai dokumen tanpa kompresi/digambar ulang sebagai cadangan.
+ */
+export async function sendQrImage(chatId, qrUrl, data, options = {}) {
+  let firstErr;
+  try {
+    return await sendPhotoUrl(chatId, qrUrl, options);
+  } catch (err) {
+    firstErr = err;
+  }
+  if (data) {
+    const img = await resolveQrImage(data);
+    if (img?.source?.length) {
+      return sendDocumentBuffer(chatId, img.source, {
+        filename: img.filename || 'qris.png',
+        contentType: img.contentType || 'image/png',
+        ...options,
+      });
+    }
+  }
+  throw firstErr;
 }
 
 /**

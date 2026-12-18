@@ -28,6 +28,7 @@ export function orderStatusText(order, { forAdmin = false } = {}) {
     `Layanan: ${escapeHtml(order.service_name || '-')}`,
     `Tujuan: ${escapeHtml(order.destination || '-')}`,
     `Total: ${rupiah(order.sell_amount)}`,
+    ...(Number(order.payment_amount) > Number(order.sell_amount) ? [`Total bayar (termasuk biaya): ${rupiah(order.payment_amount)}`] : []),
     `Status: ${statusLabel(order.status)}`,
   ];
   if (state === 'failed' && order.error) lines.push(`Alasan: ${escapeHtml(order.error)}`);
