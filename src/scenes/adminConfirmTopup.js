@@ -1,4 +1,5 @@
 import { confirmTopup, rejectTopup, getTopup } from '../services/topup.js';
+import { getUserById } from '../db/users.js';
 import {
   closeOrder,
   completeOrder,
@@ -28,8 +29,10 @@ export async function handleTopupAdminCallback(ctx, parts) {
   if (action === 'ok') {
     const result = confirmTopup(ctx.from.id, topupId, 'Dikonfirmasi admin');
     await answerCb(ctx, result.ok ? 'Saldo dikonfirmasi.' : result.reason, !result.ok);
+    const owner = getUserById(topup.user_id);
+    const userLabel = owner?.username ? `@${owner.username}` : owner?.first_name || `Telegram ID ${owner?.telegram_id || '-'}`;
     const text = result.ok
-      ? `✅ <b>Topup #${topupId} dikonfirmasi</b>\n<blockquote>User: ${escapeHtml(topup.note || '')}\nNominal: ${rupiah(topup.amount)}${result.bonus ? `\nBonus: ${rupiah(result.bonus)}` : ''}\nSaldo masuk ke user.</blockquote>`
+      ? `✅ <b>Topup #${topupId} dikonfirmasi</b>\n<blockquote>User: ${escapeHtml(userLabel)}\nNominal: ${rupiah(topup.amount)}${result.bonus ? `\nBonus: ${rupiah(result.bonus)}` : ''}\nSaldo masuk ke user.</blockquote>`
       : `ℹ️ <b>Topup #${topupId}</b>\n${escapeHtml(result.reason)}`;
     return editOrReply(ctx, text);
   }

@@ -79,15 +79,18 @@ export function createManualTopup(user, amount) {
   return { ok: true, topup: getTopup(info.lastInsertRowid) };
 }
 
-export function markTopupTransfer(topupId) {
+export function markTopupTransfer(topupId, { forceNotify = false } = {}) {
   const topup = getTopup(topupId);
   if (!topup) return { ok: false, reason: 'Topup tidak ditemukan.' };
   if (!['awaiting_payment', 'waiting_manual', 'pending'].includes(topup.status)) {
     return { ok: false, reason: `Topup berstatus ${topup.status}.` };
   }
-  if (topup.status === 'awaiting_payment') updateTopup(topupId, { status: 'waiting_manual' });
+  const changed = topup.status === 'awaiting_payment';
+  if (changed) updateTopup(topupId, { status: 'waiting_manual' });
   const fresh = getTopup(topupId);
   const user = getUserById(fresh.user_id);
+  // Klik "Saya Sudah Transfer" berulang tidak mengirim notifikasi admin berulang.
+  if (!changed && !forceNotify) return { ok: true, topup: fresh };
   const buttons = {
     inline_keyboard: [
       [

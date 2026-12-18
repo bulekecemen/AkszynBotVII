@@ -115,6 +115,7 @@ export async function askAssistant(user, text, history = []) {
     const answer = faq
       ? `${escapeHtml(faq.answer)}`
       : `Maaf, saya belum bisa menjawab pertanyaan itu. Silakan hubungi kontak bantuan di menu utama atau ketik /panduan.`;
+    if (!faq) logAi(user.id, 'user', clean, 'faq:question');
     const logId = logAi(user.id, 'assistant', answer.replace(/<[^>]+>/g, ''), faq ? `faq:${faq.id}` : 'faq:miss');
     return { answer, source: 'faq', logId };
   }
@@ -154,7 +155,14 @@ export function topQuestions(limit = 5) {
 export function unansweredQuestions(limit = 5) {
   return getDb()
     .prepare(
-      "SELECT a.content, a.created_at, u.telegram_id FROM ai_chat_logs a LEFT JOIN users u ON u.id = a.user_id WHERE a.role = 'assistant' AND a.context_ref LIKE '%miss%' ORDER BY a.id DESC LIMIT ?",
+      `SELECT COALESCE(q.content, a.content) AS content, a.created_at, u.telegram_id
+       FROM ai_chat_logs a
+       LEFT JOIN ai_chat_logs q ON q.id = (
+         SELECT MAX(x.id) FROM ai_chat_logs x WHERE x.user_id = a.user_id AND x.role = 'user' AND x.id < a.id
+       )
+       LEFT JOIN users u ON u.id = a.user_id
+       WHERE a.role = 'assistant' AND a.context_ref LIKE '%miss%'
+       ORDER BY a.id DESC LIMIT ?`,
     )
     .all(limit);
 }

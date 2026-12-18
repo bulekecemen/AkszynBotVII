@@ -149,8 +149,12 @@ export function createBot() {
         if (!isAdminCtx(ctx)) return answerCb(ctx, 'Panel ini khusus admin toko.', true);
         return await handleAdminCallback(ctx, session, data.split(':').slice(1));
       }
-      // Tombol pengguna membatalkan prompt admin yang masih menggantung.
-      if (ns !== 'noop') session.admin = null;
+      // Tombol pengguna membatalkan prompt admin & prompt teks user yang masih menggantung.
+      // Handler tombol yang memang butuh input (mis. bal:custom, cari, ai:open) mengisi ulang session.awaiting.
+      if (ns !== 'noop') {
+        session.admin = null;
+        session.awaiting = null;
+      }
       if (needsVerification(user)) {
         await answerCb(ctx, 'Verifikasi dulu.', true);
         return showVerification(ctx, user);

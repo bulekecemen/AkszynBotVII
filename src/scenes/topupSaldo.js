@@ -315,7 +315,7 @@ export async function handleTopupPhoto(ctx, session) {
     return true;
   }
   attachTopupProof(topup.id, fileId);
-  markTopupTransfer(topup.id);
+  markTopupTransfer(topup.id, { forceNotify: true });
   await ctx.reply(`✅ Bukti transfer topup #${topup.id} diterima. Admin akan mengonfirmasi saldo Anda.`);
   return true;
 }

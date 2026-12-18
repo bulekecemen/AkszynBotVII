@@ -26,6 +26,7 @@ import { retryNet } from '../services/netRetry.js';
 import { orderStatusText, orderUserKeyboard, pushOrderStatus } from '../services/orderStatus.js';
 import { formatDate } from '../ui/format.js';
 import { api } from '../api/client.js';
+import { getSetting } from '../db/settings.js';
 import { tierDiscountFor } from '../services/membership.js';
 
 const ZONE_GAME_HINTS = /mobile\s*legends|\bmlbb\b|magic\s*chess|wild\s*rift|league\s*of\s*legends|arena\s*of\s*valor|honor\s*of\s*kings/i;
@@ -424,9 +425,10 @@ export async function handleBuyText(ctx, session, user, text) {
 }
 
 export function manualPaymentText(order) {
+  const info = getSetting('manual_payment_info', config.manualPaymentInfo) || config.manualPaymentInfo;
   return [
     `💸 <b>Transfer Manual — Order #${order.id}</b>`,
-    `<blockquote>Transfer tepat: <b>${rupiah(order.unique_amount)}</b>\nTotal tagihan: ${rupiah(order.sell_amount)}\n${escapeHtml(config.manualPaymentInfo)}</blockquote>`,
+    `<blockquote>Transfer tepat: <b>${rupiah(order.unique_amount)}</b>\nTotal tagihan: ${rupiah(order.sell_amount)}\n${escapeHtml(info)}</blockquote>`,
     'Setelah transfer, tekan <b>Saya Sudah Bayar</b>. Admin akan memeriksa lalu memproses pesanan.',
   ].join('\n');
 }
