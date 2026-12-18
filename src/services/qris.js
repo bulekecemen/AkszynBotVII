@@ -3,8 +3,31 @@
 // Gambar diunduh dari SekaliPay lalu dikirim sebagai file ke Telegram,
 // supaya QR yang tampil persis gambar dari SekaliPay (bukan cache URL Telegram).
 import crypto from 'node:crypto';
+import QRCode from 'qrcode';
 
 const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
+const QR_STRING_KEYS = ['qr_string', 'qr_content', 'qr_payload', 'qr_data'];
+
+/** Ambil string QRIS (EMVCo) dari SekaliPay, mis. field qr_string. */
+export function qrStringCandidate(data) {
+  for (const key of QR_STRING_KEYS) {
+    const value = data?.[key];
+    if (typeof value !== 'string') continue;
+    const v = value.trim();
+    if (v.length >= 20 && !/^https?:\/\//i.test(v) && !/^data:image\//i.test(v)) return v;
+  }
+  return null;
+}
+
+/** Gambar QR dibuat sendiri dari qr_string SekaliPay (isinya persis dari provider). */
+async function renderQrPng(text) {
+  return QRCode.toBuffer(text, {
+    type: 'png',
+    errorCorrectionLevel: 'M',
+    margin: 2,
+    width: 720,
+  });
+}
 
 export function qrCandidate(data) {
   for (const key of QR_KEYS) {
@@ -105,13 +128,24 @@ async function downloadImage(url, depth = 0) {
   return null;
 }
 
-/** Unduh gambar QR SekaliPay dan kembalikan buffer siap kirim ke Telegram. */
+/** Ambil gambar QR dari SekaliPay dan kembalikan buffer siap kirim ke Telegram. */
 export async function resolveQrImage(data) {
+  const qrStr = qrStringCandidate(data);
   const url = qrCandidate(data);
   // LOG SEMENTARA: catat field QR dari respons SekaliPay untuk cek gambar mana yang dikirim.
-  console.log('[qris-debug] resolveQrImage fields:', JSON.stringify({ qr_link: data?.qr_link ?? null, qrCandidate: url }));
+  console.log('[qris-debug] resolveQrImage fields:', JSON.stringify({ qr_link: data?.qr_link ?? null, qr_string: qrStr ? `${qrStr.slice(0, 48)}...[${qrStr.length}]` : null }));
+  if (qrStr) {
+    try {
+      const buffer = await renderQrPng(qrStr);
+      const sha = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 16);
+      console.log('[qris-debug] Gambar QR dibuat dari qr_string:', JSON.stringify({ bytes: buffer.length, sha256_16: sha }));
+      return { source: buffer, contentType: 'image/png', filename: 'qris.png' };
+    } catch (err) {
+      console.log('[qris-debug] Gagal render qr_string:', err?.message || err);
+    }
+  }
   if (!url) {
-    console.log('[qris-debug] QR tidak ditemukan di respons (qr_link kosong/bukan URL).');
+    console.log('[qris-debug] QR tidak ditemukan di respons (qr_string/qr_link kosong).');
     return null;
   }
   try {
