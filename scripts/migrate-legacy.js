@@ -31,7 +31,7 @@ const STATUS_MAP = {
   success: 'completed',
   paid: 'completed',
   processing: 'processing',
-  pending_payment: 'awaiting_payment',
+  pending_payment: 'waiting_payment',
   payment_received: 'awaiting_provider',
   failed: 'failed',
   fulfillment_failed: 'failed',
@@ -58,7 +58,7 @@ tx(() => {
   for (const [refId, order] of Object.entries(orders || {})) {
     if (!order || typeof order !== 'object') continue;
     const code = String(refId).slice(0, 100);
-    if (db.prepare('SELECT id FROM orders WHERE code = ?').get(code)) {
+    if (db.prepare('SELECT id FROM skp_orders WHERE code = ?').get(code)) {
       skipped += 1;
       continue;
     }
@@ -88,7 +88,7 @@ tx(() => {
     const qty = Number(order.qty ?? flow.quantity ?? 1) || 1;
     const created = order.savedAt || order.created_at || nowIso();
     db.prepare(
-      `INSERT INTO orders (code, user_id, service_id, service_name, destination, qty, sell_amount, cost_amount, profit,
+      `INSERT INTO skp_orders (code, user_id, service_id, service_name, destination, qty, sell_amount, cost_amount, profit,
         payment_method, status, provider_ref, note, chat_id, flow_data, created_at, updated_at, completed_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'legacy', ?, ?, 'Migrasi bot lama', ?, ?, ?, ?, ?)`,
     ).run(

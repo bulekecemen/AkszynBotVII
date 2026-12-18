@@ -94,7 +94,7 @@ export async function handleReviewAdminCallback(ctx, args) {
   const id = Number(args[1]);
   const db = getDb();
   const review = db
-    .prepare('SELECT r.*, u.username, u.first_name, o.service_name, o.id AS order_no FROM reviews r LEFT JOIN users u ON u.id = r.user_id LEFT JOIN orders o ON o.code = r.order_id WHERE r.id = ?')
+    .prepare('SELECT r.*, u.username, u.first_name, o.service_name, o.id AS order_no FROM reviews r LEFT JOIN users u ON u.id = r.user_id LEFT JOIN skp_orders o ON o.code = r.order_id WHERE r.id = ?')
     .get(id);
   if (!review) return answerCb(ctx, 'Ulasan tidak ditemukan.', true);
   if (action === 'no') {
