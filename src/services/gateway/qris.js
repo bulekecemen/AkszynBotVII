@@ -288,13 +288,6 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   });
   if (!paid) return { ok: true, order: getOrder(order.id) };
   await pushOrderStatus(paid).catch(() => {});
-  // Uang pembayaran baru masuk ke saldo SekaliPay: ambil snapshot saldo terbaru sebelum memproses.
-  try {
-    const { refreshDeposit } = await import('../deposit.js');
-    await refreshDeposit();
-  } catch {
-    /* lanjut coba proses */
-  }
   const { processOrder } = await import('../orders.js');
   await processOrder(order.id);
   return { ok: true, order: getOrder(order.id) };

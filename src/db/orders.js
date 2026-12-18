@@ -140,6 +140,13 @@ export function failedOrders(limit = 10) {
     .map(withFlow);
 }
 
+export function waitingBalanceOrders(limit = 10) {
+  return getDb()
+    .prepare("SELECT * FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance' ORDER BY id ASC LIMIT ?")
+    .all(limit)
+    .map(withFlow);
+}
+
 export function completedOrdersForUser(userId) {
   return getDb().prepare("SELECT * FROM orders WHERE user_id = ? AND status = 'completed' ORDER BY id DESC").all(Number(userId)).map(withFlow);
 }

@@ -7,6 +7,7 @@ import {
   listDepositLogs,
   claimDeposit,
   releaseDeposit,
+  reserveDeposit,
   reservedTotal,
 } from '../db/deposit.js';
 import { getSetting, setSetting } from '../db/settings.js';
@@ -81,7 +82,17 @@ export function depositSummary() {
 export async function reserveForOrder(order, serviceRow = null, { quiet = false } = {}) {
   const amount = Math.trunc(Number(order.cost_amount ?? order.costAmount) || 0);
   if (amount <= 0) return { ok: true };
-  await ensureDepositFresh();
+  // Selalu ambil saldo terbaru sebelum cek. Bila gagal, jangan pakai snapshot lama
+  // untuk menahan order; lanjut kirim ke provider dan biarkan provider yang menilai.
+  const freshBalance = await refreshDeposit();
+  if (freshBalance === null) {
+    if (!quiet && getSetting('deposit_unknown_alerted') !== '1') {
+      setSetting('deposit_unknown_alerted', '1');
+      notifyAdmin('⚠️ <b>Saldo SekaliPay tidak bisa diambil</b>\nOrder tetap dicoba kirim ke provider tanpa cek saldo lokal. Cek API key / koneksi SekaliPay.');
+    }
+    reserveDeposit(order.code, amount);
+    return { ok: true, unknown: true };
+  }
   // Cek saldo dan pasang hold secara atomik dalam satu transaksi DB.
   const claim = claimDeposit(order.code, amount);
   const { available } = claim;

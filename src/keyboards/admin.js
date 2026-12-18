@@ -54,11 +54,12 @@ export function connectionAdminKeyboard() {
   ]);
 }
 
-export function usersAdminKeyboard({ pendingTopups = 0, failedOrders = 0 } = {}) {
+export function usersAdminKeyboard({ pendingTopups = 0, failedOrders = 0, waitingBalance = 0 } = {}) {
   return keyboard([
     [button('🔍 Cari User', 'adm:usr:find'), button('➕ Tambah/Kurangi Saldo', 'adm:usr:add')],
     [button('📄 Mutasi User', 'adm:usr:tx'), button('📋 Daftar User', 'adm:usr:list')],
     [button(`🕓 Antrean Isi Saldo (${pendingTopups})`, 'adm:usr:topups'), button(`⚠️ Order Gagal (${failedOrders})`, 'adm:usr:failed')],
+    [button(`⏳ Menunggu Saldo (${waitingBalance})`, 'adm:usr:waiting')],
     [button('📢 Broadcast', 'adm:bcast')],
     [button('◀️ Kembali', 'adm:home'), button('🏠 Menu Utama', 'm:main')],
   ]);

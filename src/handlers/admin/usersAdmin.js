@@ -1,7 +1,7 @@
 import { getDb } from '../../db/index.js';
 import { countUsers, findUser, listUsers } from '../../db/users.js';
 import { listTransactions } from '../../db/balance.js';
-import { failedOrders, getOrder } from '../../db/orders.js';
+import { failedOrders, waitingBalanceOrders, getOrder } from '../../db/orders.js';
 import { pendingTopups } from '../../services/topup.js';
 import { orderDetailText } from '../../services/receipt.js';
 import { usersAdminKeyboard } from '../../keyboards/admin.js';
@@ -11,19 +11,25 @@ import { isAdmin } from '../../config.js';
 import { answerCb, respondText } from '../../ui/respond.js';
 import { escapeHtml, formatDate, rupiah, statusLabel, truncate } from '../../ui/format.js';
 
+function waitingBalanceCount() {
+  return getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance'").get().n;
+}
+
 function usersText() {
   const pending = pendingTopups().length;
   const failed = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'failed'").get().n;
+  const waiting = waitingBalanceCount();
   return [
     '👥 <b>Pengguna & Saldo</b>',
-    `<blockquote>Total user: ${countUsers()}\nAntrean isi saldo manual: ${pending}\nAntrean order gagal: ${failed}</blockquote>Pilih menu di bawah.`,
+    `<blockquote>Total user: ${countUsers()}\nAntrean isi saldo manual: ${pending}\nAntrean order gagal: ${failed}\nOrder menunggu saldo: ${waiting}</blockquote>Pilih menu di bawah.`,
   ].join('\n');
 }
 
 export async function viewUsersAdmin(ctx) {
   const pending = pendingTopups().length;
   const failed = getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'failed'").get().n;
-  return respondText(ctx, { text: usersText(), keyboard: usersAdminKeyboard({ pendingTopups: pending, failedOrders: failed }) });
+  const waiting = waitingBalanceCount();
+  return respondText(ctx, { text: usersText(), keyboard: usersAdminKeyboard({ pendingTopups: pending, failedOrders: failed, waitingBalance: waiting }) });
 }
 
 async function showPendingTopups(ctx) {
@@ -75,6 +81,27 @@ async function showFailedOrders(ctx) {
   return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard(kb) });
 }
 
+async function showWaitingBalanceOrders(ctx) {
+  const rows = waitingBalanceOrders(5);
+  const lines = ['⏳ <b>Order Menunggu Saldo SekaliPay</b>'];
+  const kb = [];
+  if (!rows.length) {
+    lines.push('<blockquote>Tidak ada order yang menunggu saldo.</blockquote>');
+  } else {
+    for (const order of rows) {
+      lines.push(
+        `<blockquote>#${order.id} (${escapeHtml(order.code || '-')}) · ${escapeHtml(order.service_name || '')}\nTujuan: ${escapeHtml(order.destination || '-')}\nJual: ${rupiah(order.sell_amount)} · Modal: ${rupiah(order.cost_amount)}\nDibuat: ${formatDate(order.created_at)}</blockquote>`,
+      );
+      kb.push([
+        button(`🔁 Coba Lagi #${order.id}`, `adm:ord:retry:${order.id}`),
+        button(`📄 Detail #${order.id}`, `adm:ord:view:${order.id}`),
+      ]);
+    }
+  }
+  kb.push([button('◀️ Kembali', 'adm:usr'), button('🏠 Menu Utama', 'm:main')]);
+  return respondText(ctx, { text: truncate(lines.join('\n'), 3900), keyboard: keyboard(kb) });
+}
+
 export async function handleUsersAdmin(ctx, session, rest) {
   const action = rest[0];
   if (!action) {
@@ -108,6 +135,10 @@ export async function handleUsersAdmin(ctx, session, rest) {
   if (action === 'failed') {
     await answerCb(ctx);
     return showFailedOrders(ctx);
+  }
+  if (action === 'waiting') {
+    await answerCb(ctx);
+    return showWaitingBalanceOrders(ctx);
   }
   return answerCb(ctx);
 }
