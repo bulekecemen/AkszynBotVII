@@ -87,7 +87,14 @@ export async function purchaseCheck(variant, data) {
   const query = variant.providerMeta?.openDenom
     ? { quantity: 1, provider_qty: Number(data.provider_qty) }
     : { quantity: quantityOf(variant, data) };
-  const res = await withRetry(() => api.item(variant.id, query), { label: 'purchase-check' });
+  let res;
+  try {
+    res = await withRetry(() => api.item(variant.id, query), { label: 'purchase-check' });
+  } catch (err) {
+    // Saldo toko kurang bukan alasan menolak pembeli: lanjutkan sampai pembayaran.
+    if (String(err?.code || '') === 'BALANCE_IS_INSUFFICIENT') return null;
+    throw err;
+  }
   const check = res?.data?.purchase_check;
   // Saldo SekaliPay kurang bukan penolakan: pembeli bayar dulu, uangnya masuk ke saldo
   // SekaliPay toko, lalu trxCreate memotong saldo itu untuk mengirim produk.

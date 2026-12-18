@@ -186,7 +186,6 @@ export async function promptConfirm(ctx, session, user) {
     } catch (err) {
       const code = String(err?.code || '');
       const blockCodes = new Set([
-        'BALANCE_IS_INSUFFICIENT',
         'PRODUCT_TEMPORARILY_UNAVAILABLE',
         'ITEM_ID_NOT_VALID',
         'PROVIDER_QTY_NOT_ALLOWED',
@@ -194,13 +193,13 @@ export async function promptConfirm(ctx, session, user) {
         'ABOVE_MAX_ORDER',
         'OUT_OF_STOCK',
       ]);
-      if (blockCodes.has(code)) {
+      if (code === 'BALANCE_IS_INSUFFICIENT') {
+        // Saldo toko kurang: jangan blokir pembelian. Beri tahu admin saja.
+        notifyLowStoreBalance();
+      } else if (blockCodes.has(code)) {
         session.flow = null;
-        // Jangan teruskan pesan saldo toko (BALANCE_IS_INSUFFICIENT) apa adanya ke pembeli.
-        const text = code === 'BALANCE_IS_INSUFFICIENT' ? 'Produk sedang tidak tersedia untuk saat ini. Silakan coba lagi nanti.' : friendlyError(err).text;
-        if (code === 'BALANCE_IS_INSUFFICIENT') notifyLowStoreBalance();
         return respondText(ctx, {
-          text: `❌ ${escapeHtml(text)}`,
+          text: `❌ ${escapeHtml(friendlyError(err).text)}`,
           keyboard: keyboard([[button('◀️ Kembali', `svc:${flow.serviceId}`)], [button('🏠 Menu Utama', 'm:main')]]),
         });
       }
