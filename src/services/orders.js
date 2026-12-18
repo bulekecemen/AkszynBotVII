@@ -393,6 +393,8 @@ async function holdWaitingBalance(order, reasonText = 'Saldo SekaliPay belum cuk
     error: null,
     profit: 0,
   });
+  // Modal belum terpakai: lepas hold agar saldo yang masuk setelah pembayaran tidak terhalang hold lama.
+  releaseOrderDeposit(waiting.code);
   await pushOrderStatus(waiting).catch(() => {});
   if (before.provider_status !== 'waiting_balance' || before.status !== 'processing') {
     await notifyAdmin(
@@ -704,6 +706,11 @@ export async function processWaitingBalanceOrders(limit = 10) {
     .prepare("SELECT id, cost_amount FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance' ORDER BY id ASC LIMIT ?")
     .all(limit);
   if (!rows.length) return 0;
+  // Order waiting_balance tidak boleh menyimpan hold modal; lepas sisa hold lama sebelum cek saldo.
+  for (const row of rows) {
+    const waiting = getOrder(row.id);
+    if (waiting) releaseOrderDeposit(waiting.code);
+  }
   let balance = null;
   try {
     balance = await fetchBalance();

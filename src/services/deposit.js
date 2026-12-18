@@ -7,6 +7,7 @@ import {
   listDepositLogs,
   releaseDeposit,
   reservedTotal,
+  reservedTotalExcept,
   reserveDeposit,
 } from '../db/deposit.js';
 import { getSetting, setSetting } from '../db/settings.js';
@@ -81,7 +82,10 @@ export function depositSummary() {
 export async function reserveForOrder(order, serviceRow = null, { quiet = false } = {}) {
   const amount = Math.trunc(Number(order.cost_amount ?? order.costAmount) || 0);
   if (amount <= 0) return { ok: true };
-  const available = await ensureDepositFresh();
+  await ensureDepositFresh();
+  // Hitung saldo tersedia tanpa hold milik order ini sendiri, agar retry tidak terkunci.
+  const snap = lastDepositSnapshot();
+  const available = snap ? snap.balance - reservedTotalExcept(order.code) : null;
   if (available === null) {
     // Belum ada snapshot: jangan blokir order, tapi beri tahu admin sekali.
     if (!quiet && getSetting('deposit_unknown_alerted') !== '1') {

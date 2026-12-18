@@ -24,6 +24,14 @@ export function reservedTotal(provider = PROVIDER) {
   return row?.n || 0;
 }
 
+/** Total modal yang di-hold, tanpa menghitung hold milik order tertentu (mis. saat retry order itu sendiri). */
+export function reservedTotalExcept(orderId, provider = PROVIDER) {
+  const row = getDb()
+    .prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM deposit_holds WHERE provider_code = ? AND status = 'reserved' AND order_id != ?")
+    .get(provider, String(orderId));
+  return row?.n || 0;
+}
+
 /** Saldo deposit yang bisa dipakai = snapshot terakhir - modal yang masih di-hold. */
 export function availableDeposit(provider = PROVIDER) {
   const snap = lastDepositSnapshot(provider);
