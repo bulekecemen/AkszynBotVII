@@ -265,8 +265,9 @@ export async function handleTopupText(ctx, session, user, text) {
       : (result.checkoutUrl || result.paymentLink ? [{ key: 'payment_link', label: 'Link Pembayaran', url: result.checkoutUrl || result.paymentLink }] : []);
     const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
     const lines = [
-      `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
+      `⚡ <b>${result.reused ? 'Tagihan Isi Saldo Berjalan' : 'Isi Saldo Otomatis'} #${topup.id}</b>`,
       `<blockquote>Nominal saldo: ${rupiah(result.price || topup.price || topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
+      result.reused ? 'Anda masih punya tagihan berjalan. Selesaikan tagihan ini dulu; bot tidak membuat invoice baru.' : '',
       result.qrLink
         ? 'Scan QRIS di atas, atau bayar lewat link pembayaran di bawah. Gambar QR diambil langsung dari link SekaliPay. Saldo masuk otomatis setelah pembayaran terverifikasi.'
         : result.virtualAccount

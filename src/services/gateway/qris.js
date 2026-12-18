@@ -99,11 +99,67 @@ function sameHex(a, b) {
  * Isi saldo otomatis via SekaliPay QRIS:
  * GET /v1/balance/channels -> POST /v1/balance {ref_id, code, amount}.
  */
+async function fetchOldInvoice(ref) {
+  try {
+    const res = await api.trxDetail(ref);
+    return res?.data || null;
+  } catch {
+    return null;
+  }
+}
+
+function invoiceLinks(data) {
+  const paymentLinks = paymentLinksOf(data || {});
+  const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
+  const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
+  return { paymentLinks, paymentLink, qrLink };
+}
+
 export async function createTopupInvoice(user, amount, service = null) {
   if (!isAutoTopupEnabled()) return { ok: false, reason: 'Isi saldo otomatis nonaktif.' };
   const check = validateTopupAmount(amount);
   if (!check.ok) return check;
   const value = check.value;
+  // Satu user hanya boleh punya satu invoice top-up otomatis yang belum dibayar.
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM topups WHERE user_id = ? AND method = 'auto' AND status IN ('pending','awaiting_payment') AND invoice_ref IS NOT NULL ORDER BY id DESC LIMIT 1")
+    .get(Number(user.id));
+  if (existing) {
+    const expired = existing.expires_at && new Date(existing.expires_at).getTime() < Date.now();
+    if (expired) {
+      updateTopup(existing.id, { status: 'expired' });
+    } else {
+      // Bila ternyata sudah lunas, kredit dulu lalu izinkan invoice baru.
+      const paid = await checkTopupPayment(existing);
+      if (!paid?.ok) {
+        const oldData = await fetchOldInvoice(existing.invoice_ref);
+        const links = invoiceLinks(oldData);
+        return {
+          ok: true,
+          reused: true,
+          topup: existing,
+          qrImage: null,
+          paymentLink: links.paymentLink,
+          paymentLinks: links.paymentLinks,
+          qrLink: links.qrLink,
+          data: oldData || {},
+          price: existing.price || existing.amount,
+          totalBill: existing.unique_amount || existing.amount,
+          channelName: existing.channel || 'SekaliPay',
+          channelType: '',
+          virtualAccount: oldData?.virtual_account || null,
+          checkoutUrl: oldData?.checkout_url || oldData?.checkoutUrl || null,
+          feeEstimate: 0,
+          feeFlat: 0,
+          feePercent: 0,
+          expiresAt: existing.expires_at,
+          virtualAccountNote: '',
+          oldData,
+        };
+      }
+    }
+  }
   let channel = null;
   try {
     channel = await pickChannel(service);
@@ -131,22 +187,39 @@ export async function createTopupInvoice(user, amount, service = null) {
   const topup = getTopup(info.lastInsertRowid);
 
   try {
-    let res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
-    let data = res?.data || {};
+    let data = {};
+    let fromOldInvoice = false;
+    try {
+      const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
+      data = res?.data || {};
+    } catch (firstErr) {
+      if (firstErr?.code === 'REF_ID_ALREADY_EXIST') {
+        data = (await fetchOldInvoice(invoiceRef)) || {};
+        fromOldInvoice = true;
+      } else {
+        throw firstErr;
+      }
+    }
     // Bila qr_link/link pembayaran belum ada, ulangi POST dengan ref_id yang SAMA (idempoten).
+    // Bila provider membalas REF_ID_ALREADY_EXIST, ambil invoice lama dan tampilkan itu; jangan buat invoice baru.
     let retries = 0;
-    while (!data.qr_link && !data.payment_url && !data.payment_link && retries < 5) {
+    while (!fromOldInvoice && !data.qr_link && !data.payment_url && !data.payment_link && retries < 5) {
       await new Promise((resolve) => setTimeout(resolve, 4000));
       try {
-        res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
+        const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
         data = res?.data || {};
       } catch (retryErr) {
         if (retryErr?.code === 'REF_ID_ALREADY_EXIST') {
-          const old = await api.trxDetail(invoiceRef);
-          data = old?.data || data;
-        } else {
-          throw retryErr;
+          const old = await fetchOldInvoice(invoiceRef);
+          if (old) {
+            data = old;
+            fromOldInvoice = true;
+            break;
+          }
+          // Invoice lama tidak bisa dibaca: berhenti retry, pakai data terakhir; jangan buat ref baru.
+          break;
         }
+        throw retryErr;
       }
       retries += 1;
     }
