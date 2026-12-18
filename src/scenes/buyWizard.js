@@ -43,7 +43,7 @@ export function needsZoneId(variant) {
 
 export function stepsFor(variant) {
   if (isPostpaid(variant)) return ['tagihan_target', 'confirm'];
-  if (variant.orderProcess === 'smm') return ['smm_target', 'confirm'];
+  if (variant.orderProcess === 'smm') return ['smm_target', 'smm_opt', 'smm_comment', 'confirm'];
   const steps = [];
   if (['auto', 'manual'].includes(variant.orderProcess)) steps.push('quantity');
   const zoneRequired = needsZoneId(variant);
@@ -66,7 +66,7 @@ export function stepsFor(variant) {
   return steps;
 }
 
-const TEXT_STEPS = new Set(['quantity', 'zone', 'note', 'note_optional', 'target', 'provider_qty', 'smm_target', 'tagihan_target']);
+const TEXT_STEPS = new Set(['quantity', 'zone', 'note', 'note_optional', 'target', 'provider_qty', 'smm_target', 'smm_opt', 'smm_comment', 'tagihan_target']);
 
 export function fieldLabel(variant, key, fallback) {
   const field =
@@ -141,6 +141,20 @@ async function promptStep(ctx, session) {
   }
   if (step === 'smm_target') {
     return ask(ctx, `${head}\nMasukkan <b>link postingan</b> atau <b>username</b> target.\nSMM: estimasi kecepatan mengikuti layanan yang dipilih.`, cancelKb());
+  }
+  if (step === 'smm_opt') {
+    return ask(
+      ctx,
+      `${head}\nMasukkan <b>opsi tambahan SMM</b> (opsional), pisahkan dengan koma.\nContoh: @username, #hashtag.`,
+      keyboard([[button('⏭️ Lewati', 'b:skip')], [button('❌ Batal', 'b:cancel')]]),
+    );
+  }
+  if (step === 'smm_comment') {
+    return ask(
+      ctx,
+      `${head}\nMasukkan <b>komentar</b> untuk layanan SMM (opsional).\nKosongkan bila layanan tidak butuh komentar.`,
+      keyboard([[button('⏭️ Lewati', 'b:skip')], [button('❌ Batal', 'b:cancel')]]),
+    );
   }
   if (step === 'tagihan_target') {
     return ask(ctx, `${head}\nMasukkan <b>nomor pelanggan / ID pelanggan</b> untuk cek tagihan.`, cancelKb());
@@ -287,7 +301,7 @@ export async function startBuy(ctx, user, serviceId) {
   session.admin = null;
   if (session.flow?.orderId) {
     const old = getOrder(session.flow.orderId);
-    if (old && old.status === 'draft') await cancelOrderByUser(old.id, user.id);
+    if (old && ['draft', 'awaiting_payment'].includes(old.status)) await cancelOrderByUser(old.id, user.id);
   }
   session.flow = { type: 'buy', serviceId: Number(serviceId), steps: stepsFor(variant), i: 0, data: { quantity: 1 }, orderId: null };
   return promptStep(ctx, session);
@@ -399,6 +413,18 @@ export async function handleBuyText(ctx, session, user, text) {
     flow.data.note = value;
     return advance(ctx, session, user);
   }
+  if (step === 'smm_opt') {
+    if (value.length > 200) return ctx.reply('Opsi tambahan maksimal 200 karakter.');
+    // Field opsi SMM masuk ke opt_smm (array string).
+    flow.data.opt_smm = value.split(',').map((v) => v.trim()).filter(Boolean);
+    return advance(ctx, session, user);
+  }
+  if (step === 'smm_comment') {
+    if (value.length > 300) return ctx.reply('Komentar maksimal 300 karakter.');
+    // Komentar SMM masuk ke comment_smm.
+    flow.data.comment_smm = value;
+    return advance(ctx, session, user);
+  }
   if (step === 'tagihan_target') {
     if (!/^[0-9A-Za-z-]{3,40}$/.test(value)) return ctx.reply('Nomor pelanggan tidak valid.');
     try {
@@ -448,7 +474,10 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
     }
     if (action === 'skip' && session.flow) {
       await answerCb(ctx);
-      session.flow.data.note = '';
+      const step = session.flow.steps[session.flow.i];
+      if (step === 'smm_opt') session.flow.data.opt_smm = [];
+      else if (step === 'smm_comment') session.flow.data.comment_smm = '';
+      else session.flow.data.note = '';
       return advance(ctx, session, user);
     }
     if (action === 'qty' && session.flow) {

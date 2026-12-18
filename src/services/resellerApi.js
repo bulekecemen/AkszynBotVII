@@ -52,10 +52,14 @@ export function requiresNote(variant) {
 
 export function buildNote(variant, data) {
   if (variant.orderProcess === 'smm') {
+    // Format wajib SMM SekaliPay: { target, opt_smm: [...], comment_smm: "..." }.
+    const optSmm = (Array.isArray(data.opt_smm) ? data.opt_smm : [])
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
     return JSON.stringify({
-      target: data.target || '',
-      opt_smm: Array.isArray(data.opt_smm) ? data.opt_smm : [],
-      comment_smm: data.comment_smm || '',
+      target: String(data.target || ''),
+      opt_smm: optSmm,
+      comment_smm: String(data.comment_smm || ''),
     });
   }
   if (variant.providerMeta?.openDenom) {

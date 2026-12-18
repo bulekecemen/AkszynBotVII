@@ -32,7 +32,15 @@ import { escapeHtml, paymentMethodLabel, rupiah, truncate } from '../ui/format.j
 
 export function newOrderCode() {
   const rand = Math.random().toString(36).slice(2, 5).toUpperCase();
-  return `ORD-${Date.now().toString(36).toUpperCase()}${rand}`;
+  // ref_id tetap untuk POST /v1/trx; maksimal 50 karakter sesuai batas SekaliPay.
+  return `PENELSSMSTORE-SKP-${Date.now().toString(36).toUpperCase()}${rand}`;
+}
+
+const SUBMIT_FAILED_STATUSES = ['submit_failed', 'waiting_balance'];
+
+/** Order sudah dibayar tetapi saldo reseller SekaliPay kurang saat submit. */
+export function isSubmitFailed(order) {
+  return order?.status === 'processing' && SUBMIT_FAILED_STATUSES.includes(String(order.provider_status || ''));
 }
 
 function uniqueSuffix() {
@@ -110,7 +118,7 @@ export function createOrderForFlow({ user, service, flowData = {}, chatId = null
     discountAmount: totals.discount,
     voucherCode: totals.voucher?.code || null,
     flowData,
-    status: 'draft',
+    status: 'awaiting_payment',
     chatId: chatId || user.telegram_id,
     messageId,
   });
@@ -172,7 +180,7 @@ export async function markOrderPaidByUser(orderId, userId) {
       reply_markup: {
         inline_keyboard: [
           [
-            { text: '✅ Konfirmasi Bayar', callback_data: `adm:ord:confirm:${fresh.id}`, style: 'success' },
+            { text: '✅ Tandai Lunas & Kirim', callback_data: `adm:ord:confirm:${fresh.id}`, style: 'success' },
             { text: '❌ Tolak', callback_data: `adm:ord:reject:${fresh.id}`, style: 'danger' },
           ],
           [{ text: '📄 Detail Order', callback_data: `adm:ord:view:${fresh.id}` }],
@@ -389,21 +397,21 @@ async function holdWaitingBalance(order, reasonText = 'Saldo SekaliPay belum cuk
   if (!before) return null;
   const waiting = updateOrder(before.id, {
     status: 'processing',
-    provider_status: 'waiting_balance',
+    provider_status: 'submit_failed',
     error: null,
     profit: 0,
   });
   // Modal belum terpakai: lepas hold agar saldo yang masuk setelah pembayaran tidak terhalang hold lama.
   releaseOrderDeposit(waiting.code);
   await pushOrderStatus(waiting).catch(() => {});
-  if (before.provider_status !== 'waiting_balance' || before.status !== 'processing') {
+  if (!isSubmitFailed(before)) {
     const dep = depositSummary();
     const depText =
       `Saldo API: ${dep.balance === null ? '-' : rupiah(dep.balance)}\n` +
       `Hold order lain: ${rupiah(dep.reserved)}\n` +
       `Tersedia: ${dep.available === null ? '-' : rupiah(dep.available)}`;
     await notifyAdmin(
-      `⏳ <b>Order menunggu saldo SekaliPay</b>\n<blockquote>Order: #${waiting.id} (${escapeHtml(waiting.code)})\nLayanan: ${escapeHtml(waiting.service_name)}\nModal: ${rupiah(waiting.cost_amount)}\n${depText}\nAlasan: ${escapeHtml(reasonText)}</blockquote>Order tidak digagalkan. Bot akan mengirim ulang otomatis setelah saldo SekaliPay cukup.`,
+      `⚠️ <b>Order submit_failed — saldo SekaliPay kurang</b>\n<blockquote>Order: #${waiting.id} (${escapeHtml(waiting.code)})\nLayanan: ${escapeHtml(waiting.service_name)}\nModal: ${rupiah(waiting.cost_amount)}\n${depText}\nAlasan: ${escapeHtml(reasonText)}</blockquote>Top up saldo reseller dulu. Setelah kredit masuk, bot mengirim ulang otomatis dengan ref_id yang sama.`,
       {
         reply_markup: {
           inline_keyboard: [[
@@ -438,7 +446,7 @@ export function processOrder(orderId) {
 async function processOrderInner(orderId) {
   let order = getOrder(orderId);
   if (!order) return null;
-  const waitingBalance = order.status === 'processing' && order.provider_status === 'waiting_balance';
+  const waitingBalance = isSubmitFailed(order);
   if (order.status !== 'awaiting_provider' && !waitingBalance) return order;
   if (isMaintenance()) {
     await failOrder(order.id, 'Sistem sedang dalam perbaikan maintenance sampai waktu yang tidak ditentukan.');
@@ -501,10 +509,28 @@ async function processOrderInner(orderId) {
   } catch (err) {
     const friendly = friendlyError(err);
     console.error(`[order] ${order.code} gagal ke provider ${primaryCode}:`, err?.code || err?.message || err);
+    const errCode = String(err?.code || '');
     // Saldo SekaliPay belum cukup (mis. pembayaran QRIS belum masuk): jangan gagalkan order.
-    // Tandai menunggu saldo; sweep akan mencoba ulang otomatis setelah saldo cukup.
-    if (String(err?.code || '') === 'BALANCE_IS_INSUFFICIENT') {
+    // Tandai submit_failed; sweep mencoba ulang otomatis dengan ref_id yang sama.
+    if (errCode === 'BALANCE_IS_INSUFFICIENT') {
       return holdWaitingBalance(order, 'BALANCE_IS_INSUFFICIENT');
+    }
+    // Ref sudah pernah terkirim: jangan kirim ulang. Ambil transaksi lama lalu lanjutkan.
+    if (errCode === 'REF_ID_ALREADY_EXIST') {
+      let existing = null;
+      try {
+        existing = await lookupPrimaryTrx(order);
+      } catch {
+        return holdWaitingBalance(order, 'Cek transaksi lama gagal. Dicoba ulang dengan ref_id yang sama.');
+      }
+      if (existing) {
+        const mapped = mapProviderStatus(existing.status);
+        const providerRef = existing.ref_id || existing.invoice || order.code;
+        console.warn(`[order] ${order.code} sudah ada di provider; tidak dikirim ulang`);
+        return finishProviderResult(order.id, { trx: existing, providerRef, mapped });
+      }
+      await failOrder(order.id, 'Ref pesanan sudah terpakai di SekaliPay, tetapi transaksi lama tidak ditemukan.');
+      return getOrder(order.id);
     }
     if (!failover || !isFailoverEligible(err)) {
       await failOrder(order.id, friendly.text);
@@ -538,20 +564,100 @@ async function processOrderInner(orderId) {
 /* Selesai / gagal / refund / retry / batal                            */
 /* ------------------------------------------------------------------ */
 
+/** Ambil lisensi, SN, dan kode SMM dari detail transaksi SekaliPay. */
+export function extractOrderResults(detail) {
+  const root = detail && typeof detail === 'object' ? detail : {};
+  const data = root.data && typeof root.data === 'object' && !Array.isArray(root.data) ? root.data : root;
+  const out = [];
+  const push = (value) => {
+    const text = String(value ?? '').trim();
+    if (text && !out.includes(text)) out.push(text);
+  };
+  const collect = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node.licenses)) {
+      for (const lic of node.licenses) {
+        if (typeof lic === 'string') push(lic);
+        else if (lic && typeof lic === 'object') push(lic.product_license ?? lic.license ?? lic.code);
+      }
+    }
+    const h2h = Array.isArray(node.h2h_results) ? node.h2h_results : node.h2h_results ? [node.h2h_results] : [];
+    for (const h of h2h) {
+      if (!h || typeof h !== 'object') continue;
+      for (const unit of Array.isArray(h.units) ? h.units : []) push(unit?.sn);
+      push(h.sn);
+    }
+    const smm = Array.isArray(node.smm_results) ? node.smm_results : node.smm_results ? [node.smm_results] : [];
+    for (const s of smm) {
+      if (s && typeof s === 'object') push(s.order_id ?? s.code ?? s.sn);
+    }
+  };
+  collect(data);
+  if (Array.isArray(data.items)) for (const item of data.items) collect(item);
+  if (data.item) collect(data.item);
+  return out;
+}
+
+/** Kirim lisensi/SN/kode SMM hanya ke pemilik pesanan (chat privat). */
+async function deliverOrderResult(order, results) {
+  if (!Array.isArray(results) || !results.length) return false;
+  const user = getUserById(order.user_id);
+  if (!user?.telegram_id) return false;
+  const lines = [
+    `🎁 <b>Hasil Pesanan #${order.id}</b>`,
+    '<blockquote>',
+    `Layanan: ${escapeHtml(order.service_name || '-')}`,
+    `Tujuan: ${escapeHtml(order.destination || '-')}`,
+    '',
+    '<b>Lisensi / SN / Kode:</b>',
+    ...results.map((code, index) => `${index + 1}. <code>${escapeHtml(code)}</code>`),
+    '</blockquote>',
+    'Data ini hanya untuk pemilik pesanan. Jangan bagikan ke orang lain.',
+  ];
+  try {
+    await notifyUser(user.telegram_id, lines.join('\n'));
+    return true;
+  } catch (err) {
+    console.error('[order] gagal kirim hasil ke pemilik:', err?.message || err);
+    return false;
+  }
+}
+
 export async function completeOrder(orderId, { detail = null, note = '' } = {}) {
-  const before = getOrder(orderId);
-  if (!before) return null;
-  if (['completed', 'refunded_to_balance', 'refunded_manual', 'cancelled'].includes(before.status)) return before;
-  const profit = (Number(before.sell_amount) || 0) - (Number(before.cost_amount) || 0);
-  const order = updateOrder(before.id, {
-    status: 'completed',
-    profit,
-    provider_status: detail?.status ? String(detail.status) : before.provider_status || 'completed',
-    completed_at: nowIso(),
-    error: null,
-    ...(note ? { note: before.note ? `${before.note} | ${note}` : note } : {}),
-    ...(detail?.invoice && !before.provider_ref ? { provider_ref: detail.invoice } : {}),
+  const results = extractOrderResults(detail);
+  const transition = tx(() => {
+    const before = getOrder(orderId);
+    if (!before) return { order: null, results: [], alreadyFinal: false };
+    if (['completed', 'refunded_to_balance', 'refunded_manual', 'cancelled'].includes(before.status)) {
+      // Hasil datang belakangan (mis. webhook): kirim sekali saja ke pemilik.
+      if (before.status === 'completed' && results.length && !before.flowData?.result_sent) {
+        const flow = { ...(before.flowData || {}), result: results, result_sent: true };
+        return { order: updateOrder(before.id, { flow_data: flow }), results, alreadyFinal: true };
+      }
+      return { order: before, results: [], alreadyFinal: true };
+    }
+    const flow = { ...(before.flowData || {}) };
+    if (results.length) {
+      flow.result = results;
+      flow.result_sent = true;
+    }
+    const profit = (Number(before.sell_amount) || 0) - (Number(before.cost_amount) || 0);
+    const order = updateOrder(before.id, {
+      status: 'completed',
+      profit,
+      provider_status: detail?.status ? String(detail.status) : before.provider_status || 'completed',
+      completed_at: nowIso(),
+      error: null,
+      flow_data: flow,
+      ...(note ? { note: before.note ? `${before.note} | ${note}` : note } : {}),
+      ...(detail?.invoice && !before.provider_ref ? { provider_ref: detail.invoice } : {}),
+    });
+    return { order, results, alreadyFinal: false };
   });
+  const order = transition.order;
+  if (!order) return null;
+  if (transition.results?.length) await deliverOrderResult(order, transition.results).catch(() => {});
+  if (transition.alreadyFinal) return getOrder(order.id);
   commitOrderDeposit(order.code);
   try {
     if (order.voucher_code) {
@@ -678,7 +784,7 @@ export async function refundOrderManual(adminId, orderId, note = '') {
 export async function retryOrder(adminId, orderId) {
   const order = getOrder(orderId);
   if (!order) return { ok: false, reason: 'Order tidak ditemukan.' };
-  const waitingBalance = order.status === 'processing' && order.provider_status === 'waiting_balance';
+  const waitingBalance = isSubmitFailed(order);
   if (order.status !== 'failed' && !waitingBalance) {
     return { ok: false, reason: `Hanya order gagal atau menunggu saldo yang bisa diulang (status: ${order.status}${order.provider_status ? `/${order.provider_status}` : ''}).` };
   }
@@ -730,10 +836,10 @@ export async function cancelOrderByUser(orderId, userId) {
 export async function processWaitingBalanceOrders(limit = 10) {
   if (config.dryRun || config.useRustWorker) return 0;
   const rows = getDb()
-    .prepare("SELECT id, cost_amount FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance' ORDER BY id ASC LIMIT ?")
+    .prepare("SELECT id, cost_amount FROM orders WHERE status = 'processing' AND provider_status IN ('submit_failed','waiting_balance') ORDER BY id ASC LIMIT ?")
     .all(limit);
   if (!rows.length) return 0;
-  // Order waiting_balance tidak boleh menyimpan hold modal; lepas sisa hold lama.
+  // Order submit_failed tidak boleh menyimpan hold modal; lepas sisa hold lama.
   for (const row of rows) {
     const waiting = getOrder(row.id);
     if (waiting) releaseOrderDeposit(waiting.code);
@@ -807,7 +913,7 @@ export async function pollProcessingOrders(limit = 5) {
   for (const order of rows) {
     if (!order.provider_ref || order.provider_status === 'queued') continue;
     try {
-      const res = await fetchTrxDetail(order.provider_ref);
+      const res = await fetchTrxDetail(order.provider_ref || order.code);
       const data = res?.data || {};
       const mapped = mapProviderStatus(data.status);
       if (mapped === 'completed') {

@@ -65,8 +65,8 @@ export async function handleOrderAdminCallback(ctx, parts) {
   }
   if (action === 'confirm') {
     const result = await confirmManualOrder(adminId, orderId);
-    await answerCb(ctx, result.ok ? 'Pembayaran dikonfirmasi.' : result.reason, !result.ok);
-    return editOrReply(ctx, result.ok ? `✅ <b>Order #${orderId} dikonfirmasi</b>\nPesanan dikirim ke provider.` : `ℹ️ ${escapeHtml(result.reason)}`);
+    await answerCb(ctx, result.ok ? 'Ditandai lunas dan dikirim.' : result.reason, !result.ok);
+    return editOrReply(ctx, result.ok ? `✅ <b>Order #${orderId} ditandai lunas & dikirim</b>\nPesanan dikirim ke provider.` : `ℹ️ ${escapeHtml(result.reason)}`);
   }
   if (action === 'done') {
     if (order.status === 'completed') return answerCb(ctx, 'Order sudah selesai.');
@@ -104,7 +104,7 @@ export async function handleOrderAdminCallback(ctx, parts) {
     const fresh = result.order;
     return editOrReply(
       ctx,
-      `🔁 <b>Order #${orderId} dicoba ulang</b>\n<blockquote>Status: ${escapeHtml(fresh.status)}${fresh.provider_status ? `\nProvider Status: ${escapeHtml(fresh.provider_status)}` : ''}\nProvider Ref: ${escapeHtml(fresh.provider_ref || '-')}${fresh.error ? `\nError: ${escapeHtml(fresh.error)}` : ''}</blockquote>${fresh.provider_status === 'waiting_balance' ? 'Saldo SekaliPay masih belum cukup. Order tetap menunggu dan dicoba otomatis.' : ''}`,
+      `🔁 <b>Order #${orderId} dicoba ulang</b>\n<blockquote>Status: ${escapeHtml(fresh.status)}${fresh.provider_status ? `\nProvider Status: ${escapeHtml(fresh.provider_status)}` : ''}\nProvider Ref: ${escapeHtml(fresh.provider_ref || '-')}${fresh.error ? `\nError: ${escapeHtml(fresh.error)}` : ''}</blockquote>${['submit_failed', 'waiting_balance'].includes(fresh.provider_status) ? 'Status submit_failed: saldo SekaliPay belum cukup. Order tetap menunggu dan dicoba otomatis dengan ref_id yang sama.' : ''}`,
       keyboard([[button('📄 Detail', `adm:ord:view:${order.id}`)], [button('🏠 Menu Utama', 'm:main')]]),
     );
   }

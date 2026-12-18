@@ -275,12 +275,19 @@ export function createBot() {
 
 function startSweeps(bot) {
   const timers = [];
-  // Job sweep: order/topup kedaluwarsa, broadcast terjadwal (tiap 60 detik).
+  // Job pembayaran (25 dtk): cek mutasi kredit topup/channel untuk tagihan yang belum lunas.
   timers.push(
     setInterval(() => {
       Promise.resolve()
         .then(() => pollQrisTopups())
         .then(() => pollQrisOrders())
+        .catch((err) => console.error('[topup] gagal:', err.message));
+    }, 25_000),
+  );
+  // Job sweep (60 dtk): kedaluwarsa, kirim ulang order submit_failed, broadcast terjadwal.
+  timers.push(
+    setInterval(() => {
+      Promise.resolve()
         .then(() => expireStaleOrders())
         .then(() => expireTopups())
         .then(() => processWaitingBalanceOrders())
@@ -288,13 +295,13 @@ function startSweeps(bot) {
         .catch((err) => console.error('[sweep] gagal:', err.message));
     }, 60_000),
   );
-  // Polling status provider untuk order processing (cadangan bila webhook tidak masuk).
+  // Job rekonsiliasi (60 dtk): status hasil dari GET /v1/trx/{ref_id} bila webhook tidak masuk.
   timers.push(
     setInterval(() => {
       pollProcessingOrders(5)
         .then(() => finalizeRustJobs())
         .catch((err) => console.error('[poll] gagal:', err.message));
-    }, 120_000),
+    }, 60_000),
   );
   // Refresh snapshot deposit + alert ambang.
   timers.push(

@@ -120,6 +120,8 @@ export const STATUS = {
   awaiting_confirmation: { label: 'Menunggu konfirmasi admin', mark: '🕓' },
   awaiting_provider: { label: 'Dikirim ke provider', mark: '📤' },
   processing: { label: 'Sedang diproses', mark: '⏳' },
+  submit_failed: { label: 'Saldo reseller kurang (submit_failed)', mark: '⚠️' },
+  waiting_balance: { label: 'Saldo reseller kurang (submit_failed)', mark: '⚠️' },
   completed: { label: 'Selesai', mark: '✅' },
   failed: { label: 'Gagal', mark: '❌' },
   refunded_to_balance: { label: 'Dana dimutasi ke saldo', mark: '💼' },

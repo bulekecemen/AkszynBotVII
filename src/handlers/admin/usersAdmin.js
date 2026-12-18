@@ -12,7 +12,7 @@ import { answerCb, respondText } from '../../ui/respond.js';
 import { escapeHtml, formatDate, rupiah, statusLabel, truncate } from '../../ui/format.js';
 
 function waitingBalanceCount() {
-  return getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance'").get().n;
+  return getDb().prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'processing' AND provider_status IN ('submit_failed','waiting_balance')").get().n;
 }
 
 function usersText() {

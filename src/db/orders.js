@@ -146,7 +146,7 @@ export function failedOrders(limit = 10) {
 
 export function waitingBalanceOrders(limit = 10) {
   return getDb()
-    .prepare("SELECT * FROM orders WHERE status = 'processing' AND provider_status = 'waiting_balance' ORDER BY id ASC LIMIT ?")
+    .prepare("SELECT * FROM orders WHERE status = 'processing' AND provider_status IN ('submit_failed','waiting_balance') ORDER BY id ASC LIMIT ?")
     .all(limit)
     .map(withFlow);
 }
