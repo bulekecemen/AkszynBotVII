@@ -117,7 +117,7 @@ export async function handleCatalogAdmin(ctx, session, rest) {
     session.admin = { action: 'cat:markup' };
     const current = markupSettings();
     return respondText(ctx, {
-      text: `💲 <b>Ubah Markup Harga (persen)</b>\nMarkup sekarang: <b>${current.value}%</b>\nKirim angka persen, contoh: <code>10</code> atau <code>10%</code>.\nHarga jual = modal + persen, dibulatkan ke ribuan.\n\nContoh: modal Rp7.000, markup 10% → jual Rp8.000.`,
+      text: `💲 <b>Ubah Markup Harga (persen)</b>\nMarkup sekarang: <b>${current.value}%</b>\nKirim angka persen, contoh: <code>10</code> atau <code>10%</code>.\nHarga jual = modal + persen, dibulatkan ke rupiah terdekat.\n\nContoh: modal Rp7.000, markup 10% → jual Rp7.700.`,
       keyboard: keyboard([[button('❌ Batal', 'adm:cat')]]),
     });
   }

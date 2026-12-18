@@ -111,8 +111,8 @@ mengetik manual: `/addsaldo <userId|username> <nominal> [catatan]`.
   (`cost_amount`) **tidak pernah** ditampilkan ke user maupun dikirim ke LLM.
 - Tiap layanan menyimpan `provider_code`, `cost_amount`, `markup_mode` (`percent`),
   `markup_value` (persen), dan `sell_amount`:
-  - `percent` → `cost_amount × (1 + markup_value/100)`, dibulatkan ke kelipatan ribuan
-    (contoh modal Rp7.000, markup 10% → jual Rp8.000). Markup diatur admin dari menu
+  - `percent` → `cost_amount × (1 + markup_value/100)`, dibulatkan ke rupiah terdekat
+    (contoh modal Rp7.000, markup 10% → jual Rp7.700). Markup diatur admin dari menu
     Katalog & Harga atau pengaturan `.env` (`MARKUP_VALUE`).
 - `orders` menyimpan `sell_amount`, `cost_amount`, dan `profit = sell_amount − cost_amount`.
   **Profit dihitung hanya saat order `completed`.**

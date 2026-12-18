@@ -42,10 +42,10 @@ export function markupSettings() {
 }
 
 export function calcSell(cost, _mode, value = markupSettings().value) {
-  const base = Number(cost) || 0;
+  const base = Math.max(0, Number(cost) || 0);
   const percent = Math.max(0, Number(value) || 0);
-  if (!percent) return Math.round(base);
-  return Math.round((base * (1 + percent / 100)) / 1000) * 1000;
+  // Harga jual = modal + persen, dibulatkan ke rupiah terdekat agar perubahan markup selalu terlihat.
+  return Math.round(base * (1 + percent / 100));
 }
 
 export function saveMarkup(value) {
