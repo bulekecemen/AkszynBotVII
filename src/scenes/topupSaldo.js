@@ -266,7 +266,7 @@ export async function handleTopupText(ctx, session, user, text) {
     const feeInfo = result.feeEstimate > 0
       ? `Perkiraan biaya: ${rupiah(result.feeEstimate)} (flat ${rupiah(result.feeFlat)}${result.feePercent ? ` + ${result.feePercent}%` : ''})`
       : 'Perkiraan biaya: tanpa biaya';
-    const lines = [
+    let lines = [
       `⚡ <b>Isi Saldo Otomatis #${topup.id}</b>`,
       `<blockquote>Nominal saldo: ${rupiah(topup.amount)}\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
       result.qrImage
@@ -277,7 +277,9 @@ export async function handleTopupText(ctx, session, user, text) {
     ].join('\n');
     const kbRows = [];
     const payUrl = result.checkoutUrl || result.paymentLink;
-    if (payUrl && !result.qrImage) kbRows.push([{ text: '🔗 Buka Pembayaran', url: payUrl }]);
+    const linkLine = payUrl ? `\n🔗 Link pembayaran: ${escapeHtml(payUrl)}` : '';
+    if (payUrl) kbRows.push([{ text: '🔗 Buka Link Pembayaran', url: payUrl }]);
+    lines = `${lines}${linkLine}`;
     kbRows.push([button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)]);
     kbRows.push([button('🏠 Menu Utama', 'm:main')]);
     const kb = { reply_markup: { inline_keyboard: kbRows } };

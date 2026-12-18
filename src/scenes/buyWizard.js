@@ -536,9 +536,10 @@ export async function handleBuyCallback(ctx, session, user, ns, parts) {
         `🧾 <b>Invoice QRIS Order #${inv.id}</b>`,
         `<blockquote>Layanan: ${escapeHtml(inv.service_name)}\nTujuan: ${escapeHtml(inv.destination)}\nHarga: ${rupiah(inv.sell_amount)}${totalBill !== Number(inv.sell_amount) ? `\nTotal bayar (termasuk biaya): <b>${rupiah(totalBill)}</b>` : `\nTotal bayar: <b>${rupiah(totalBill)}</b>`}\nStatus: ⏳ Menunggu pembayaran\nKedaluwarsa: ${escapeHtml(formatDate(inv.expires_at, { withZone: true }))}</blockquote>`,
         created.qrImage ? 'Scan QRIS di atas. Status pesan ini berubah otomatis setelah pembayaran masuk.' : 'Buka tautan pembayaran di bawah untuk membayar QRIS.',
+        ...(created.paymentLink ? [`🔗 Link pembayaran: ${escapeHtml(created.paymentLink)}`] : []),
       ].join('\n');
       const kbRows = [];
-      if (created.paymentLink && !created.qrImage) kbRows.push([{ text: '🔗 Buka Pembayaran QRIS', url: created.paymentLink }]);
+      if (created.paymentLink) kbRows.push([{ text: '🔗 Buka Link Pembayaran QRIS', url: created.paymentLink }]);
       kbRows.push([button('🔄 Cek Status Bayar', `pay:check:${inv.id}`)]);
       kbRows.push([button('❌ Batalkan Order', `order:cancel:${inv.id}`)]);
       const kb = { reply_markup: { inline_keyboard: kbRows } };
