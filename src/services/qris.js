@@ -1,11 +1,59 @@
 // Ambil gambar QRIS dari respons SekaliPay (POST /v1/balance).
-// Sumber QR hanya gambar dari link QR (qr_link) SekaliPay; payment_link bukan QR.
-// Gambar diunduh apa adanya dari SekaliPay lalu dikirim sebagai dokumen (file asli)
-// ke Telegram lewat sendDocument, tanpa kompresi dan tanpa digambar ulang, supaya
-// QR yang tampil persis gambar dari SekaliPay.
+// Sumber QR hanya field QR SekaliPay; payment_link bukan QR. Bila SekaliPay
+// memberi qr_string (isi QR EMVCo asli), QR digambar ulang dengan encoder sendiri
+// sebagai PNG hitam-putih resolusi tinggi agar tajam dan mudah discan. Bila tidak
+// ada qr_string, gambar dari qr_link diunduh apa adanya (tidak diubah).
+import { createRequire } from 'node:module';
+import { encodeQr } from './qrEncode.js';
 
+const require = createRequire(import.meta.url);
+let canvasLib = null;
+function loadCanvas() {
+  if (canvasLib !== null) return canvasLib;
+  try {
+    canvasLib = require('@napi-rs/canvas');
+  } catch (err) {
+    console.warn('[qris] @napi-rs/canvas tidak tersedia:', err.message);
+    canvasLib = false;
+  }
+  return canvasLib;
+}
 
 const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
+const QR_STRING_KEYS = ['qr_string', 'qr_code', 'qr_content', 'qr_payload', 'qr_data', 'qris_string', 'qris_content'];
+
+/** Ambil string QRIS (EMVCo) dari SekaliPay, mis. field qr_string. */
+export function qrStringCandidate(data) {
+  for (const key of QR_STRING_KEYS) {
+    const value = data?.[key];
+    if (typeof value !== 'string') continue;
+    const v = value.trim();
+    if (v.length >= 20 && !/^https?:\/\//i.test(v) && !/^data:image\//i.test(v)) return v;
+  }
+  return null;
+}
+
+/** Gambar QR dibuat ulang dari qr_string SekaliPay (isinya persis dari provider). */
+async function renderQrPng(text) {
+  const canvas = loadCanvas();
+  if (!canvas) throw new Error('canvas tidak tersedia');
+  const { size, modules } = encodeQr(text);
+  const margin = 4;
+  const total = size + margin * 2;
+  const scale = Math.max(6, Math.floor(900 / total));
+  const dim = total * scale;
+  const canvasEl = canvas.createCanvas(dim, dim);
+  const ctx = canvasEl.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, dim, dim);
+  ctx.fillStyle = '#000000';
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (modules[y][x]) ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale);
+    }
+  }
+  return canvasEl.toBuffer('image/png');
+}
 
 export function qrCandidate(data) {
   for (const key of QR_KEYS) {
@@ -108,9 +156,19 @@ async function downloadImage(url, depth = 0) {
 
 /** Ambil gambar QR dari SekaliPay dan kembalikan buffer siap kirim ke Telegram. */
 export async function resolveQrImage(data) {
+  // Utama: gambar ulang QR dari qr_string SekaliPay (isi sama, gambar tajam).
+  const text = qrStringCandidate(data);
+  if (text) {
+    try {
+      const png = await renderQrPng(text);
+      if (png?.length) return { source: png, contentType: 'image/png', filename: 'qris.png' };
+    } catch (err) {
+      console.error('[qris] gagal gambar ulang QR:', err?.message || err);
+    }
+  }
+  // Cadangan: unduh gambar asli dari qr_link tanpa diubah.
   const url = qrCandidate(data);
   if (!url) return null;
-  // QR diambil langsung dari link qr_link SekaliPay, tidak digambar ulang.
   try {
     return await downloadImage(url);
   } catch (err) {

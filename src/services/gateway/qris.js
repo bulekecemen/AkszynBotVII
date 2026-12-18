@@ -8,6 +8,7 @@ import { nowIso, tx } from '../../db/index.js';
 import { pushOrderStatus } from '../orderStatus.js';
 import { notifyAdmin } from '../notify.js';
 import { escapeHtml, rupiah } from '../../ui/format.js';
+import { qrStringCandidate } from '../qris.js';
 
 function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
@@ -114,7 +115,8 @@ function invoiceLinks(data) {
   const paymentLinks = paymentLinksOf(data || {});
   const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
   const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
-  return { paymentLinks, paymentLink, qrLink };
+  const qrString = qrStringCandidate(data || {});
+  return { paymentLinks, paymentLink, qrLink, qrString };
 }
 
 export async function createTopupInvoice(user, amount, service = null) {
@@ -147,6 +149,7 @@ export async function createTopupInvoice(user, amount, service = null) {
           paymentLink: links.paymentLink,
           paymentLinks: links.paymentLinks,
           qrLink: links.qrLink,
+          qrString: links.qrString,
           data: oldData || {},
           price: existing.price || existing.amount,
           totalBill: existing.unique_amount || existing.amount,
@@ -207,7 +210,7 @@ export async function createTopupInvoice(user, amount, service = null) {
     // Bila qr_link/link pembayaran belum ada, ulangi POST dengan ref_id yang SAMA (idempoten).
     // Bila provider membalas REF_ID_ALREADY_EXIST, ambil invoice lama dan tampilkan itu; jangan buat invoice baru.
     let retries = 0;
-    while (!fromOldInvoice && !data.qr_link && !data.payment_url && !data.payment_link && retries < 5) {
+    while (!fromOldInvoice && !data.qr_link && !data.payment_url && !data.payment_link && !qrStringCandidate(data) && retries < 5) {
       await new Promise((resolve) => setTimeout(resolve, 4000));
       try {
         const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
@@ -243,6 +246,7 @@ export async function createTopupInvoice(user, amount, service = null) {
     const paymentLinks = paymentLinksOf(data);
     const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || null;
     const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || null;
+    const qrString = qrStringCandidate(data);
     return {
       ok: true,
       topup: getTopup(topup.id),
@@ -250,6 +254,7 @@ export async function createTopupInvoice(user, amount, service = null) {
       paymentLink,
       paymentLinks,
       qrLink,
+      qrString,
       data,
       price,
       totalBill,
@@ -322,7 +327,7 @@ export async function handleQrisCallback(rawBody, signature) {
 export const ORDER_PAYMENT_TTL_MINS = 15;
 
 function hasPaymentInfo(data) {
-  return Boolean(data?.qr_link || data?.qr_url || data?.payment_url || data?.payment_link || data?.checkout_url);
+  return Boolean(data?.qr_link || data?.qr_url || data?.payment_url || data?.payment_link || data?.checkout_url || qrStringCandidate(data));
 }
 
 function linksFromStored(meta) {
@@ -330,7 +335,8 @@ function linksFromStored(meta) {
   const paymentLinks = stored.filter((l) => l && typeof l.url === 'string' && /^https?:\/\//i.test(l.url));
   const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || meta?.payment_link || null;
   const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || meta?.qr_link || null;
-  return { paymentLinks, paymentLink, qrLink };
+  const qrString = qrStringCandidate(meta) || meta?.qr_string || null;
+  return { paymentLinks, paymentLink, qrLink, qrString };
 }
 
 function reusedOrderResult(order, oldData, meta) {
@@ -339,6 +345,7 @@ function reusedOrderResult(order, oldData, meta) {
   const paymentLinks = fromProvider.paymentLinks.length ? fromProvider.paymentLinks : fromStore.paymentLinks;
   const paymentLink = fromProvider.paymentLink || fromStore.paymentLink;
   const qrLink = fromProvider.qrLink || fromStore.qrLink;
+  const qrString = fromProvider.qrString || fromStore.qrString;
   const totalBill = Number(oldData?.amount) > 0
     ? Number(oldData.amount)
     : Number(meta?.bill_amount) || Number(order.payment_amount) || Number(order.unique_amount) || Number(order.sell_amount) || 0;
@@ -351,6 +358,7 @@ function reusedOrderResult(order, oldData, meta) {
     paymentLink,
     paymentLinks,
     qrLink,
+    qrString,
     data: oldData || {},
     totalBill,
     channelName: meta?.channel_name || order.channel || 'SekaliPay',
@@ -437,7 +445,7 @@ export async function createOrderInvoice(order, service = null) {
     const totalBill = Number(data.amount) > 0 ? Number(data.amount) : Number(fresh.sell_amount) || 0;
     const providerPrice = Number(data.price) > 0 ? Number(data.price) : Number(fresh.sell_amount) || 0;
     const expiresAt = data.expired_at || data.expires_at || new Date(Date.now() + ORDER_PAYMENT_TTL_MINS * 60_000).toISOString();
-    const { paymentLinks, paymentLink, qrLink } = invoiceLinks(data);
+    const { paymentLinks, paymentLink, qrLink, qrString } = invoiceLinks(data);
     const flowData = { ...(fresh.flowData || {}) };
     flowData.qris_payment = {
       provider_invoice: data.invoice || null,
@@ -446,6 +454,7 @@ export async function createOrderInvoice(order, service = null) {
       payment_links: paymentLinks,
       payment_link: paymentLink,
       qr_link: qrLink,
+      qr_string: qrString,
       channel_name: channel.name || channel.service,
       channel_type: channel.type || '',
       virtual_account: data.virtual_account || null,
@@ -472,6 +481,7 @@ export async function createOrderInvoice(order, service = null) {
       paymentLink,
       paymentLinks,
       qrLink,
+      qrString,
       data,
       totalBill,
       price: providerPrice,

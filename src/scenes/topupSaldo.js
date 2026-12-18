@@ -272,7 +272,7 @@ export async function handleTopupText(ctx, session, user, text) {
       `⚡ <b>${result.reused ? 'Tagihan Isi Saldo Berjalan' : 'Isi Saldo Otomatis'} #${topup.id}</b>`,
       `<blockquote>Saldo yang masuk: <b>${rupiah(creditAmount)}</b>\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
       result.reused ? 'Anda masih punya tagihan berjalan. Selesaikan tagihan ini dulu; bot tidak membuat invoice baru.' : '',
-      result.qrLink
+      (result.qrLink || result.qrString)
         ? 'Buka gambar QRIS di atas (ketuk file gambar), lalu scan. Atau bayar lewat link pembayaran di bawah. Nominal QR harus sama dengan Total bayar di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
         : result.virtualAccount
           ? 'Bayar ke nomor Virtual Account di atas. Saldo masuk otomatis setelah pembayaran terverifikasi.'
@@ -286,10 +286,10 @@ export async function handleTopupText(ctx, session, user, text) {
     kbRows.push([button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)]);
     kbRows.push([button('🏠 Menu Utama', 'm:main')]);
     const kb = { reply_markup: { inline_keyboard: kbRows } };
-    if (result.qrLink) {
+    if (result.qrLink || result.qrString) {
       try {
         const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
-        return await sendQrImage(chatId, result.qrLink, result.data, {
+        return await sendQrImage(chatId, result.qrLink || null, result.data, {
           caption: lines,
           parse_mode: 'HTML',
           reply_markup: kb.reply_markup,
