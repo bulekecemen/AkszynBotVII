@@ -14,6 +14,18 @@ function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 }
 
+// LOG SEMENTARA: catat field respons POST /v1/balance (termasuk qr_link) untuk cek QR.
+function logTopupResponse(tag, res) {
+  const data = res?.data && typeof res.data === 'object' ? res.data : {};
+  const safe = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (typeof value === 'string' && value.length > 500) safe[key] = `${value.slice(0, 500)}...[${value.length}]`;
+    else if (value && typeof value === 'object') safe[key] = value;
+    else safe[key] = value;
+  }
+  console.log(`[qris-debug] POST /v1/balance (${tag}) response:`, JSON.stringify({ topLevelKeys: Object.keys(res || {}), dataKeys: Object.keys(data), data: safe }));
+}
+
 let channelCache = { list: [], at: 0 };
 const CHANNEL_CACHE_MS = 60_000;
 
@@ -109,6 +121,7 @@ export async function createTopupInvoice(user, amount, service = null) {
 
   try {
     const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: value });
+    logTopupResponse('topup', res);
     const data = res?.data || {};
     const realRef = data.ref_id || invoiceRef;
     // Total bayar final selalu dari field amount respons POST /v1/balance.
@@ -206,6 +219,7 @@ export async function createOrderInvoice(order) {
   const invoiceRef = `INV-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
   try {
     const res = await api.topup({ ref_id: invoiceRef, code: channel.service, amount: order.sell_amount });
+    logTopupResponse('order', res);
     const data = res?.data || {};
     const realRef = data.ref_id || invoiceRef;
     const expiresAt = data.expired_at || data.expires_at || new Date(Date.now() + ORDER_PAYMENT_TTL_MINS * 60_000).toISOString();

@@ -2,12 +2,17 @@
 // Sumber QR hanya field QR (qr_link) dari SekaliPay; payment_link bukan QR.
 // Gambar diunduh dari SekaliPay lalu dikirim sebagai file ke Telegram,
 // supaya QR yang tampil persis gambar dari SekaliPay (bukan cache URL Telegram).
+import crypto from 'node:crypto';
+
 const QR_KEYS = ['qr_link', 'qr_url', 'qr_image', 'qris_link', 'qris_url', 'qr'];
 
 export function qrCandidate(data) {
   for (const key of QR_KEYS) {
     const value = data?.[key];
-    if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) return value.trim();
+    if (typeof value !== 'string') continue;
+    const v = value.trim();
+    if (/^https?:\/\//i.test(v) || /^data:image\//i.test(v)) return v;
+    if (v.startsWith('//')) return `https:${v}`;
   }
   return null;
 }
@@ -89,7 +94,7 @@ async function downloadImage(url, depth = 0) {
   if (type.startsWith('image/')) {
     const buffer = Buffer.from(await res.arrayBuffer());
     if (!buffer.length) return null;
-    return { source: buffer, contentType: type, filename: `qris.${imageExtension(type)}` };
+    return { source: buffer, contentType: type, filename: `qris.${imageExtension(type)}`, finalUrl: res.url || url };
   }
   if (type.includes('html') && depth < 2) {
     const html = await res.text();
@@ -103,10 +108,23 @@ async function downloadImage(url, depth = 0) {
 /** Unduh gambar QR SekaliPay dan kembalikan buffer siap kirim ke Telegram. */
 export async function resolveQrImage(data) {
   const url = qrCandidate(data);
-  if (!url) return null;
+  // LOG SEMENTARA: catat field QR dari respons SekaliPay untuk cek gambar mana yang dikirim.
+  console.log('[qris-debug] resolveQrImage fields:', JSON.stringify({ qr_link: data?.qr_link ?? null, qrCandidate: url }));
+  if (!url) {
+    console.log('[qris-debug] QR tidak ditemukan di respons (qr_link kosong/bukan URL).');
+    return null;
+  }
   try {
-    return await downloadImage(url);
-  } catch {
+    const img = await downloadImage(url);
+    if (!img) {
+      console.log('[qris-debug] Gagal unduh gambar QR dari:', url);
+      return null;
+    }
+    const sha = crypto.createHash('sha256').update(img.source).digest('hex').slice(0, 16);
+    console.log('[qris-debug] Gambar QR dikirim:', JSON.stringify({ url, finalUrl: img.finalUrl || url, contentType: img.contentType, bytes: img.source.length, sha256_16: sha }));
+    return img;
+  } catch (err) {
+    console.log('[qris-debug] Error unduh QR:', url, err?.message || err);
     return null;
   }
 }
