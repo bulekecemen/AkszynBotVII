@@ -52,6 +52,15 @@ async function renderQrPng(text) {
       if (modules[y][x]) ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale);
     }
   }
+  // Border tipis di luar area putih (quiet zone) agar gambar QR rapi; tidak menutup modul QR.
+  const inset = Math.max(4, Math.round(dim * 0.012));
+  const lineWidth = Math.max(3, Math.round(dim * 0.007));
+  const radius = Math.max(6, Math.round(dim * 0.03));
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.roundRect(inset + lineWidth / 2, inset + lineWidth / 2, dim - inset * 2 - lineWidth, dim - inset * 2 - lineWidth, radius);
+  ctx.stroke();
   return canvasEl.toBuffer('image/png');
 }
 
