@@ -232,23 +232,22 @@ export function encodeQr(text) {
       }
     }
   }
-  const drawFormatBits = (mask) => {
-    // ECC M = 00
-    const data = (0b00 << 3) | mask;
-    let rem = data;
+  // Posisi bit format: [x, y, nomor bit]. ECC M = 00.
+  const formatPositions = [];
+  for (let i = 0; i <= 5; i += 1) formatPositions.push([8, i, i]);
+  formatPositions.push([8, 7, 6], [8, 8, 7], [7, 8, 8]);
+  for (let i = 9; i < 15; i += 1) formatPositions.push([14 - i, 8, i]);
+  for (let i = 0; i < 8; i += 1) formatPositions.push([size - 1 - i, 8, i]);
+  for (let i = 8; i < 15; i += 1) formatPositions.push([8, size - 15 + i, i]);
+  const writeFormatBits = (target, mask) => {
+    let rem = mask;
     for (let i = 0; i < 10; i += 1) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
-    const bits = ((data << 10) | rem) ^ 0x5412;
-    const bit = (i) => ((bits >>> i) & 1) !== 0;
-    for (let i = 0; i <= 5; i += 1) setF(8, i, bit(i));
-    setF(8, 7, bit(6));
-    setF(8, 8, bit(7));
-    setF(7, 8, bit(8));
-    for (let i = 9; i < 15; i += 1) setF(14 - i, 8, bit(i));
-    for (let i = 0; i < 8; i += 1) setF(size - 1 - i, 8, bit(i));
-    for (let i = 8; i < 15; i += 1) setF(8, size - 15 + i, bit(i));
-    setF(8, size - 8, true);
+    const bits = ((mask << 10) | rem) ^ 0x5412;
+    for (const [x, y, bitIdx] of formatPositions) target[y][x] = ((bits >>> bitIdx) & 1) !== 0;
+    target[size - 8][8] = true;
   };
-  drawFormatBits(0);
+  for (const [x, y] of formatPositions) setF(x, y, false);
+  setF(8, size - 8, true);
   if (version >= 7) {
     let rem = version;
     for (let i = 0; i < 12; i += 1) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
@@ -283,22 +282,7 @@ export function encodeQr(text) {
   let bestScore = Infinity;
   for (let mask = 0; mask < 8; mask += 1) {
     const trial = modules.map((row, y) => row.map((v, x) => (!isFunction[y][x] && maskBit(mask, x, y) ? !v : v)));
-    // Format info ikut dihitung dalam penilaian.
-    let rem = mask;
-    for (let i = 0; i < 10; i += 1) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
-    const bits = (((mask) << 10) | rem) ^ 0x5412;
-    const setT = (x, y, dark) => {
-      trial[y][x] = !!dark;
-    };
-    const bit = (i) => ((bits >>> i) & 1) !== 0;
-    for (let i = 0; i <= 5; i += 1) setT(8, i, bit(i));
-    setT(8, 7, bit(6));
-    setT(8, 8, bit(7));
-    setT(7, 8, bit(8));
-    for (let i = 9; i < 15; i += 1) setT(14 - i, 8, bit(i));
-    for (let i = 0; i < 8; i += 1) setT(size - 1 - i, 8, bit(i));
-    for (let i = 8; i < 15; i += 1) setT(8, size - 15 + i, bit(i));
-    setT(8, size - 8, true);
+    writeFormatBits(trial, mask);
     const score = penalty(trial);
     if (score < bestScore) {
       bestScore = score;
@@ -310,6 +294,6 @@ export function encodeQr(text) {
       if (!isFunction[y][x] && maskBit(bestMask, x, y)) modules[y][x] = !modules[y][x];
     }
   }
-  drawFormatBits(bestMask);
+  writeFormatBits(modules, bestMask);
   return { size, modules };
 }

@@ -335,7 +335,7 @@ function linksFromStored(meta) {
   const paymentLinks = stored.filter((l) => l && typeof l.url === 'string' && /^https?:\/\//i.test(l.url));
   const paymentLink = paymentLinks.find((l) => l.key !== 'qr_link' && l.key !== 'qr_url')?.url || meta?.payment_link || null;
   const qrLink = paymentLinks.find((l) => l.key === 'qr_link' || l.key === 'qr_url')?.url || meta?.qr_link || null;
-  const qrString = qrStringCandidate(meta) || meta?.qr_string || null;
+  const qrString = qrStringCandidate(meta) || null;
   return { paymentLinks, paymentLink, qrLink, qrString };
 }
 
@@ -359,7 +359,12 @@ function reusedOrderResult(order, oldData, meta) {
     paymentLinks,
     qrLink,
     qrString,
-    data: oldData || {},
+    // Sertakan QR yang tersimpan agar bisa digambar ulang walau data invoice lama kosong.
+    data: {
+      ...(oldData || {}),
+      ...(qrLink ? { qr_link: qrLink } : {}),
+      ...(qrString ? { qr_string: qrString } : {}),
+    },
     totalBill,
     channelName: meta?.channel_name || order.channel || 'SekaliPay',
     channelType: meta?.channel_type || '',

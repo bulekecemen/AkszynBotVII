@@ -160,10 +160,9 @@ function requestJson(pathname, payload, timeoutMs) {
 }
 
 /**
- * Kirim gambar QR: utama unduh byte asli dari qr_link SekaliPay lalu kirim
- * sebagai dokumen tanpa kompresi Telegram (sendPhoto mengompres gambar sehingga
- * QR jadi buram). Bila unduhan gagal, kirim langsung dari URL sebagai cadangan.
- * Gambar tidak pernah digambar ulang.
+ * Kirim gambar QR sebagai dokumen tanpa kompresi Telegram (sendPhoto mengompres
+ * gambar sehingga QR jadi buram). Utama: gambar ulang dari qr_string SekaliPay,
+ * atau unduh gambar asli qr_link. Cadangan: kirim langsung dari URL qr_link.
  */
 export async function sendQrImage(chatId, qrUrl, data, options = {}) {
   let firstErr;
@@ -181,11 +180,14 @@ export async function sendQrImage(chatId, qrUrl, data, options = {}) {
       firstErr = err;
     }
   }
-  try {
-    return await sendPhotoUrl(chatId, qrUrl, options);
-  } catch (err) {
-    throw firstErr || err;
+  if (qrUrl) {
+    try {
+      return await sendPhotoUrl(chatId, qrUrl, options);
+    } catch (err) {
+      firstErr ||= err;
+    }
   }
+  throw firstErr || new Error('Gambar QR tidak tersedia.');
 }
 
 /**
