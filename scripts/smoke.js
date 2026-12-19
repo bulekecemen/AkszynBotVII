@@ -109,6 +109,78 @@ try {
   config.useRustWorker = oldRust;
 }
 
+// 4c) Gambar QR SekaliPay: jalur qr_string dan unduhan qr_link wajib punya bingkai putih.
+const { resolveQrImage } = await import('../src/services/qris.js');
+const { encodeQr } = await import('../src/services/qrEncode.js');
+const { createRequire } = await import('node:module');
+const requireSmoke = createRequire(import.meta.url);
+let qrCanvas = null;
+try {
+  qrCanvas = requireSmoke('@napi-rs/canvas');
+} catch {
+  qrCanvas = null;
+}
+async function assertWhiteBorder(label, buffer) {
+  if (!buffer?.length) throw new Error(`${label}: gambar QR kosong`);
+  if (!qrCanvas) return;
+  const img = await qrCanvas.loadImage(buffer);
+  const w = img.width;
+  const h = img.height;
+  if (w < 100 || h < 100) throw new Error(`${label}: gambar QR terlalu kecil`);
+  const c = qrCanvas.createCanvas(w, h);
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const { data } = g.getImageData(0, 0, w, h);
+  const px = (x, y) => {
+    const i = (y * w + x) * 4;
+    return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+  };
+  const isWhite = (p) => p[0] >= 245 && p[1] >= 245 && p[2] >= 245 && p[3] === 255;
+  // Sudut dan pita tipis di tepi atas/kiri/bawah/kanan harus putih penuh (zona tenang).
+  for (const [x, y] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]]) {
+    if (!isWhite(px(x, y))) throw new Error(`${label}: sudut QR tidak putih`);
+  }
+  for (let x = 0; x < w; x += 1) {
+    if (!isWhite(px(x, 0)) || !isWhite(px(x, h - 1))) throw new Error(`${label}: tepi atas/bawah QR tidak putih`);
+  }
+  for (let y = 0; y < h; y += 1) {
+    if (!isWhite(px(0, y)) || !isWhite(px(w - 1, y))) throw new Error(`${label}: tepi kiri/kanan QR tidak putih`);
+  }
+  // Pastikan masih ada modul hitam di dalam gambar (bukan kanvas putih kosong).
+  let dark = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] < 60 && data[i + 1] < 60 && data[i + 2] < 60) dark += 1;
+  }
+  if (dark < 100) throw new Error(`${label}: modul QR tidak ditemukan`);
+  console.log('qr', label, 'border ok', `${w}x${h}`);
+}
+{
+  const qrText = '00020101021126610014COM.GO-JEK.WWW01189360091200000000000215ID1020260100000303UKE51440014ID.CO.QRIS.WWW0215ID10202601000000303UKE5204581253033605802ID5914TELGARAM STORE6007JAKARTA61051016062070703A01';
+  // Jalur 1: qr_string -> QR digambar ulang dengan zona putih 4 modul.
+  const fromString = await resolveQrImage({ qr_string: qrText });
+  if (!fromString?.source?.length) throw new Error('qr_string: gambar QR gagal dibuat');
+  await assertWhiteBorder('qr_string', fromString.source);
+  // Jalur 2: unduhan qr_link (di sini lewat data URI) yang menempel ke tepi -> diberi bingkai putih.
+  if (qrCanvas) {
+    const { size, modules } = encodeQr(qrText);
+    const cell = 8;
+    const tight = qrCanvas.createCanvas(size * cell, size * cell);
+    const tg = tight.getContext('2d');
+    tg.fillStyle = '#ffffff';
+    tg.fillRect(0, 0, size * cell, size * cell);
+    tg.fillStyle = '#000000';
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) if (modules[y][x]) tg.fillRect(x * cell, y * cell, cell, cell);
+    }
+    const dataUri = `data:image/png;base64,${tight.toBuffer('image/png').toString('base64')}`;
+    const fromDownload = await resolveQrImage({ qr_image: dataUri });
+    if (!fromDownload?.source?.length) throw new Error('qr_link: gambar QR gagal diunduh');
+    await assertWhiteBorder('qr_link', fromDownload.source);
+  } else {
+    console.log('qr qr_link dilewati: canvas tidak tersedia');
+  }
+}
+
 // 5) Bot & express app bisa dibuat tanpa koneksi Telegram.
 const bot = createBot();
 const app = createExpressApp(bot);
