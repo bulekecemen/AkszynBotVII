@@ -38,12 +38,11 @@ async function renderQrPng(text) {
   const canvas = loadCanvas();
   if (!canvas) throw new Error('canvas tidak tersedia');
   const { size, modules } = encodeQr(text);
+  // Tanpa garis bingkai: modul hitam di atas latar putih dengan zona tenang
+  // putih 4 modul di sekeliling QR, seperti tampilan QR bersih pada umumnya.
   const margin = 4;
-  const scale = Math.max(6, Math.floor(860 / (size + margin * 2)));
-  const quietDim = (size + margin * 2) * scale;
-  // Border digambar di area padding luar, jadi zona putih 4 modul di sekitar QR tetap utuh.
-  const pad = Math.max(16, Math.round(quietDim * 0.02));
-  const dim = quietDim + pad * 2;
+  const scale = Math.max(6, Math.floor(900 / (size + margin * 2)));
+  const dim = (size + margin * 2) * scale;
   const canvasEl = canvas.createCanvas(dim, dim);
   const ctx = canvasEl.getContext('2d');
   ctx.fillStyle = '#ffffff';
@@ -51,13 +50,9 @@ async function renderQrPng(text) {
   ctx.fillStyle = '#000000';
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
-      if (modules[y][x]) ctx.fillRect(pad + (x + margin) * scale, pad + (y + margin) * scale, scale, scale);
+      if (modules[y][x]) ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale);
     }
   }
-  const lineWidth = Math.max(3, Math.round(dim * 0.006));
-  ctx.strokeStyle = '#111827';
-  ctx.lineWidth = lineWidth;
-  ctx.strokeRect(pad - lineWidth / 2, pad - lineWidth / 2, quietDim + lineWidth, quietDim + lineWidth);
   return canvasEl.toBuffer('image/png');
 }
 
