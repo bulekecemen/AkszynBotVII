@@ -1075,14 +1075,17 @@ export async function pollProcessingOrders(limit = 5) {
 export async function finalizeRustJobs() {
   if (!config.useRustWorker) return 0;
   const db = getDb();
+  // Hanya job yang order-nya masih perlu difinalkan. Job lama yang sudah selesai
+  // tidak boleh memenuhi LIMIT dan menghalangi job baru (order stuck di processing).
   const jobs = db
     .prepare(
-      `SELECT * FROM provider_jobs
-       WHERE status IN ('done','failed')
-          OR (status = 'waiting_balance' AND order_id IN (
-            SELECT code FROM skp_orders WHERE status NOT IN ('submit_failed','completed','failed','cancelled','expired','refunded_to_balance','refunded_manual')
-          ))
-       ORDER BY id ASC LIMIT 20`,
+      `SELECT j.* FROM provider_jobs j
+       LEFT JOIN skp_orders o ON o.code = j.order_id
+       WHERE (j.status = 'done' AND (o.status IS NULL OR o.status NOT IN ('completed','failed','cancelled','expired','refunded_to_balance','refunded_manual')))
+          OR (j.status = 'failed' AND (o.status IN ('processing','submit_failed') OR o.status IS NULL))
+          OR (j.status = 'waiting_balance' AND (o.status IS NULL OR o.status NOT IN ('submit_failed','completed','failed','cancelled','expired','refunded_to_balance','refunded_manual')))
+          OR (j.status = 'submitted' AND (o.status IN ('processing','awaiting_provider','submit_failed') OR o.status IS NULL))
+       ORDER BY j.id ASC LIMIT 20`,
     )
     .all();
   let changed = 0;
@@ -1100,10 +1103,43 @@ export async function finalizeRustJobs() {
       }
       continue;
     }
-    if (job.status === 'done' && !['completed', 'refunded_to_balance', 'refunded_manual', 'cancelled'].includes(order.status)) {
-      const fresh = await completeOrder(order.id, { detail: { status: 'completed', ref_id: job.provider_ref || order.code } });
+    // Job submitted: provider masih memproses. Cek ulang ke provider agar order tidak
+    // tertahan di processing selamanya bila webhook tidak masuk.
+    if (job.status === 'submitted') {
+      let data = null;
+      try {
+        const res = await fetchTrxDetail(job.provider_ref || order.code);
+        data = res?.data && typeof res.data === 'object' ? res.data : {};
+      } catch (err) {
+        console.warn('[order] cek status job rust gagal:', err?.code || err?.message);
+        continue;
+      }
+      const mapped = mapProviderStatus(data.status);
+      if (mapped === 'completed') {
+        updateJob(job.id, { status: 'done', provider_ref: data.ref_id || data.invoice || job.provider_ref || order.code, last_error: null });
+        const fresh = await completeOrder(order.id, { detail: data });
+        if (fresh) changed += 1;
+      } else if (mapped === 'failed') {
+        const reason = data.message || data.error || 'Provider menyatakan transaksi gagal.';
+        updateJob(job.id, { status: 'failed', last_error: reason });
+        await failOrder(order.id, reason);
+        changed += 1;
+      }
+      continue;
+    }
+    if (job.status === 'done' && !['completed', 'failed', 'refunded_to_balance', 'refunded_manual', 'cancelled'].includes(order.status)) {
+      // Ambil detail transaksi agar lisensi/SN/kode SMM ikut terkirim ke pemilik.
+      let detail = { status: 'completed', ref_id: job.provider_ref || order.code };
+      try {
+        const res = await fetchTrxDetail(job.provider_ref || order.code);
+        const data = res?.data && typeof res.data === 'object' ? res.data : null;
+        if (data && (data.status || data.licenses || data.h2h_results || data.smm_results || data.items || data.item)) detail = data;
+      } catch {
+        /* pakai detail minimal */
+      }
+      const fresh = await completeOrder(order.id, { detail });
       if (fresh) changed += 1;
-    } else if (job.status === 'failed' && order.status === 'processing') {
+    } else if (job.status === 'failed' && ['processing', 'submit_failed'].includes(order.status)) {
       await failOrder(order.id, job.last_error || 'Worker provider gagal memproses order.');
       changed += 1;
     }

@@ -109,6 +109,30 @@ try {
   config.useRustWorker = oldRust;
 }
 
+// 4d) Mode Rust worker: job done lama tidak boleh menghalangi job baru (order tidak stuck).
+const order5 = createOrderForFlow({ user, service, flowData: { quantity: 1, note: '55555555' } });
+creditBalance(user.id, 10000, 'topup_manual', { note: 'smoke order5' });
+debitBalance(user.id, order5.sell_amount, 'deduct', { orderId: order5.code });
+updateOrder(order5.id, { status: 'awaiting_provider', payment_method: 'balance', paid_at: new Date().toISOString() });
+config.dryRun = false;
+config.useRustWorker = true;
+try {
+  // Isi 25 job done lama milik order yang sudah selesai (harus dilewati filter).
+  const insJob = getDb().prepare("INSERT INTO provider_jobs (order_id, provider_code, destination, qty, status, idempotency_key) VALUES (?, ?, ?, 1, 'done', ?)");
+  for (let i = 0; i < 25; i += 1) insJob.run(order1.code, '999', '12345678', `old-done-${i}:${order1.code}`);
+  await processOrder(order5.id);
+  const job5 = getDb().prepare('SELECT * FROM provider_jobs WHERE order_id = ? ORDER BY id DESC LIMIT 1').get(order5.code);
+  if (!job5 || job5.status !== 'pending') throw new Error('job order5 tidak dibuat');
+  getDb().prepare("UPDATE provider_jobs SET status='done', provider_ref=? WHERE id=?").run(order5.code, job5.id);
+  await finalizeRustJobs();
+  const done5 = getOrder(order5.id);
+  console.log('order5', done5.status, 'job', job5.status);
+  if (done5.status !== 'completed') throw new Error('job done lama menghalangi order baru');
+} finally {
+  config.dryRun = oldDry;
+  config.useRustWorker = oldRust;
+}
+
 // 4c) Gambar QR SekaliPay: jalur qr_string dan unduhan qr_link wajib punya bingkai putih.
 const { resolveQrImage } = await import('../src/services/qris.js');
 const { encodeQr } = await import('../src/services/qrEncode.js');
