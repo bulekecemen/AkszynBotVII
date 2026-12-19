@@ -56,6 +56,35 @@ async function renderQrPng(text) {
   return canvasEl.toBuffer('image/png');
 }
 
+/**
+ * Beri bingkai putih (zona tenang) pada gambar QR apa pun, termasuk gambar asli
+ * dari qr_link SekaliPay yang sering menempel ke tepi atau transparan. Isi QR
+ * tidak diubah: gambar hanya ditempel di tengah kanvas putih yang lebih besar.
+ */
+async function padQrImage(buffer, contentType) {
+  const canvas = loadCanvas();
+  if (!canvas) return null;
+  try {
+    const img = await canvas.loadImage(buffer);
+    const w = img.width || 0;
+    const h = img.height || 0;
+    if (!w || !h) return null;
+    const side = Math.max(w, h);
+    // Zona putih di sekeliling QR: minimal 10% sisi terpanjang, mirip 4 modul QR.
+    const margin = Math.max(24, Math.round(side * 0.1));
+    const dim = side + margin * 2;
+    const canvasEl = canvas.createCanvas(dim, dim);
+    const ctx = canvasEl.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, dim, dim);
+    ctx.drawImage(img, Math.round((dim - w) / 2), Math.round((dim - h) / 2), w, h);
+    return canvasEl.toBuffer('image/png');
+  } catch (err) {
+    console.error('[qris] gagal tambah bingkai putih QR:', err?.message || err);
+    return null;
+  }
+}
+
 export function qrCandidate(data) {
   for (const key of QR_KEYS) {
     const value = data?.[key];
@@ -167,11 +196,16 @@ export async function resolveQrImage(data) {
       console.error('[qris] gagal gambar ulang QR:', err?.message || err);
     }
   }
-  // Cadangan: unduh gambar asli dari qr_link tanpa diubah.
+  // Cadangan: unduh gambar asli dari qr_link, lalu beri bingkai putih agar
+  // tidak menempel ke tepi layar; isi QR tetap dari SekaliPay.
   const url = qrCandidate(data);
   if (!url) return null;
   try {
-    return await downloadImage(url);
+    const img = await downloadImage(url);
+    if (!img?.source?.length) return img;
+    const padded = await padQrImage(img.source, img.contentType);
+    if (padded?.length) return { ...img, source: padded, contentType: 'image/png', filename: 'qris.png' };
+    return img;
   } catch (err) {
     console.error('[qris] gagal unduh gambar QR:', err?.message || err);
     return null;
