@@ -13,7 +13,7 @@
     "Node.js 22": "ghcr.io/pterodactyl/yolks:nodejs_22"
   },
   "file_denylist": [],
-  "startup": "if [[ \"{{AUTO_UPDATE}}\" == \"1\" && -d .git ]]; then git config --global --add safe.directory \"$PWD\" >/dev/null 2>&1 || true; BRANCH=\"{{BRANCH}}\"; BRANCH=\"${BRANCH:-main}\"; echo \"[auto-update] memeriksa origin/${BRANCH}...\"; if git fetch --depth 1 origin \"${BRANCH}\" >/dev/null 2>&1; then OLD=\"$(git rev-parse --short HEAD 2>/dev/null)\"; NEW=\"$(git rev-parse --short FETCH_HEAD 2>/dev/null)\"; if [[ \"$OLD\" != \"$NEW\" ]]; then if git reset --hard FETCH_HEAD >/dev/null 2>&1; then echo \"[auto-update] diperbarui ${OLD} -> ${NEW}\"; else echo \"[auto-update] gagal reset ke ${NEW}, memakai versi saat ini\"; fi; else echo \"[auto-update] sudah versi terbaru (${NEW})\"; fi; else echo \"[auto-update] gagal mengambil dari Git, memakai versi saat ini\"; fi; fi; LOCK_HASH=\"$(/usr/local/bin/node -e \"try{console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync('package-lock.json')).digest('hex'))}catch{console.log('tanpa-lock')}\" 2>/dev/null)\"; LOCK_HASH=\"${LOCK_HASH:-tanpa-lock}\"; if [[ ! -f node_modules/telegraf/package.json || \"$(cat node_modules/.paket-lock-sha 2>/dev/null)\" != \"$LOCK_HASH\" ]]; then echo \"[deps] memasang dependensi...\"; if /usr/local/bin/npm install --omit=dev; then mkdir -p node_modules; echo \"$LOCK_HASH\" > node_modules/.paket-lock-sha; echo \"[deps] dependensi siap\"; else echo \"[deps] gagal memasang dependensi, akan dicoba lagi saat restart\"; fi; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/bot.js",
+  "startup": "AU=\"{{AUTO_UPDATE}}\"; AU=\"${AU,,}\"; if [[ -d .git && ( \"$AU\" == \"1\" || \"$AU\" == \"true\" || \"$AU\" == \"yes\" || \"$AU\" == \"on\" ) ]]; then git config --global --add safe.directory \"$PWD\" >/dev/null 2>&1 || true; BRANCH=\"{{BRANCH}}\"; BRANCH=\"${BRANCH:-main}\"; echo \"[auto-update] memeriksa origin/${BRANCH}...\"; if git fetch --depth 1 origin \"${BRANCH}\" >/dev/null 2>&1; then OLD=\"$(git rev-parse --short HEAD 2>/dev/null)\"; NEW=\"$(git rev-parse --short FETCH_HEAD 2>/dev/null)\"; if [[ \"$OLD\" != \"$NEW\" ]]; then if git reset --hard FETCH_HEAD >/dev/null 2>&1; then echo \"[auto-update] diperbarui ${OLD} -> ${NEW}\"; else echo \"[auto-update] gagal reset ke ${NEW}, memakai versi saat ini\"; fi; else echo \"[auto-update] sudah versi terbaru (${NEW})\"; fi; else echo \"[auto-update] gagal mengambil dari Git, memakai versi saat ini\"; fi; fi; LOCK_HASH=\"$(/usr/local/bin/node -e \"try{console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync('package-lock.json')).digest('hex'))}catch{console.log('tanpa-lock')}\" 2>/dev/null)\"; LOCK_HASH=\"${LOCK_HASH:-tanpa-lock}\"; if [[ ! -f node_modules/telegraf/package.json || \"$(cat node_modules/.paket-lock-sha 2>/dev/null)\" != \"$LOCK_HASH\" ]]; then echo \"[deps] memasang dependensi...\"; if /usr/local/bin/npm install --omit=dev; then mkdir -p node_modules; echo \"$LOCK_HASH\" > node_modules/.paket-lock-sha; echo \"[deps] dependensi siap\"; else echo \"[deps] gagal memasang dependensi, akan dicoba lagi saat restart\"; fi; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/bot.js",
   "config": {
     "files": "{}",
     "startup": "{\"done\": [\"[server]\"]}",
@@ -240,12 +240,12 @@
     },
     {
       "name": "Auto Update",
-      "description": "1 = otomatis tarik update kode dari Git (branch di bawah) setiap server start, lalu pasang ulang dependensi bila perlu. 0 = mati.",
+      "description": "1 atau true = otomatis tarik update kode dari Git (branch di bawah) setiap server start, lalu pasang ulang dependensi bila perlu. 0 atau false = mati.",
       "env_variable": "AUTO_UPDATE",
       "default_value": "1",
       "user_viewable": true,
       "user_editable": true,
-      "rules": "required|string|in:0,1",
+      "rules": "required|string|in:0,1,true,false",
       "field_type": "text"
     },
     {

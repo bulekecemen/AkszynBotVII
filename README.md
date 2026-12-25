@@ -320,7 +320,7 @@ Rust worker opsional: `cd rust-worker && cargo build --release`, lalu pakai
 3. Isi variabel egg (`BOT_TOKEN`, `SEKALIPAY_API_KEY`, `ADMIN_IDS`, `OWNER_IDS`,
    `ADMIN_GROUP_ID`, `BACKUP_CHANNEL_ID`, `DB_PATH`, `DRY_RUN`, ...). Variabel ini langsung
    menjadi environment variable, `.env` tidak wajib.
-4. Biarkan `AUTO_UPDATE=1` (default) dan `BRANCH=main`. Setiap server start, egg menarik
+4. Biarkan `AUTO_UPDATE=1` (default; `true` juga diterima) dan `BRANCH=main`. Setiap server start, egg menarik
    kode terbaru dari `GIT_ADDRESS` (`git fetch` lalu reset ke branch), lalu memasang ulang
    dependensi bila `package-lock.json` berubah. Folder `data/` dan file `.env` tidak disentuh.
    Bila Git gagal dihubungi, bot tetap start dengan versi yang ada. Bila folder `.git` tidak
