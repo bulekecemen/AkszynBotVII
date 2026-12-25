@@ -417,10 +417,20 @@ mengubah alur inti.
   (`JOIN_1_ID/URL`, `JOIN_2_ID/URL`, bisa diubah admin di Panel → Koneksi API → Verifikasi
   User), cek `getChatMember`, whitelist admin, tercatat di `verify_passes`.
 
-### Chat AI asisten (`AI_ASSISTANT_ENABLED=false` default)
+### Chat AI asisten — Google AI Studio (`AI_ASSISTANT_ENABLED=true` default)
 
-- Bila `AI_ASSISTANT_ENABLED=false` atau `AI_API_KEY` kosong: tombol/menu asisten
-  disembunyikan; bot memakai FAQ rule-based (`faq_entries`) di `/panduan`. Tidak ada panggilan LLM.
+- Provider default `AI_PROVIDER=gemini` memakai Google AI Studio (Gemini API,
+  `generativelanguage.googleapis.com`; API key dikirim lewat header `x-goog-api-key`).
+- Ambil API key gratis di https://aistudio.google.com/api-keys lalu isi `AI_API_KEY` di `.env`
+  atau panel admin (Asisten AI → API key AI). Tanpa API key, tidak ada panggilan LLM: tombol/menu
+  asisten disembunyikan dan bot memakai FAQ rule-based (`faq_entries`) di `/panduan`.
+- `AI_MODEL=gemini-3.5-flash-lite` (default, tersedia di free tier). Model Gemini lain yang
+  didukung Google bisa dipakai, contoh `gemini-3.8-flash` atau `gemini-3.1-flash-lite`.
+  Nama model Gemini 2.0 yang sudah dimatikan (`gemini-2.0-flash`, `gemini-2.0-flash-lite`)
+  otomatis dipetakan ke `gemini-3.5-flash-lite`.
+- Kuota free tier berbeda per model dan proyek; cek batas aktif di Google AI Studio. Bila kuota
+  habis atau API error, bot kembali ke FAQ. Di tier gratis, data yang dikirim dapat dipakai
+  Google untuk memperbaiki produk; pakai tier berbayar bila tidak diinginkan.
 - Context yang boleh dikirim ke LLM: daftar layanan aktif + **harga jual**, status order
   terakhir milik user, saldo user, pengumuman, kontak bantuan, FAQ. **Modal, profit,
   deposit, API key, secret tidak pernah disertakan.**
@@ -436,9 +446,9 @@ mengubah alur inti.
 - Panel admin: kelola `faq_entries`, lihat log chat & rating, balas manual, lihat pertanyaan
   belum terjawab. API key hanya di `.env`.
 - **Mode gratis** (`AI_FREE_MODE=true`): `AI_PROVIDER=gemini|groq|openrouter|openai|anthropic`.
-  Daftar API gratis: Google AI Studio (Gemini free tier), console.groq.com (free tier),
-  openrouter.ai (model `:free`). Perkiraan kuota gratis bervariasi (puluhan–ratusan request
-  per hari); bila habis bot otomatis kembali ke FAQ tanpa biaya. Tidak ada biaya wajib.
+  Default `gemini` = Google AI Studio (free tier). Alternatif gratis: console.groq.com,
+  openrouter.ai (model `:free`). Kuota gratis bervariasi; bila habis bot otomatis kembali ke
+  FAQ tanpa biaya. Tidak ada biaya wajib.
 
 ### Isi saldo otomatis QRIS (opsional)
 

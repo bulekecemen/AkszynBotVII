@@ -500,9 +500,9 @@
     },
     {
       "name": "Asisten AI",
-      "description": "true = aktifkan chat asisten AI (butuh AI_API_KEY).",
+      "description": "true = aktifkan chat asisten AI (butuh AI_API_KEY dari Google AI Studio). Tanpa API key, asisten memakai FAQ saja.",
       "env_variable": "AI_ASSISTANT_ENABLED",
-      "default_value": "false",
+      "default_value": "true",
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string|in:true,false",
@@ -520,7 +520,7 @@
     },
     {
       "name": "Provider AI",
-      "description": "gemini | groq | openrouter | openai | anthropic",
+      "description": "gemini = Google AI Studio (Gemini API) | groq | openrouter | openai | anthropic",
       "env_variable": "AI_PROVIDER",
       "default_value": "gemini",
       "user_viewable": true,
@@ -530,7 +530,7 @@
     },
     {
       "name": "API Key AI",
-      "description": "Kosongkan = asisten memakai FAQ tanpa biaya.",
+      "description": "API key dari https://aistudio.google.com/api-keys. Kosongkan = asisten memakai FAQ tanpa biaya.",
       "env_variable": "AI_API_KEY",
       "default_value": "",
       "user_viewable": true,
@@ -540,9 +540,9 @@
     },
     {
       "name": "Model AI",
-      "description": "Nama model sesuai provider.",
+      "description": "Model Gemini, contoh gemini-3.5-flash-lite (default). Model Gemini 2.0 lama otomatis dipetakan ke gemini-3.5-flash-lite.",
       "env_variable": "AI_MODEL",
-      "default_value": "gemini-2.0-flash",
+      "default_value": "gemini-3.5-flash-lite",
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string",

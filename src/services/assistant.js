@@ -1,4 +1,4 @@
-import { config, isAiEnabled } from '../config.js';
+import { config, isAiEnabled, activeAiModel } from '../config.js';
 import { getDb } from '../db/index.js';
 import { getBalance } from '../db/balance.js';
 import { listUserOrders } from '../db/orders.js';
@@ -48,17 +48,28 @@ function systemPrompt(user) {
   ].join('\n');
 }
 
-function otherProviderUrl() {
+function providerConfig() {
   const provider = config.aiProvider;
   if (provider === 'groq') return { url: 'https://api.groq.com/openai/v1/chat/completions', kind: 'openai', model: config.aiModel || 'llama-3.3-70b-versatile' };
   if (provider === 'openrouter') return { url: 'https://openrouter.ai/api/v1/chat/completions', kind: 'openai', model: config.aiModel || 'meta-llama/llama-3.3-70b-instruct:free' };
   if (provider === 'openai') return { url: 'https://api.openai.com/v1/chat/completions', kind: 'openai', model: config.aiModel || 'gpt-4o-mini' };
   if (provider === 'anthropic') return { url: 'https://api.anthropic.com/v1/messages', kind: 'anthropic', model: config.aiModel || 'claude-3-5-haiku-latest' };
-  return { url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.aiModel || 'gemini-2.0-flash')}:generateContent?key=${encodeURIComponent(config.aiApiKey)}`, kind: 'gemini', model: config.aiModel };
+  // Google AI Studio (Gemini API); API key dikirim lewat header x-goog-api-key.
+  const model = activeAiModel();
+  return { url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, kind: 'gemini', model };
+}
+
+function llmErrorDetail(body) {
+  try {
+    const message = JSON.parse(body)?.error?.message;
+    return message ? `: ${String(message).slice(0, 200)}` : '';
+  } catch {
+    return '';
+  }
 }
 
 export async function callLlm(user, text, history = []) {
-  const { url, kind, model } = otherProviderUrl();
+  const { url, kind, model } = providerConfig();
   const system = systemPrompt({ ...user, plainText: text });
   const messages = history.map((h) => ({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content || '').slice(0, 1000) }));
   messages.push({ role: 'user', content: text });
@@ -66,7 +77,7 @@ export async function callLlm(user, text, history = []) {
   if (kind === 'gemini') {
     res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.aiApiKey },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: system }] },
         contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
@@ -89,9 +100,23 @@ export async function callLlm(user, text, history = []) {
       signal: AbortSignal.timeout(20_000),
     });
   }
-  if (!res.ok) throw new Error(`LLM HTTP ${res.status}`);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`LLM HTTP ${res.status}${llmErrorDetail(detail)}`);
+  }
   const json = await res.json();
-  if (kind === 'gemini') return json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '';
+  if (kind === 'gemini') {
+    const block = json?.promptFeedback?.blockReason;
+    if (block) throw new Error(`jawaban diblokir Google (${block})`);
+    const candidate = json?.candidates?.[0];
+    const text = candidate?.content?.parts
+      ?.filter((p) => !p.thought)
+      .map((p) => p.text || '')
+      .join('')
+      .trim();
+    if (!text) throw new Error(`jawaban kosong${candidate?.finishReason ? ` (${candidate.finishReason})` : ''}`);
+    return text;
+  }
   if (kind === 'anthropic') return json?.content?.map((p) => p.text || '').join('').trim() || '';
   return json?.choices?.[0]?.message?.content?.trim() || '';
 }
@@ -124,7 +149,7 @@ export async function askAssistant(user, text, history = []) {
     const reply = await callLlm(user, clean, history);
     if (!reply) throw new Error('jawaban kosong');
     const safe = truncate(escapeHtml(reply), 3500);
-    const logId = logAi(user.id, 'assistant', reply, `${config.aiProvider}:${config.aiModel}`);
+    const logId = logAi(user.id, 'assistant', reply, `${config.aiProvider}:${activeAiModel()}`);
     return { answer: safe, source: 'ai', logId };
   } catch (err) {
     console.warn('[assistant] LLM gagal, fallback FAQ:', err.message);

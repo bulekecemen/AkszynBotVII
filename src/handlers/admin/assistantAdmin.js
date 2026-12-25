@@ -1,4 +1,4 @@
-import { config, maskSecret, isAiEnabled } from '../../config.js';
+import { config, maskSecret, isAiEnabled, aiProviderLabel, activeAiModel } from '../../config.js';
 import { logAdmin } from '../../db/adminLog.js';
 import { addFaq, deleteFaq, listFaq } from '../../services/faq.js';
 import { aiLogs, unansweredQuestions } from '../../services/assistant.js';
@@ -12,7 +12,7 @@ function aiText() {
   const faqs = listFaq(false);
   return [
     '🧠 <b>Asisten AI & FAQ</b>',
-    `<blockquote>Asisten AI: ${config.aiAssistantEnabled ? 'AKTIF di env' : 'nonaktif di env'} · ${isAiEnabled() ? 'API key terisi' : (config.aiAssistantEnabled ? 'API key KOSONG → mode FAQ rule-based' : 'tanpa LLM')}\nProvider: ${escapeHtml(config.aiProvider)} · Model: ${escapeHtml(config.aiModel)}\nAPI key: ${maskSecret(config.aiApiKey)}\nMode gratis: ${config.aiFreeMode ? 'ya (Gemini/Groq/OpenRouter free tier)' : 'tidak'}\nRate limit: ${config.aiRateLimitSecs} detik/user\nJumlah FAQ: ${faqs.length}</blockquote><i>API key hanya diatur lewat .env, bukan dari panel.</i>`,
+    `<blockquote>Asisten AI: ${config.aiAssistantEnabled ? 'AKTIF di env' : 'nonaktif di env'} · ${isAiEnabled() ? 'API key terisi' : (config.aiAssistantEnabled ? 'API key KOSONG → mode FAQ rule-based' : 'tanpa LLM')}\nProvider: ${escapeHtml(aiProviderLabel())} · Model: ${escapeHtml(activeAiModel() || '-')}\nAPI key: ${maskSecret(config.aiApiKey)}\nMode gratis: ${config.aiFreeMode ? 'ya (Google AI Studio/Groq/OpenRouter free tier)' : 'tidak'}\nRate limit: ${config.aiRateLimitSecs} detik/user\nJumlah FAQ: ${faqs.length}</blockquote><i>API key hanya diatur lewat .env, bukan dari panel.</i>`,
   ].join('\n');
 }
 

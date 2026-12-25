@@ -79,8 +79,8 @@ export const ENV_SCHEMA = [
   // AI
   { env: 'AI_ASSISTANT_ENABLED', key: 'aiAssistantEnabled', section: 'Asisten AI', label: 'Asisten AI aktif', type: 'bool' },
   { env: 'AI_FREE_MODE', key: 'aiFreeMode', section: 'Asisten AI', label: 'Mode gratis', type: 'bool' },
-  { env: 'AI_PROVIDER', key: 'aiProvider', section: 'Asisten AI', label: 'Provider AI', type: 'enum', options: ['gemini', 'groq', 'openrouter', 'openai', 'anthropic'] },
-  { env: 'AI_API_KEY', key: 'aiApiKey', section: 'Asisten AI', label: 'API key AI', secret: true },
+  { env: 'AI_PROVIDER', key: 'aiProvider', section: 'Asisten AI', label: 'Provider AI (gemini = Google AI Studio)', type: 'enum', options: ['gemini', 'groq', 'openrouter', 'openai', 'anthropic'] },
+  { env: 'AI_API_KEY', key: 'aiApiKey', section: 'Asisten AI', label: 'API key AI (Google AI Studio)', secret: true },
   { env: 'AI_MODEL', key: 'aiModel', section: 'Asisten AI', label: 'Model AI' },
   { env: 'AI_TEMPERATURE', key: 'aiTemperature', section: 'Asisten AI', label: 'Temperature AI', type: 'number' },
   { env: 'AI_MAX_TOKENS', key: 'aiMaxTokens', section: 'Asisten AI', label: 'Maksimal token', type: 'int' },

@@ -32,6 +32,9 @@ function trimSlash(url) {
 
 const SUPPORTED_LANGS = ['id', 'en', 'jv', 'su', 'abs', 'max'];
 
+/** Model default Google AI Studio (Gemini API), tersedia di free tier. */
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 function langCode(value, fallback = 'id') {
   const code = String(value || '').trim().toLowerCase().split('-')[0];
   return SUPPORTED_LANGS.includes(code) ? code : fallback;
@@ -115,11 +118,11 @@ const envDefaults = {
   spinEnabled: bool(process.env.SPIN_ENABLED, true),
 
   // Chat AI asisten (opsional)
-  aiAssistantEnabled: bool(process.env.AI_ASSISTANT_ENABLED, false),
+  aiAssistantEnabled: bool(process.env.AI_ASSISTANT_ENABLED, true),
   aiFreeMode: bool(process.env.AI_FREE_MODE, true),
   aiProvider: str(process.env.AI_PROVIDER, 'gemini').toLowerCase(),
   aiApiKey: str(process.env.AI_API_KEY),
-  aiModel: str(process.env.AI_MODEL, 'gemini-2.0-flash'),
+  aiModel: str(process.env.AI_MODEL, DEFAULT_GEMINI_MODEL),
   aiTemperature: num(process.env.AI_TEMPERATURE, 0.3),
   aiMaxTokens: Math.max(50, int(process.env.AI_MAX_TOKENS, 500)),
   aiHistoryMessages: Math.max(0, int(process.env.AI_HISTORY_MESSAGES, 6)),
@@ -238,6 +241,31 @@ export function isAutoTopupEnabled() {
 
 export function isAiEnabled() {
   return Boolean(config.aiAssistantEnabled && config.aiApiKey);
+}
+
+/** Model Gemini 2.0 sudah dimatikan Google; arahkan ke penggantinya. */
+const RETIRED_GEMINI_MODELS = {
+  'gemini-2.0-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash-001': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash-lite-001': 'gemini-3.5-flash-lite',
+};
+
+/** Nama provider AI aktif untuk panel admin. */
+export function aiProviderLabel() {
+  if (config.aiProvider === 'groq') return 'Groq';
+  if (config.aiProvider === 'openrouter') return 'OpenRouter';
+  if (config.aiProvider === 'openai') return 'OpenAI';
+  if (config.aiProvider === 'anthropic') return 'Anthropic';
+  return 'Google AI Studio (Gemini)';
+}
+
+/** Model AI aktif; nama model Gemini yang sudah dimatikan dipetakan ke pengganti. */
+export function activeAiModel() {
+  const model = String(config.aiModel || '').trim();
+  if (config.aiProvider !== 'gemini') return model;
+  const name = model || DEFAULT_GEMINI_MODEL;
+  return RETIRED_GEMINI_MODELS[name] || name;
 }
 
 /** Validasi env wajib saat boot. Kembalikan daftar masalah. */
