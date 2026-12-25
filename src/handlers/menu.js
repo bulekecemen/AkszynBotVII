@@ -8,7 +8,7 @@ import { userOrders } from '../services/orders.js';
 import { escapeHtml, formatDateShort, formatUptime, rupiah, truncate } from '../ui/format.js';
 import { langOf, menuHeading, t } from '../ui/messages.js';
 import { mainMenuKeyboard } from '../keyboards/mainMenu.js';
-import { respondRich, respondText } from '../ui/respond.js';
+import { respondPhoto, respondRich, respondText } from '../ui/respond.js';
 
 export function memberLines(user, { admin = false } = {}) {
   const orders = userOrders(user.id, 500);
@@ -116,6 +116,36 @@ export function buildMainMenuRich({ user, banner, lang, maintenance, admin = fal
   return parts.join('\n');
 }
 
+/**
+ * Caption foto menu (batas Telegram 1024 karakter). Bagian dipangkas berurutan
+ * (tentang, pengumuman, kontak, teks, maintenance, lalu tabel) agar tetap muat.
+ */
+export function buildMenuCaption({ user, banner, lang, maintenance, admin = false }) {
+  const sections = [
+    ['text', banner.text ? `📝 ${escapeHtml(banner.text)}` : ''],
+    ['maint', maintenance ? `🚧 <b>${escapeHtml(t(lang, 'maintenance'))}</b>` : ''],
+    ['announce', banner.announcement ? `📢 ${escapeHtml(banner.announcement)}` : ''],
+    ['about', banner.about ? `📄 <b>Tentang ${escapeHtml(banner.storeName)}</b>\n<blockquote>${escapeHtml(banner.about)}</blockquote>` : ''],
+    ['support', banner.supportContact ? `☎️ Bantuan: ${escapeHtml(banner.supportContact)}` : ''],
+  ];
+  const active = new Set(sections.map(([key]) => key));
+  const make = (withTable = true) => [
+    menuHeading(banner.storeName, lang),
+    ...sections.filter(([key, value]) => value && active.has(key)).map(([, value]) => `\n${value}`),
+    withTable ? `\n${memberTableBlock(user, { admin })}` : '',
+    `\n\n${escapeHtml(t(lang, 'chooseCategory'))}`,
+  ].join('');
+  let caption = make(true);
+  for (const key of ['about', 'announce', 'support', 'text', 'maint']) {
+    if (caption.length <= 1000) break;
+    active.delete(key);
+    caption = make(true);
+  }
+  if (caption.length > 1000) caption = make(false);
+  if (caption.length > 1000) caption = [menuHeading(banner.storeName, lang), escapeHtml(t(lang, 'chooseCategory'))].join('\n\n');
+  return caption;
+}
+
 /** Saat maintenance, user biasa hanya melihat teks maintenance (tanpa menu/tombol). */
 export async function showMaintenanceOnly(ctx) {
   const session = ctx.session;
@@ -149,8 +179,17 @@ export async function showMainMenu(ctx) {
   // Hitung ulang kategori dari layanan yang siap (ready dan stok tidak kosong).
   const catCounts = counts();
   const kb = mainMenuKeyboard({ counts: catCounts, admin, lang: session?.userLang || lang, maintenance });
-  // Menu selalu memakai rich message agar tabel Info Member tampil sebagai tabel asli
-  // Telegram (bukan teks <pre> yang bisa bergeser). Foto banner hanya didukung via URL http(s).
+  // Foto menu/banner (file_id Telegram atau URL http) dikirim sebagai foto dengan caption
+  // karena file_id tidak bisa dipakai di rich message. Tanpa foto, menu memakai rich message
+  // agar tabel Info Member tampil sebagai tabel asli Telegram.
+  if (banner.photo) {
+    try {
+      return await respondPhoto(ctx, banner.photo, buildMenuCaption({ user, banner, lang, maintenance, admin }), kb);
+    } catch (err) {
+      console.warn('[menu] gagal kirim foto menu:', err?.description || err?.message || err);
+    }
+  }
+
   const richHtml = buildMainMenuRich({ user, banner, lang, maintenance, admin });
 
   const lines = [menuHeading(banner.storeName, lang), ''];
