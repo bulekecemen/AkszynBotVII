@@ -1,19 +1,19 @@
 {
-  "_comment": "Egg Pterodactyl untuk Telgaram Store Bot (Node.js). Impor lewat Admin -> Nests -> Import Egg.",
+  "_comment": "Egg Pterodactyl khusus AkszynBotVII (Telgaram Store). Impor lewat Admin -> Nests -> Import Egg. AUTO_UPDATE=1 (default) menarik kode terbaru dari Git setiap server start.",
   "meta": {
     "version": "PTDL_v2",
     "update_url": null
   },
-  "exported_at": "2026-12-14T00:00:00+00:00",
-  "name": "Topup Store Bot",
+  "exported_at": "2026-12-25T00:00:00+00:00",
+  "name": "AkszynBotVII - Telgaram Store",
   "author": "bulekecemen",
-  "description": "Bot Telegram Topup Store (Node.js + Telegraf + SQLite) dengan katalog, saldo, struk gambar, backup ke channel, dan server webhook SekaliPay di port alokasi panel. Variabel egg dipakai langsung sebagai environment variable, jadi .env tidak wajib. Webhook butuh URL publik HTTPS: pakai reverse proxy atau Cloudflare Tunnel.",
+  "description": "Egg khusus bot Telegram AkszynBotVII / Telgaram Store (Node.js 22 + Telegraf + SQLite). Katalog, saldo, QRIS otomatis SekaliPay, struk gambar, backup ke channel, dan webhook di port alokasi panel. Variabel egg langsung menjadi environment variable, jadi .env tidak wajib. AUTO_UPDATE=1 (default) otomatis menarik update kode dari branch Git setiap server start, lalu memasang ulang dependensi bila package-lock berubah.",
   "features": null,
   "docker_images": {
     "Node.js 22": "ghcr.io/pterodactyl/yolks:nodejs_22"
   },
   "file_denylist": [],
-  "startup": "if [[ -d .git ]] && [[ \"{{AUTO_UPDATE}}\" == \"1\" ]]; then git pull --ff-only || true; fi; if [[ ! -d node_modules ]]; then /usr/local/bin/npm install --omit=dev; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/bot.js",
+  "startup": "if [[ \"{{AUTO_UPDATE}}\" == \"1\" ]]; then if [[ -d .git ]]; then git config --global --add safe.directory \"$PWD\" >/dev/null 2>&1 || true; BRANCH=\"{{BRANCH}}\"; BRANCH=\"${BRANCH:-main}\"; echo \"[auto-update] memeriksa origin/${BRANCH}...\"; if git fetch --depth 1 origin \"${BRANCH}\" >/dev/null 2>&1; then OLD=\"$(git rev-parse --short HEAD 2>/dev/null)\"; NEW=\"$(git rev-parse --short FETCH_HEAD 2>/dev/null)\"; if [[ \"$OLD\" != \"$NEW\" ]]; then git reset --hard FETCH_HEAD >/dev/null 2>&1 && echo \"[auto-update] diperbarui ${OLD} -> ${NEW}\"; else echo \"[auto-update] sudah versi terbaru (${NEW})\"; fi; else echo \"[auto-update] gagal mengambil dari Git, memakai versi saat ini\"; fi; else echo \"[auto-update] folder .git tidak ada, lewati pembaruan\"; fi; fi; LOCK_HASH=\"$(sha256sum package-lock.json 2>/dev/null | cut -d' ' -f1)\"; LOCK_HASH=\"${LOCK_HASH:-tanpa-lock}\"; if [[ ! -d node_modules || \"$(cat node_modules/.paket-lock-sha 2>/dev/null)\" != \"$LOCK_HASH\" ]]; then echo \"[deps] memasang dependensi...\"; /usr/local/bin/npm ci --omit=dev || /usr/local/bin/npm install --omit=dev; mkdir -p node_modules; echo \"$LOCK_HASH\" > node_modules/.paket-lock-sha; fi; PORT={{SERVER_PORT}} /usr/local/bin/node src/bot.js",
   "config": {
     "files": {},
     "startup": "{\"done\": [\"[server]\"]}",
@@ -200,7 +200,7 @@
     },
     {
       "name": "Branch Git",
-      "description": "Branch yang dipakai.",
+      "description": "Branch Git yang dipakai untuk instalasi dan auto update.",
       "env_variable": "BRANCH",
       "default_value": "main",
       "user_viewable": true,
@@ -240,9 +240,9 @@
     },
     {
       "name": "Auto Update",
-      "description": "1 = git pull setiap server start.",
+      "description": "1 = otomatis tarik update kode dari Git (branch di bawah) setiap server start, lalu pasang ulang dependensi bila perlu. 0 = mati.",
       "env_variable": "AUTO_UPDATE",
-      "default_value": "0",
+      "default_value": "1",
       "user_viewable": true,
       "user_editable": true,
       "rules": "required|string|in:0,1",
@@ -766,6 +766,26 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string|in:node",
+      "field_type": "text"
+    },
+    {
+      "name": "Channel Testimoni",
+      "description": "ID channel testimoni (-100... atau @username) untuk posting ulasan yang disetujui. Kosongkan = pakai BACKUP_CHANNEL_ID.",
+      "env_variable": "REVIEW_CHANNEL_ID",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Spin Hadiah Harian",
+      "description": "true = aktifkan fitur spin hadiah harian untuk user.",
+      "env_variable": "SPIN_ENABLED",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
       "field_type": "text"
     }
   ]

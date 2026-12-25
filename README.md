@@ -23,7 +23,7 @@ dipertahankan dan dipindahkan ke struktur baru.
 ├── systemd/
 │   ├── bot.service
 │   └── rust-worker.service
-├── egg-telgaram-store.json      # Egg Pterodactyl (Node.js 22)
+├── egg-telgaram-store.json      # Egg Pterodactyl khusus AkszynBotVII (Node.js 22, auto update)
 ├── scripts/
 │   ├── preview-receipt.js       # render contoh struk gambar -> preview/struk-contoh.png
 │   ├── migrate-legacy.js        # migrasi data bot lama (JSON) ke SQLite
@@ -316,14 +316,21 @@ Rust worker opsional: `cd rust-worker && cargo build --release`, lalu pakai
 ### C. Pterodactyl
 
 1. Admin panel → Nests → Import Egg → pilih `egg-telgaram-store.json`.
-2. Buat server dengan egg **Topup Store Bot**, image Node.js 22.
+2. Buat server dengan egg **AkszynBotVII - Telgaram Store**, image Node.js 22.
 3. Isi variabel egg (`BOT_TOKEN`, `SEKALIPAY_API_KEY`, `ADMIN_IDS`, `OWNER_IDS`,
    `ADMIN_GROUP_ID`, `BACKUP_CHANNEL_ID`, `DB_PATH`, `DRY_RUN`, ...). Variabel ini langsung
    menjadi environment variable, `.env` tidak wajib.
-4. Start server; panel menganggap siap saat log memuat `[server]`.
-5. Upload file via File Manager/FTP, atau isi `GIT_ADDRESS` untuk clone otomatis.
-6. Simpan SQLite di volume persisten (`DB_PATH`, default `data/bot.db`). Pakai long polling.
-7. Backup tetap lewat node-cron ke channel. Worker Rust opsional hanya bila panel mendukung
+4. Biarkan `AUTO_UPDATE=1` (default) dan `BRANCH=main`. Setiap server start, egg menarik
+   kode terbaru dari `GIT_ADDRESS` (`git fetch` lalu reset ke branch), lalu memasang ulang
+   dependensi bila `package-lock.json` berubah. Folder `data/` dan file `.env` tidak disentuh.
+   Bila Git gagal dihubungi, bot tetap start dengan versi yang ada. Bila folder `.git` tidak
+   ada (upload manual), pembaruan dilewati.
+5. Start server; panel menganggap siap saat log memuat `[server]`.
+6. Ingin update terpasang tanpa restart manual? Tambahkan scheduled task **Restart Server**
+   di panel (mis. tiap hari). Auto update berjalan setiap server start.
+7. Bila tidak memakai Git, unggah file bot lewat File Manager/FTP ke folder server.
+8. Simpan SQLite di volume persisten (`DB_PATH`, default `data/bot.db`). Pakai long polling.
+9. Backup tetap lewat node-cron ke channel. Worker Rust opsional hanya bila panel mendukung
    egg yang sesuai; jika tidak, jalankan di VPS.
 
 ### Webhook Telegram + Nginx + TLS (opsional)
