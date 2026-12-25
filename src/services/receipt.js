@@ -491,6 +491,12 @@ export function receiptDeepLink(serviceId) {
   return `https://t.me/${username}?start=buy_${serviceId}`;
 }
 
+/** Terima hanya URL http(s) yang sah; nilai lain (mis. ID channel) diabaikan. */
+function safeUrl(value) {
+  const text = String(value ?? '').trim();
+  return /^https?:\/\/[^\s]+$/i.test(text) ? text : '';
+}
+
 /** Tombol URL di bawah struk (aman saat struk diteruskan). */
 export function receiptKeyboard(order, { archive = false } = {}) {
   if (!config.receiptButtonsEnabled) return undefined;
@@ -504,11 +510,11 @@ export function receiptKeyboard(order, { archive = false } = {}) {
     ]);
   }
   const urlButtons = [];
-  const buyUrl = receiptDeepLink(order.service_id);
+  const buyUrl = safeUrl(receiptDeepLink(order.service_id));
   if (buyUrl && !(archive && settings.archiveHideBuy)) urlButtons.push({ text: '🛒 Beli di Sini', url: buyUrl });
-  const join1 = settings.join1Url || config.join1Url;
+  const join1 = safeUrl(settings.join1Url || config.join1Url);
   if (join1) urlButtons.push({ text: '📢 Join Channel', url: join1 });
-  const join2 = settings.join2Url || config.join2Url;
+  const join2 = safeUrl(settings.join2Url || config.join2Url);
   if (join2) urlButtons.push({ text: '👥 Join Kedua', url: join2 });
   // Maksimal 2 tombol URL per baris.
   for (let i = 0; i < urlButtons.length; i += 2) rows.push(urlButtons.slice(i, i + 2));
@@ -661,7 +667,11 @@ export async function sendReceipt(order, { caption = null } = {}) {
         });
       }
     } catch (err) {
-      console.warn('[receipt] gagal arsip struk ke channel:', err.message);
+      const desc = err?.description || err?.message || '';
+      const hint = /chat not found/i.test(desc)
+        ? ' Periksa BACKUP_CHANNEL_ID dan pastikan bot sudah menjadi anggota/admin channel.'
+        : '';
+      console.warn(`[receipt] gagal arsip struk ke channel ${config.backupChannelId}: ${desc}.${hint}`);
     }
   }
 
