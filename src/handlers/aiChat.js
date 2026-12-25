@@ -15,7 +15,7 @@ export async function openAiChat(ctx, session) {
   }
   session.awaiting = 'ai';
   return respondText(ctx, {
-    text: '💬 <b>Tanya Asisten</b>\n<blockquote>Ketik pertanyaan seputar toko: cara beli, harga layanan, status order Anda, saldo, atau jam buka.</blockquote>Asisten hanya menjawab topik toko.',
+    text: '💬 <b>Tanya Asisten</b>\n<blockquote>Ketik pertanyaan seputar toko atau cara memakai bot: cara beli, harga layanan, status order Anda, saldo, perintah /panduan, atau fitur bot.</blockquote>Asisten hanya menjawab topik toko dan cara memakai bot.',
     keyboard: aiKeyboard(),
   });
 }

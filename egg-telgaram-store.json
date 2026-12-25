@@ -610,9 +610,9 @@
     },
     {
       "name": "System Prompt AI",
-      "description": "Instruksi dasar untuk asisten AI.",
+      "description": "Instruksi dasar untuk asisten AI. Asisten selalu mendapat panduan cara memakai bot (menu, perintah, cara beli, saldo, fitur aktif) sebagai konteks.",
       "env_variable": "AI_SYSTEM_PROMPT",
-      "default_value": "Kamu asisten toko top-up Telegram. Jawab hanya seputar toko, bahasa Indonesia, singkat dan sopan; jangan menyebut modal/biaya provider; arahkan ke kontak bantuan di luar topik.",
+      "default_value": "Kamu asisten toko top-up Telegram. Jawab seputar toko dan cara memakai bot, bahasa Indonesia, singkat dan sopan; jangan menyebut modal/biaya provider; arahkan ke kontak bantuan di luar topik.",
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string",

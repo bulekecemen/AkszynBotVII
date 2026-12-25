@@ -441,8 +441,12 @@ mengubah alur inti.
   habis atau API error, bot kembali ke FAQ. Di tier gratis, data yang dikirim dapat dipakai
   Google untuk memperbaiki produk; pakai tier berbayar bila tidak diinginkan.
 - Context yang boleh dikirim ke LLM: daftar layanan aktif + **harga jual**, status order
-  terakhir milik user, saldo user, pengumuman, kontak bantuan, FAQ. **Modal, profit,
-  deposit, API key, secret tidak pernah disertakan.**
+  terakhir milik user, saldo user, pengumuman, kontak bantuan, FAQ, dan `panduan_bot`
+  (menu utama, perintah `/start /menu /panduan /saldo /riwayat /order /search /nokos /cancel /id`,
+  langkah beli, isi saldo manual/otomatis, cek order, serta fitur aktif saja seperti `/lang`,
+  referral `/ref`, voucher, `/spin`, leaderboard, verifikasi user baru). Asisten menjawab
+  pertanyaan tentang cara memakai bot memakai panduan ini dan tidak mengarang fitur.
+  **Modal, profit, deposit, API key, secret tidak pernah disertakan.**
 - Batas topik toko; di luar topik diarahkan ke kontak bantuan. AI tidak memutuskan refund,
   tidak mengubah saldo/harga, tidak meminta OTP/password.
 - Alur: tombol `💬 Tanya Asisten` + `/ai` → pertanyaan → jawaban HTML ringkas + tombol

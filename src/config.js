@@ -148,7 +148,7 @@ const envDefaults = {
   textAiFallback: bool(process.env.TEXT_AI_FALLBACK, false),
   aiSystemPrompt: str(
     process.env.AI_SYSTEM_PROMPT,
-    'Kamu asisten toko top-up Telegram. Jawab hanya seputar toko, bahasa Indonesia, singkat dan sopan; jangan menyebut modal/biaya provider; arahkan ke kontak bantuan di luar topik.',
+    'Kamu asisten toko top-up Telegram. Jawab seputar toko dan cara memakai bot, bahasa Indonesia, singkat dan sopan; jangan menyebut modal/biaya provider; arahkan ke kontak bantuan di luar topik.',
   ),
 
   // Fitur bisnis, UX, keandalan (opsional)

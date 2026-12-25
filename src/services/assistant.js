@@ -1,4 +1,4 @@
-import { config, isAiEnabled, activeAiModel, activeAiProvider } from '../config.js';
+import { config, isAiEnabled, isAutoTopupEnabled, activeAiModel, activeAiProvider } from '../config.js';
 import { getDb } from '../db/index.js';
 import { getBalance } from '../db/balance.js';
 import { listUserOrders } from '../db/orders.js';
@@ -7,9 +7,39 @@ import { storeSettings } from './settings.js';
 import { matchFaq, listFaq } from './faq.js';
 import { escapeHtml, rupiah, statusLabel, truncate } from '../ui/format.js';
 
+/** Panduan cara memakai bot; hanya memuat fitur yang benar-benar aktif. */
+export function botGuide(settings = storeSettings()) {
+  const guide = {
+    menu_utama: 'Buka /start atau /menu. Semua fitur ada di tombol menu utama.',
+    cara_beli: [
+      'Pilih kategori atau 🔎 Semua, lalu pilih layanan.',
+      'Isi tujuan (mis. ID game / nomor tujuan) dan jumlah.',
+      'Cek ringkasan order, lalu pilih 💳 Bayar dengan Saldo (tampil bila saldo cukup) atau 💸 Transfer Manual (kirim bukti transfer, tunggu konfirmasi admin).',
+      'Order diproses setelah pembayaran diterima. Status tampil di Riwayat Pesanan.',
+      'Setelah order selesai, struk dikirim otomatis ke chat ini.',
+    ],
+    cek_order: 'Menu Riwayat Pesanan atau perintah /riwayat. Cek satu order: /order <kode order>.',
+    saldo_dan_isi_saldo: `Menu Isi Saldo atau /saldo. Isi saldo manual: pilih nominal, transfer tepat sesuai nominal unik, lalu tekan "Saya Sudah Transfer" atau kirim foto bukti. Saldo bertambah setelah admin mengonfirmasi, batas waktu ${config.topupTtlHours} jam.${isAutoTopupEnabled() ? ' Isi saldo otomatis (QRIS/VA) tersedia: pilih channel, bayar sesuai tagihan, saldo masuk otomatis setelah terverifikasi.' : ''}`,
+    cari_layanan: 'Tombol 🔎 Cari atau perintah /search <kata kunci>. Nomor virtual: /nokos.',
+    panduan_dan_bantuan: `Perintah /panduan berisi cara beli dan FAQ.${settings.supportContact ? ` Kontak bantuan: ${settings.supportContact}.` : ' Kontak bantuan ada di menu utama.'}`,
+    batal: 'Perintah /cancel membatalkan proses yang sedang berjalan.',
+    id_telegram: 'Perintah /id menampilkan ID Telegram Anda.',
+    asisten_ai: 'Asisten AI tidak bisa mengubah order, saldo, atau harga. Untuk masalah order/saldo, hubungi admin lewat kontak bantuan dan sebutkan kode order.',
+    fitur_admin: 'Pengaturan toko, katalog, dan laporan hanya lewat Panel Admin (/admin), khusus admin toko.',
+  };
+  if (config.langToggleEnabled) guide.bahasa = 'Perintah /lang untuk memilih bahasa tampilan.';
+  if (config.referralEnabled) guide.referral = `Menu Referral atau /ref: salin link referral. Komisi ${config.referralCommissionPercent}% dari omzet order selesai rekan Anda, masuk otomatis ke saldo.`;
+  if (config.voucherEnabled) guide.voucher = 'Saat ringkasan order, tekan 🎟️ Pakai Voucher lalu ketik kode voucher.';
+  if (config.spinEnabled) guide.spin = 'Perintah /spin untuk spin hadiah harian gratis, satu kali sehari.';
+  if (config.leaderboardEnabled) guide.leaderboard = 'Menu Leaderboard menampilkan pembeli teratas.';
+  if (config.verifyEnabled) guide.verifikasi = 'User baru wajib menyelesaikan captcha dan bergabung ke channel/grup yang diminta bot sebelum memakai menu.';
+  return guide;
+}
+
 /**
  * Context yang BOLEH dikirim ke LLM: harga jual, order milik user, saldo,
- * pengumuman, kontak bantuan, dan FAQ. Modal/profit/deposit/secret TIDAK PERNAH disertakan.
+ * pengumuman, kontak bantuan, FAQ, dan panduan cara memakai bot.
+ * Modal/profit/deposit/secret TIDAK PERNAH disertakan.
  */
 export function buildSafeContext(user) {
   const settings = storeSettings();
@@ -34,6 +64,7 @@ export function buildSafeContext(user) {
     layanan: services,
     order_terakhir_user: orders,
     faq: faqs,
+    panduan_bot: botGuide(settings),
   };
 }
 
@@ -42,7 +73,9 @@ function systemPrompt(user) {
   return [
     config.aiSystemPrompt,
     'Jawab singkat, sopan, dalam Bahasa Indonesia, maksimal 4 kalimat. Jangan pernah menyebut harga modal, profit, deposit, API key, atau data internal.',
-    'Jangan pernah meminta OTP/password. Jangan menjanjikan refund atau mengubah saldo.',
+    'Boleh menjawab pertanyaan tentang cara memakai bot ini (menu, perintah /..., cara beli, isi saldo, cek order, voucher/referral/spin) memakai panduan_bot. Sebutkan langkah atau perintah yang tepat.',
+    'Gunakan hanya fitur yang ada di panduan_bot dan data; jangan mengarang fitur, harga, atau kebijakan.',
+    'Jangan pernah meminta OTP/password. Jangan menjanjikan refund atau mengubah saldo/order.',
     'Gunakan hanya data berikut:',
     JSON.stringify(ctx),
   ].join('\n');
