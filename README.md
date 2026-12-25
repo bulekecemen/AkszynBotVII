@@ -324,7 +324,8 @@ Rust worker opsional: `cd rust-worker && cargo build --release`, lalu pakai
    kode terbaru dari `GIT_ADDRESS` (`git fetch` lalu reset ke branch), lalu memasang ulang
    dependensi bila `package-lock.json` berubah. Folder `data/` dan file `.env` tidak disentuh.
    Bila Git gagal dihubungi, bot tetap start dengan versi yang ada. Bila folder `.git` tidak
-   ada (upload manual), pembaruan dilewati.
+   ada (upload manual), pembaruan dilewati. Bila pemasangan dependensi gagal, bot tetap
+   mencoba start dan pemasangan diulang otomatis saat server restart berikutnya.
 5. Start server; panel menganggap siap saat log memuat `[server]`.
 6. Ingin update terpasang tanpa restart manual? Tambahkan scheduled task **Restart Server**
    di panel (mis. tiap hari). Auto update berjalan setiap server start.
