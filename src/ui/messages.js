@@ -1,7 +1,35 @@
 import { config } from '../config.js';
 import { escapeHtml } from './format.js';
 
-// Kamus teks utama user (ID/EN). Bila LANG_TOGGLE_ENABLED=false selalu pakai ID.
+// Daftar bahasa yang didukung menu. Bila LANG_TOGGLE_ENABLED=false selalu pakai ID.
+// Terjemahan Jawa, Sunda, Ambon (Maluku), dan Melayu Maluku Utara bersifat best-effort:
+// sebaiknya diperiksa penutur asli sebelum dipakai jangka panjang.
+export const LANGS = [
+  { code: 'id', label: 'Bahasa Indonesia', flag: '🇮🇩' },
+  { code: 'en', label: 'English', flag: '🇬🇧' },
+  { code: 'jv', label: 'Basa Jawa', flag: '🗣️' },
+  { code: 'su', label: 'Basa Sunda', flag: '🗣️' },
+  { code: 'abs', label: 'Bahasa Ambon (Maluku)', flag: '🗣️' },
+  { code: 'max', label: 'Melayu Maluku Utara', flag: '🗣️' },
+];
+
+export function isLang(code) {
+  const value = String(code || '').toLowerCase();
+  return LANGS.some((item) => item.code === value);
+}
+
+/** Kode bahasa yang sah; "en-US" menjadi "en". Nilai tak dikenal menjadi fallback. */
+export function normalizeLang(code, fallback = 'id') {
+  const value = String(code || '').trim().toLowerCase().split('-')[0];
+  return isLang(value) ? value : fallback;
+}
+
+export function langLabel(code) {
+  const found = LANGS.find((item) => item.code === normalizeLang(code));
+  return found ? found.label : LANGS[0].label;
+}
+
+// Kamus teks utama user. Kunci yang belum diterjemahkan di bahasa lain memakai ID.
 const STR = {
   id: {
     welcome: 'Selamat datang di {store}!',
@@ -93,15 +121,196 @@ const STR = {
     cancelled: 'Cancelled.',
     orderNotFound: 'Order not found.',
   },
+  jv: {
+    welcome: 'Sugeng rawuh ing {store}!',
+    subtitle: 'Top-up game, puluhan aplikasi premium, SMM, voucher, lan nomer virtual.',
+    chooseCategory: 'Pilih kategori ing ngisor iki kanggo mulai blanja.',
+    balance: 'Saldo sampeyan',
+    topup: '💰 Isi Saldo',
+    orders: '🧾 Riwayat',
+    search: '🔎 Golèk',
+    guide: '📖 Pandhuan',
+    ai: '💬 Takon Asisten',
+    leaderboard: '🏆 Papan Peringkat',
+    referral: '👤 Referral',
+    admin: '⚙️ Panel Admin',
+    mainMenu: '🏠 Menu Utama',
+    back: '◀️ Bali',
+    cancel: '❌ Batal',
+    notFound: 'Layanan ora ditemokake.',
+    noResult: 'Produk ora ketemu. Coba tembung liya.',
+    maintenance: 'Sistem lagi didandani (maintenance) nganti wektu sing durung ditemtokake.',
+    buy: '🛒 Tuku Saiki',
+    unavailable: '⛔ Layanan lagi ora kasedhiya.',
+    confirmOrder: '🧾 Ringkesan Pesenan',
+    payBalance: '💳 Bayar nganggo Saldo',
+    payManual: '💸 Transfer Manual',
+    paidButton: '✅ Aku Wis Bayar',
+    cancelOrder: '❌ Batalake Pesenan',
+    waitingConfirm: 'Pembayaran sampeyan nunggu konfirmasi admin.',
+    insufficient: 'Saldo ora cukup kanggo pesenan iki.',
+    topupHint: 'Isi saldo dhisik utawa pilih Transfer Manual.',
+    historyEmpty: 'Durung ana pesenan.',
+    historyTitle: '🧾 Riwayat Pesenan',
+    buyAgain: '🔁 Tuku Manéh',
+    orderDetail: '📄 Rincian Pesenan',
+    verifying: 'Verifikasi dhisik',
+    verifyTitle: '🔐 Verifikasi Pangguna Anyar',
+    verifyDone: '✅ Verifikasi kasil. Sugeng blanja!',
+    verifyFailed: 'Verifikasi durung rampung.',
+    choose: 'Pilih salah siji menu.',
+    askAssistant: '💬 Ketik pitakon sampeyan babagan toko, pesenan, saldo, utawa cara tuku.',
+    referralTitle: '👤 Referral',
+    leaderboardTitle: '🏆 Papan Peringkat',
+    langChanged: 'Basa diganti menyang Basa Jawa.',
+    cancelled: 'Dibatalake.',
+    orderNotFound: 'Pesenan ora ditemokake.',
+  },
+  su: {
+    welcome: 'Wilujeng sumping di {store}!',
+    subtitle: 'Top-up game, puluhan aplikasi premium, SMM, voucher, jeung nomer virtual.',
+    chooseCategory: 'Pilih kategori di handap pikeun ngawitan balanja.',
+    balance: 'Saldo anjeun',
+    topup: '💰 Eusian Saldo',
+    orders: '🧾 Riwayat',
+    search: '🔎 Milari',
+    guide: '📖 Pituduh',
+    ai: '💬 Taros Asisten',
+    leaderboard: '🏆 Papan Peringkat',
+    referral: '👤 Referral',
+    admin: '⚙️ Panel Admin',
+    mainMenu: '🏠 Menu Utama',
+    back: '◀️ Balik',
+    cancel: '❌ Bolay',
+    notFound: 'Ladenan teu kapendak.',
+    noResult: 'Produk teu kapendak. Coba kecap séjén.',
+    maintenance: 'Sistem keur dilereskeun (maintenance) nepi ka waktu nu teu dipastikeun.',
+    buy: '🛒 Beuli Ayeuna',
+    unavailable: '⛔ Ladenan keur teu sadia.',
+    confirmOrder: '🧾 Ringkesan Pasanan',
+    payBalance: '💳 Mayar ku Saldo',
+    payManual: '💸 Transfer Manual',
+    paidButton: '✅ Abdi Parantos Mayar',
+    cancelOrder: '❌ Batalkeun Pasanan',
+    waitingConfirm: 'Pamayaran anjeun nuju ngantosan konfirmasi admin.',
+    insufficient: 'Saldo teu cekap pikeun pasanan ieu.',
+    topupHint: 'Eusian saldo heula atanapi pilih Transfer Manual.',
+    historyEmpty: 'Can aya pasanan.',
+    historyTitle: '🧾 Riwayat Pasanan',
+    buyAgain: '🔁 Beuli Deui',
+    orderDetail: '📄 Rincian Pasanan',
+    verifying: 'Verifikasi heula',
+    verifyTitle: '🔐 Verifikasi Pamaké Anyar',
+    verifyDone: '✅ Verifikasi hasil. Wilujeng balanja!',
+    verifyFailed: 'Verifikasi can lengkep.',
+    choose: 'Pilih salah sahiji menu.',
+    askAssistant: '💬 Ketik pananya anjeun ngeunaan toko, pasanan, saldo, atawa cara meuli.',
+    referralTitle: '👤 Referral',
+    leaderboardTitle: '🏆 Papan Peringkat',
+    langChanged: 'Basa diganti ka Basa Sunda.',
+    cancelled: 'Dibolay.',
+    orderNotFound: 'Pasanan teu kapendak.',
+  },
+  abs: {
+    welcome: 'Selamat datang di {store}!',
+    subtitle: 'Top-up game, banyak aplikasi premium, SMM, voucher, deng nomor virtual.',
+    chooseCategory: 'Pilih kategori di bawah untuk mulai belanja.',
+    balance: 'Ose pung saldo',
+    topup: '💰 Isi Saldo',
+    orders: '🧾 Riwayat',
+    search: '🔎 Cari',
+    guide: '📖 Panduan',
+    ai: '💬 Tanya Asisten',
+    leaderboard: '🏆 Papan Peringkat',
+    referral: '👤 Referral',
+    admin: '⚙️ Panel Admin',
+    mainMenu: '🏠 Menu Utama',
+    back: '◀️ Kembali',
+    cancel: '❌ Batal',
+    notFound: 'Layanan seng ada.',
+    noResult: 'Produk seng ketemu. Coba kata lain.',
+    maintenance: 'Sistem ada dalam perbaikan (maintenance) sampe waktu yang seng tentu.',
+    buy: '🛒 Beli Sekarang',
+    unavailable: '⛔ Layanan seng tersedia.',
+    confirmOrder: '🧾 Ringkasan Pesanan',
+    payBalance: '💳 Bayar pake Saldo',
+    payManual: '💸 Transfer Manual',
+    paidButton: '✅ Beta Su Bayar',
+    cancelOrder: '❌ Batalkan Pesanan',
+    waitingConfirm: 'Ose pung pembayaran tunggu konfirmasi admin.',
+    insufficient: 'Saldo seng cukup untuk pesanan ini.',
+    topupHint: 'Isi saldo dulu atau pilih Transfer Manual.',
+    historyEmpty: 'Belum ada pesanan.',
+    historyTitle: '🧾 Riwayat Pesanan',
+    buyAgain: '🔁 Beli Lagi',
+    orderDetail: '📄 Detail Pesanan',
+    verifying: 'Verifikasi dulu',
+    verifyTitle: '🔐 Verifikasi Pengguna Baru',
+    verifyDone: '✅ Verifikasi berhasil. Selamat belanja!',
+    verifyFailed: 'Verifikasi belum lengkap.',
+    choose: 'Pilih salah satu menu.',
+    askAssistant: '💬 Ketik ose pung pertanyaan soal toko, pesanan, saldo, atau cara beli.',
+    referralTitle: '👤 Referral',
+    leaderboardTitle: '🏆 Papan Peringkat',
+    langChanged: 'Bahasa diganti ke Bahasa Ambon (Maluku).',
+    cancelled: 'Dibatalkan.',
+    orderNotFound: 'Pesanan seng ketemu.',
+  },
+  max: {
+    welcome: 'Selamat datang di {store}!',
+    subtitle: 'Top-up game, banyak aplikasi premium, SMM, voucher, deng nomor virtual.',
+    chooseCategory: 'Pilih kategori di bawah untuk mulai belanja.',
+    balance: 'Ngana pe saldo',
+    topup: '💰 Isi Saldo',
+    orders: '🧾 Riwayat',
+    search: '🔎 Cari',
+    guide: '📖 Panduan',
+    ai: '💬 Tanya Asisten',
+    leaderboard: '🏆 Papan Peringkat',
+    referral: '👤 Referral',
+    admin: '⚙️ Panel Admin',
+    mainMenu: '🏠 Menu Utama',
+    back: '◀️ Kembali',
+    cancel: '❌ Batal',
+    notFound: 'Layanan tara ada.',
+    noResult: 'Produk tara ketemu. Coba kata lain.',
+    maintenance: 'Sistem ada dalam perbaikan (maintenance) sampe waktu yang tara tentu.',
+    buy: '🛒 Beli Sekarang',
+    unavailable: '⛔ Layanan tara tersedia.',
+    confirmOrder: '🧾 Ringkasan Pesanan',
+    payBalance: '💳 Bayar pake Saldo',
+    payManual: '💸 Transfer Manual',
+    paidButton: '✅ Kita So Bayar',
+    cancelOrder: '❌ Batalkan Pesanan',
+    waitingConfirm: 'Ngana pe pembayaran tunggu konfirmasi admin.',
+    insufficient: 'Saldo tara cukup untuk pesanan ini.',
+    topupHint: 'Isi saldo dulu atau pilih Transfer Manual.',
+    historyEmpty: 'Belum ada pesanan.',
+    historyTitle: '🧾 Riwayat Pesanan',
+    buyAgain: '🔁 Beli Lagi',
+    orderDetail: '📄 Detail Pesanan',
+    verifying: 'Verifikasi dulu',
+    verifyTitle: '🔐 Verifikasi Pengguna Baru',
+    verifyDone: '✅ Verifikasi berhasil. Selamat belanja!',
+    verifyFailed: 'Verifikasi belum lengkap.',
+    choose: 'Pilih salah satu menu.',
+    askAssistant: '💬 Ketik ngana pe pertanyaan soal toko, pesanan, saldo, atau cara beli.',
+    referralTitle: '👤 Referral',
+    leaderboardTitle: '🏆 Papan Peringkat',
+    langChanged: 'Bahasa diganti ke Melayu Maluku Utara.',
+    cancelled: 'Dibatalkan.',
+    orderNotFound: 'Pesanan tara ketemu.',
+  },
 };
 
 export function langOf(user) {
   if (!config.langToggleEnabled) return 'id';
-  return user?.lang === 'en' ? 'en' : 'id';
+  return normalizeLang(user?.lang);
 }
 
 export function t(lang, key, vars = {}) {
-  const dict = lang === 'en' ? STR.en : STR.id;
+  const code = normalizeLang(lang);
+  const dict = STR[code] || STR.id;
   let text = dict[key] ?? STR.id[key] ?? key;
   for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
   return text;

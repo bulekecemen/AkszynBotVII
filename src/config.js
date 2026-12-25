@@ -30,6 +30,13 @@ function trimSlash(url) {
   return String(url || '').replace(/\/+$/, '');
 }
 
+const SUPPORTED_LANGS = ['id', 'en', 'jv', 'su', 'abs', 'max'];
+
+function langCode(value, fallback = 'id') {
+  const code = String(value || '').trim().toLowerCase().split('-')[0];
+  return SUPPORTED_LANGS.includes(code) ? code : fallback;
+}
+
 const baseAdminIds = idList(process.env.ADMIN_IDS);
 const ownerIds = idList(process.env.OWNER_IDS);
 const operatorIds = idList(process.env.OPERATOR_IDS);
@@ -130,7 +137,7 @@ const envDefaults = {
   receiptButtonsEnabled: bool(process.env.RECEIPT_BUTTONS_ENABLED, true),
   menuThemeEnabled: bool(process.env.MENU_THEME_ENABLED, false),
   langToggleEnabled: bool(process.env.LANG_TOGGLE_ENABLED, false),
-  defaultLang: str(process.env.DEFAULT_LANG, 'id') === 'en' ? 'en' : 'id',
+  defaultLang: langCode(process.env.DEFAULT_LANG),
 
   // Verifikasi user baru (opsional)
   verifyEnabled: bool(process.env.VERIFY_ENABLED, false),

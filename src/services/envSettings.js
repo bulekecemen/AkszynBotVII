@@ -74,7 +74,7 @@ export const ENV_SCHEMA = [
   { env: 'RECEIPT_BUTTONS_ENABLED', key: 'receiptButtonsEnabled', section: 'Fitur', label: 'Tombol di struk', type: 'bool' },
   { env: 'MENU_THEME_ENABLED', key: 'menuThemeEnabled', section: 'Fitur', label: 'Tema menu dinamis', type: 'bool' },
   { env: 'LANG_TOGGLE_ENABLED', key: 'langToggleEnabled', section: 'Fitur', label: 'Pilihan bahasa', type: 'bool' },
-  { env: 'DEFAULT_LANG', key: 'defaultLang', section: 'Fitur', label: 'Bahasa default', type: 'enum', options: ['id', 'en'] },
+  { env: 'DEFAULT_LANG', key: 'defaultLang', section: 'Fitur', label: 'Bahasa default', type: 'enum', options: ['id', 'en', 'jv', 'su', 'abs', 'max'] },
 
   // AI
   { env: 'AI_ASSISTANT_ENABLED', key: 'aiAssistantEnabled', section: 'Asisten AI', label: 'Asisten AI aktif', type: 'bool' },

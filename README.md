@@ -412,7 +412,7 @@ mengubah alur inti.
   Panel → Katalog → Daftar Item → 🔁 Atur Fallback (`kode modal`, atau `off`). Pada mode
   `USE_RUST_WORKER=true`, failover belum dijalankan worker Rust (jalur Node nonaktif).
 - `MENU_THEME_ENABLED`: banner foto menu, ikon kategori dari DB.
-- `LANG_TOGGLE_ENABLED`: command `/lang` + tombol `🌏 Bahasa` (ID/EN; default `id`).
+- `LANG_TOGGLE_ENABLED`: command `/lang` + tombol `🌏 Bahasa` (Indonesia, English, Basa Jawa, Basa Sunda, Bahasa Ambon/Maluku, Melayu Maluku Utara; default `id`). Terjemahan daerah bersifat awal dan perlu diperiksa penutur asli.
 - `VERIFY_ENABLED`: user baru wajib captcha angka sederhana + join 2 channel/grup
   (`JOIN_1_ID/URL`, `JOIN_2_ID/URL`, bisa diubah admin di Panel → Koneksi API → Verifikasi
   User), cek `getChatMember`, whitelist admin, tercatat di `verify_passes`.

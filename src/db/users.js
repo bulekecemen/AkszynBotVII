@@ -1,5 +1,6 @@
 import { getDb, nowIso } from './index.js';
 import { config } from '../config.js';
+import { normalizeLang } from '../ui/messages.js';
 
 export function ensureUser(from) {
   if (!from?.id) return null;
@@ -16,7 +17,7 @@ export function ensureUser(from) {
     }
     return existing;
   }
-  const lang = String(from.language_code || '').toLowerCase().startsWith('en') ? 'en' : config.defaultLang;
+  const lang = normalizeLang(from.language_code, normalizeLang(config.defaultLang));
   const info = db
     .prepare('INSERT INTO users (telegram_id, username, first_name, balance, lang) VALUES (?, ?, ?, 0, ?)')
     .run(telegramId, from.username || null, from.first_name || null, lang);
@@ -57,7 +58,7 @@ export function updateUser(id, patch) {
 }
 
 export function setUserLang(id, lang) {
-  return updateUser(id, { lang: lang === 'en' ? 'en' : 'id' });
+  return updateUser(id, { lang: normalizeLang(lang) });
 }
 
 export function markVerified(id, note = 'verified') {

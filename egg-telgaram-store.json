@@ -660,7 +660,7 @@
     },
     {
       "name": "Toggle Bahasa",
-      "description": "true = aktifkan pilihan Bahasa ID/EN.",
+      "description": "true = aktifkan pilihan bahasa (ID, EN, Jawa, Sunda, Ambon/Maluku, Melayu Maluku Utara).",
       "env_variable": "LANG_TOGGLE_ENABLED",
       "default_value": "false",
       "user_viewable": true,
@@ -670,12 +670,12 @@
     },
     {
       "name": "Bahasa Default",
-      "description": "id atau en.",
+      "description": "id, en, jv, su, abs, atau max.",
       "env_variable": "DEFAULT_LANG",
       "default_value": "id",
       "user_viewable": true,
       "user_editable": true,
-      "rules": "nullable|string|in:id,en",
+      "rules": "nullable|string|in:id,en,jv,su,abs,max",
       "field_type": "text"
     },
     {
