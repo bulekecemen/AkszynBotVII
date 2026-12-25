@@ -4,7 +4,7 @@ import { getDb } from '../../db/index.js';
 import { api } from '../../api/client.js';
 import { validateTopupAmount, updateTopup, creditAutoTopup, getTopup } from '../topup.js';
 import { getOrder, getOrderByInvoiceRef, updateOrder } from '../../db/orders.js';
-import { createSkpTopup, getSkpTopupByRef, activeSkpTopup, updateSkpTopup, waitingChannelSkpTopups } from '../../db/skpTopups.js';
+import { createSkpTopup, getSkpTopupByRef, activeSkpTopup, updateSkpTopup, payableChannelSkpTopups } from '../../db/skpTopups.js';
 import { nowIso, tx } from '../../db/index.js';
 import { pushOrderStatus } from '../orderStatus.js';
 import { notifyAdmin } from '../notify.js';
@@ -545,8 +545,9 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   const paid = tx(() => {
     const fresh = getOrder(order.id);
     if (!fresh || fresh.paid_at || !['waiting_payment', 'awaiting_payment', 'draft', 'expired'].includes(fresh.status)) return null;
-    const active = activeSkpTopup(fresh.id, 'channel');
-    if (active && active.status !== 'paid') updateSkpTopup(active.id, { status: 'paid', paid_at: nowIso() });
+    // Tagihan yang sudah kedaluwarsa tidak lagi terkunci sebagai aktif, jadi pakai topup yang ditemukan lewat ref.
+    const target = topup && Number(topup.order_id) === Number(fresh.id) ? topup : activeSkpTopup(fresh.id, 'channel');
+    if (target && target.status !== 'paid') updateSkpTopup(target.id, { status: 'paid', paid_at: nowIso() });
     return updateOrder(fresh.id, {
       status: 'awaiting_provider',
       payment_method: 'qris',
@@ -562,18 +563,32 @@ export async function payOrderFromQrisInvoice(ref, note = '') {
   return { ok: true, order: getOrder(order.id) };
 }
 
-/** Cari mutasi kredit topup yang invoice-nya cocok dengan salah satu ref. */
+const MUTATION_PAGE_SIZE = 100;
+const MUTATION_MAX_PAGES = 5;
+
+/** Cari mutasi kredit topup yang invoice-nya cocok dengan salah satu ref (cek beberapa halaman). */
 async function paidMutationFor(refs) {
   const wanted = new Set(refs.filter(Boolean).map(String));
   if (!wanted.size) return null;
   try {
-    const mut = await api.mutations({ type: 'topup', direction: 'credit', per_page: 100 });
-    const list = Array.isArray(mut?.data) ? mut.data : [];
-    return list.find((m) => {
-      const inv = String(m?.invoice || '');
-      const ref = String(m?.ref_id || '');
-      return (inv && wanted.has(inv)) || (ref && wanted.has(ref));
-    }) || null;
+    for (let page = 1; page <= MUTATION_MAX_PAGES; page += 1) {
+      const mut = await api.mutations({ type: 'topup', direction: 'credit', per_page: MUTATION_PAGE_SIZE, page });
+      const list = Array.isArray(mut?.data) ? mut.data : [];
+      const hit = list.find((m) => {
+        const inv = String(m?.invoice || '');
+        const ref = String(m?.ref_id || '');
+        return (inv && wanted.has(inv)) || (ref && wanted.has(ref));
+      });
+      if (hit) return hit;
+      // Berhenti bila halaman terakhir atau tidak ada halaman berikutnya.
+      const meta = mut?.meta || mut;
+      const lastPage = Number(meta?.last_page ?? meta?.total_pages ?? meta?.page_count);
+      if (Number.isFinite(lastPage) && lastPage > 0 && page >= lastPage) break;
+      if (mut?.links && 'next' in mut.links && !mut.links.next) break;
+      if (meta && 'has_more' in meta && !meta.has_more) break;
+      if (list.length < MUTATION_PAGE_SIZE) break;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -639,14 +654,32 @@ export async function pollQrisTopups(limit = 10) {
   return changed;
 }
 
+/** Batas waktu tagihan kedaluwarsa tetap dicek agar pembayaran yang masuk terlambat tidak hilang. */
+export const EXPIRED_PAYMENT_GRACE_MS = 24 * 60 * 60_000;
+
 /** Job skp_topup (25 dtk): cek tagihan channel di skp_topups & kedaluwarsa 15 menit. */
 export async function pollQrisOrders(limit = 10) {
   if (!isQrisActive()) return 0;
-  const rows = waitingChannelSkpTopups(limit);
+  const rows = payableChannelSkpTopups(limit, EXPIRED_PAYMENT_GRACE_MS);
   let changed = 0;
   for (const topup of rows) {
     const order = getOrder(topup.order_id);
     if (!order) continue;
+    if (topup.status === 'expired') {
+      // Tagihan baru kedaluwarsa: tetap cek pembayaran yang masuk sedikit terlambat.
+      if (order.status !== 'expired') {
+        updateSkpTopup(topup.id, { status: 'cancelled', note: 'Order tidak lagi menunggu tagihan channel' });
+        changed += 1;
+        continue;
+      }
+      try {
+        const paid = await checkOrderPayment(order);
+        if (paid?.ok) changed += 1;
+      } catch {
+        /* status belum bisa dicek */
+      }
+      continue;
+    }
     if (!['waiting_payment', 'awaiting_payment'].includes(order.status)) {
       // Order sudah dibatalkan/kedaluwarsa/berpindah metode: tutup tagihan channel.
       updateSkpTopup(topup.id, { status: 'cancelled', note: 'Order tidak lagi menunggu tagihan channel' });

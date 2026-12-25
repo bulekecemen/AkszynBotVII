@@ -205,6 +205,74 @@ async function assertWhiteBorder(label, buffer) {
   }
 }
 
+// 4e) Cek pembayaran QRIS order: mutasi kredit lebih dari satu halaman + tagihan baru kedaluwarsa tetap dicek.
+const { api } = await import('../src/api/client.js');
+const { createSkpTopup, getSkpTopupByRef } = await import('../src/db/skpTopups.js');
+const { pollQrisOrders } = await import('../src/services/gateway/qris.js');
+{
+  const oldMutations = api.mutations;
+  const oldTrxDetail = api.trxDetail;
+  const oldAuto = config.paymentAutoEnabled;
+  config.paymentAutoEnabled = true;
+  let checkRefs = new Set();
+  let pages = [];
+  const future = new Date(Date.now() + 5 * 60_000).toISOString();
+  const recentExpired = new Date(Date.now() - 5 * 60_000).toISOString();
+  const oldExpired = new Date(Date.now() - 48 * 3600_000).toISOString();
+  function makeQrisOrder(tag, expiresAt, status) {
+    const o = createOrderForFlow({ user, service, flowData: { quantity: 1, note: `66${tag}6666` } });
+    const ref = `INV-SMOKE-${tag}-${o.code}`;
+    const prov = `PRV-SMOKE-${tag}-${o.code}`;
+    updateOrder(o.id, {
+      status, payment_method: 'qris', invoice_ref: ref, provider_invoice: prov,
+      payment_amount: 8000, unique_amount: 8000, expires_at: expiresAt,
+    });
+    createSkpTopup({
+      orderId: o.id, userId: user.id, ref, method: 'channel', channel: 'qris',
+      amount: 8000, uniqueAmount: 8000, price: 8000, providerInvoice: prov,
+      status: status === 'expired' ? 'expired' : 'waiting_payment', expiresAt,
+    });
+    return { order: o, ref, prov };
+  }
+  const q6 = makeQrisOrder('6', future, 'waiting_payment');
+  const q7 = makeQrisOrder('7', recentExpired, 'expired');
+  const q8 = makeQrisOrder('8', oldExpired, 'expired');
+  api.trxDetail = async () => ({ data: { status: 'pending' } });
+  // Halaman 1 penuh tanpa kecocokan, halaman 2 berisi mutasi yang cocok.
+  api.mutations = async (query) => {
+    pages.push(query.page);
+    if (query.page === 1) {
+      return { data: Array.from({ length: 100 }, (_, i) => ({ invoice: `OTHER-${i}` })), meta: { current_page: 1, last_page: 2 } };
+    }
+    return {
+      data: Array.from(checkRefs, (ref) => ({ invoice: ref, type: 'topup', direction: 'credit' })),
+      meta: { current_page: 2, last_page: 2 },
+    };
+  };
+  try {
+    checkRefs = new Set([q6.prov]);
+    await pollQrisOrders();
+    if (!pages.includes(1) || !pages.includes(2)) throw new Error('mutasi kredit tidak dicek sampai halaman 2: ' + pages.join(','));
+    if (getOrder(q6.order.id).status !== 'completed') throw new Error('order6 tidak selesai dari mutasi halaman 2');
+    if (getSkpTopupByRef(q6.ref)?.status !== 'paid') throw new Error('tagihan order6 tidak ditandai paid');
+    if (getOrder(q7.order.id).status !== 'expired') throw new Error('order7 tanpa mutasi berubah status');
+    if (getOrder(q8.order.id).status !== 'expired') throw new Error('order8 kedaluwarsa lama ikut diproses');
+    // Mutasi untuk tagihan yang baru kedaluwarsa tetap ditemukan dan order diproses.
+    pages = [];
+    checkRefs = new Set([q7.prov]);
+    await pollQrisOrders();
+    if (getOrder(q7.order.id).status !== 'completed') throw new Error('order7 kedaluwarsa baru tidak selesai dari mutasi terlambat');
+    if (getSkpTopupByRef(q7.ref)?.status !== 'paid') throw new Error('tagihan order7 kedaluwarsa tidak ditandai paid');
+    const untouched = getDb().prepare("SELECT COUNT(*) AS n FROM skp_topups WHERE ref = ? AND status = 'expired'").get(q8.ref).n;
+    if (untouched !== 1) throw new Error('tagihan kedaluwarsa lama ikut berubah');
+    console.log('order6 mutasi halaman2', getOrder(q6.order.id).status, 'order7 kedaluwarsa telat', getOrder(q7.order.id).status);
+  } finally {
+    api.mutations = oldMutations;
+    api.trxDetail = oldTrxDetail;
+    config.paymentAutoEnabled = oldAuto;
+  }
+}
+
 // 5) Bot & express app bisa dibuat tanpa koneksi Telegram.
 const bot = createBot();
 const app = createExpressApp(bot);

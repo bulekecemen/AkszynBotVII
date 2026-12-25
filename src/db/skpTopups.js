@@ -97,6 +97,22 @@ export function waitingChannelSkpTopups(limit = 10) {
     .map(withLinks);
 }
 
+/** Tagihan channel yang perlu dicek: menunggu bayar lebih dulu, lalu yang baru kedaluwarsa (masih dalam grace). */
+export function payableChannelSkpTopups(limit = 10, graceMs = 24 * 60 * 60_000) {
+  const cutoff = new Date(Date.now() - Math.max(0, Number(graceMs) || 0)).toISOString();
+  return getDb()
+    .prepare(
+      `SELECT * FROM skp_topups WHERE method = 'channel' AND ref IS NOT NULL
+        AND (
+          status = 'waiting_payment'
+          OR (status = 'expired' AND expires_at IS NOT NULL AND expires_at >= ? AND (paid_at IS NULL OR paid_at = ''))
+        )
+       ORDER BY CASE WHEN status = 'waiting_payment' THEN 0 ELSE 1 END, id ASC LIMIT ?`,
+    )
+    .all(cutoff, limit)
+    .map(withLinks);
+}
+
 /** Tagihan transfer manual yang menunggu konfirmasi admin (sudah ada bukti / klaim bayar). */
 export function waitingManualSkpTopups(limit = 10) {
   return getDb()
