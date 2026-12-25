@@ -63,23 +63,76 @@ export function checkCaptcha(verify, text) {
   return { ok: false, reason: 'wrong', remaining: 3 - verify.captcha.wrong };
 }
 
-async function isMember(bot, chatId, telegramId) {
-  if (!chatId) return true; // tujuan tidak diatur -> dianggap lolos
-  try {
-    const res = await bot.telegram.getChatMember(chatId, Number(telegramId));
-    return ['member', 'administrator', 'creator'].includes(res?.status);
-  } catch (err) {
-    console.warn('[verify] getChatMember gagal:', err?.description || err?.message);
-    return false;
-  }
+const MEMBER_STATUSES = ['member', 'administrator', 'creator'];
+
+function urlUsername(url) {
+  const m = String(url ?? '').trim().match(/^https?:\/\/(?:t\.me|telegram\.me)\/([A-Za-z][A-Za-z0-9_]{3,31})\/?$/i);
+  return m ? `@${m[1]}` : '';
 }
 
-/** Cek keanggotaan kedua channel/grup via getChatMember. */
+/** Kandidat chat untuk cek keanggotaan: ID dulu, lalu @username dari URL join publik. */
+export function memberTargets(id, url) {
+  const list = [];
+  const raw = String(id ?? '').trim();
+  if (raw) list.push(raw);
+  const uname = urlUsername(url);
+  if (uname && uname.toLowerCase() !== raw.toLowerCase()) list.push(uname);
+  return list;
+}
+
+/**
+ * Cek status anggota pada daftar chat kandidat.
+ * state: 'member' | 'not_member' | 'unknown' (bot tidak bisa cek) | 'unconfigured' (tujuan kosong).
+ */
+export async function memberState(bot, targets, telegramId) {
+  if (!targets.length) return { state: 'unconfigured', reason: '' };
+  let sawNotMember = false;
+  let lastError = '';
+  for (const target of targets) {
+    try {
+      const res = await bot.telegram.getChatMember(target, Number(telegramId));
+      const status = String(res?.status || '').toLowerCase();
+      if (MEMBER_STATUSES.includes(status) || (status === 'restricted' && res?.is_member === true)) {
+        return { state: 'member', target };
+      }
+      if (['left', 'kicked', 'restricted'].includes(status)) {
+        sawNotMember = true;
+        continue;
+      }
+      lastError = `status tidak dikenal: ${status || '-'}`;
+    } catch (err) {
+      lastError = err?.description || err?.message || String(err);
+      console.warn(`[verify] getChatMember gagal chat=${target} user=${telegramId}: ${lastError}`);
+    }
+  }
+  if (sawNotMember) return { state: 'not_member', target: targets[targets.length - 1] };
+  return { state: 'unknown', reason: lastError };
+}
+
+async function joinItemState(bot, cfg, which, telegramId) {
+  const targets = which === 1 ? memberTargets(cfg.join1Id, cfg.join1Url) : memberTargets(cfg.join2Id, cfg.join2Url);
+  const res = await memberState(bot, targets, telegramId);
+  if (res.state === 'unknown') {
+    const name = which === 1 ? cfg.join1Name : cfg.join2Name;
+    console.warn(`[verify] cek keanggotaan "${name}" tidak bisa dilakukan (${res.reason || '-'}); user ${telegramId} dilewati agar tidak terblokir. Periksa JOIN_${which}_ID dan pastikan bot admin di channel/grup.`);
+  }
+  return res;
+}
+
+/** Cek keanggotaan kedua channel/grup via getChatMember. Error API tidak memblokir user. */
 export async function checkJoin(bot, telegramId) {
   const cfg = verifyConfig();
-  const channel1Ok = await isMember(bot, cfg.join1Id, telegramId);
-  const channel2Ok = await isMember(bot, cfg.join2Id, telegramId);
-  return { channel1Ok, channel2Ok };
+  const [s1, s2] = await Promise.all([
+    joinItemState(bot, cfg, 1, telegramId),
+    joinItemState(bot, cfg, 2, telegramId),
+  ]);
+  const pass = (s) => ['member', 'unconfigured', 'unknown'].includes(s.state);
+  return {
+    channel1Ok: pass(s1),
+    channel2Ok: pass(s2),
+    channel1State: s1.state,
+    channel2State: s2.state,
+  };
 }
 
 export function completeVerification(user, verify, join) {
@@ -96,19 +149,11 @@ export function clearMembershipCache(telegramId) {
 }
 
 /** Status anggota: true = masih gabung, false = keluar/dikeluarkan, null = tidak bisa dicek. */
-async function activeMemberState(bot, chatId, telegramId) {
-  if (!chatId) return true;
-  try {
-    const res = await bot.telegram.getChatMember(chatId, Number(telegramId));
-    const status = String(res?.status || '').toLowerCase();
-    if (['member', 'administrator', 'creator'].includes(status)) return true;
-    if (['left', 'kicked'].includes(status)) return false;
-    return null;
-  } catch (err) {
-    // Error API (mis. bot bukan admin) tidak dianggap keluar agar user tidak diblokir palsu.
-    console.warn('[verify] cek anggota gagal:', err?.description || err?.message);
-    return null;
-  }
+async function activeMemberState(bot, targets, telegramId) {
+  const res = await memberState(bot, targets, telegramId);
+  if (res.state === 'member') return true;
+  if (res.state === 'not_member') return false;
+  return null;
 }
 
 /** Cek ulang user yang sudah terverifikasi: bila keluar dari channel/grup, kembalikan daftar yang kurang. */
@@ -119,14 +164,14 @@ export async function checkActiveMembership(bot, telegramId, { force = false } =
   if (!force && cached && Date.now() - cached.at < ttl) return cached;
   const cfg = verifyConfig();
   const missing = [];
-  if (cfg.join1Id) {
-    const state = await activeMemberState(bot, cfg.join1Id, telegramId);
-    if (state === false) missing.push(cfg.join1Name);
-  }
-  if (cfg.join2Id) {
-    const state = await activeMemberState(bot, cfg.join2Id, telegramId);
-    if (state === false) missing.push(cfg.join2Name);
-  }
+  const check = async (id, url, name) => {
+    const targets = memberTargets(id, url);
+    if (!targets.length) return;
+    const state = await activeMemberState(bot, targets, telegramId);
+    if (state === false) missing.push(name);
+  };
+  await check(cfg.join1Id, cfg.join1Url, cfg.join1Name);
+  await check(cfg.join2Id, cfg.join2Url, cfg.join2Name);
   const result = { ok: missing.length === 0, missing, at: Date.now() };
   membershipCache.set(key, result);
   return result;
