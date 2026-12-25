@@ -540,12 +540,22 @@
     },
     {
       "name": "Model AI",
-      "description": "Model Gemini, contoh gemini-3.5-flash-lite (default). Model Gemini 2.0 lama otomatis dipetakan ke gemini-3.5-flash-lite.",
+      "description": "Kosongkan = pakai model default AI_PROVIDER (gemini: gemini-3.5-flash-lite, groq: llama-3.3-70b-versatile, openrouter: meta-llama/llama-3.3-70b-instruct:free, openai: gpt-4o-mini, anthropic: claude-3-5-haiku-latest). Model Gemini 2.0 lama otomatis dipetakan ke gemini-3.5-flash-lite.",
       "env_variable": "AI_MODEL",
-      "default_value": "gemini-3.5-flash-lite",
+      "default_value": "",
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Thinking Level Gemini 3",
+      "description": "auto = level paling hemat yang didukung model (minimal bila didukung, selain itu low) agar token thinking tidak menghabiskan AI_MAX_TOKENS. Pilihan: auto, minimal, low, medium, high. Hanya berlaku untuk Gemini 3 ke atas.",
+      "env_variable": "AI_THINKING_LEVEL",
+      "default_value": "auto",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:auto,minimal,low,medium,high",
       "field_type": "text"
     },
     {

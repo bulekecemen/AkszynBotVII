@@ -424,10 +424,19 @@ mengubah alur inti.
 - Ambil API key gratis di https://aistudio.google.com/api-keys lalu isi `AI_API_KEY` di `.env`
   atau panel admin (Asisten AI → API key AI). Tanpa API key, tidak ada panggilan LLM: tombol/menu
   asisten disembunyikan dan bot memakai FAQ rule-based (`faq_entries`) di `/panduan`.
-- `AI_MODEL=gemini-3.5-flash-lite` (default, tersedia di free tier). Model Gemini lain yang
-  didukung Google bisa dipakai, contoh `gemini-3.8-flash` atau `gemini-3.1-flash-lite`.
-  Nama model Gemini 2.0 yang sudah dimatikan (`gemini-2.0-flash`, `gemini-2.0-flash-lite`)
-  otomatis dipetakan ke `gemini-3.5-flash-lite`.
+- `AI_MODEL` kosong = model default mengikuti `AI_PROVIDER` (`gemini` →
+  `gemini-3.5-flash-lite`, `groq` → `llama-3.3-70b-versatile`, `openrouter` →
+  `meta-llama/llama-3.3-70b-instruct:free`, `openai` → `gpt-4o-mini`, `anthropic` →
+  `claude-3-5-haiku-latest`). Model Gemini lain yang didukung Google bisa dipakai, contoh
+  `gemini-3.8-flash` atau `gemini-3.1-flash-lite`. Nama model Gemini 2.0 yang sudah dimatikan
+  (`gemini-2.0-flash`, `gemini-2.0-flash-lite`) otomatis dipetakan ke `gemini-3.5-flash-lite`.
+- `AI_THINKING_LEVEL` (default `auto`): mengatur `thinkingConfig.thinkingLevel` untuk model
+  Gemini 3 ke atas, karena token thinking ikut dihitung dalam `AI_MAX_TOKENS` sehingga model
+  selain `gemini-3.5-flash-lite` bisa mengembalikan jawaban kosong. `auto` memilih level paling
+  hemat yang didukung model (`minimal` bila didukung, `low` untuk model yang tidak menerima
+  `minimal` seperti `gemini-3.8-flash`, lalu `high` untuk model image). Pilihan manual:
+  `minimal`, `low`, `medium`, `high`; bila level itu tidak didukung model, bot memakai level
+  yang didukung agar tidak error. Model Gemini 2.x tidak dikirimi `thinkingConfig`.
 - Kuota free tier berbeda per model dan proyek; cek batas aktif di Google AI Studio. Bila kuota
   habis atau API error, bot kembali ke FAQ. Di tier gratis, data yang dikirim dapat dipakai
   Google untuk memperbaiki produk; pakai tier berbayar bila tidak diinginkan.

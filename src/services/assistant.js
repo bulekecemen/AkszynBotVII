@@ -1,4 +1,4 @@
-import { config, isAiEnabled, activeAiModel } from '../config.js';
+import { config, isAiEnabled, activeAiModel, activeAiProvider } from '../config.js';
 import { getDb } from '../db/index.js';
 import { getBalance } from '../db/balance.js';
 import { listUserOrders } from '../db/orders.js';
@@ -49,14 +49,41 @@ function systemPrompt(user) {
 }
 
 function providerConfig() {
-  const provider = config.aiProvider;
-  if (provider === 'groq') return { url: 'https://api.groq.com/openai/v1/chat/completions', kind: 'openai', model: config.aiModel || 'llama-3.3-70b-versatile' };
-  if (provider === 'openrouter') return { url: 'https://openrouter.ai/api/v1/chat/completions', kind: 'openai', model: config.aiModel || 'meta-llama/llama-3.3-70b-instruct:free' };
-  if (provider === 'openai') return { url: 'https://api.openai.com/v1/chat/completions', kind: 'openai', model: config.aiModel || 'gpt-4o-mini' };
-  if (provider === 'anthropic') return { url: 'https://api.anthropic.com/v1/messages', kind: 'anthropic', model: config.aiModel || 'claude-3-5-haiku-latest' };
-  // Google AI Studio (Gemini API); API key dikirim lewat header x-goog-api-key.
+  const provider = activeAiProvider();
   const model = activeAiModel();
+  if (provider === 'groq') return { url: 'https://api.groq.com/openai/v1/chat/completions', kind: 'openai', model };
+  if (provider === 'openrouter') return { url: 'https://openrouter.ai/api/v1/chat/completions', kind: 'openai', model };
+  if (provider === 'openai') return { url: 'https://api.openai.com/v1/chat/completions', kind: 'openai', model };
+  if (provider === 'anthropic') return { url: 'https://api.anthropic.com/v1/messages', kind: 'anthropic', model };
+  // Google AI Studio (Gemini API); API key dikirim lewat header x-goog-api-key.
   return { url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, kind: 'gemini', model };
+}
+
+/** Level thinking yang didukung tiap keluarga model Gemini 3/4. */
+function geminiThinkingLevels(model) {
+  const name = String(model || '').toLowerCase();
+  if (/^gemini-3\.1-flash-lite-image/.test(name)) return ['minimal', 'high'];
+  if (/^gemini-3\.1-flash-image/.test(name)) return ['minimal', 'high'];
+  if (/^gemini-3-pro-image/.test(name)) return ['high'];
+  if (/^gemini-(?:4-|3\.8-flash|3\.1-pro|3-pro(?:-|$))/.test(name)) return ['low', 'medium', 'high'];
+  return ['minimal', 'low', 'medium', 'high'];
+}
+
+/**
+ * Thinking level Gemini 3+ yang aman: hanya model Gemini 3+ yang menerima
+ * thinkingConfig.thinkingLevel (model 2.x error bila dikirimi). Mode auto memilih
+ * level paling hemat yang didukung model agar token thinking tidak menghabiskan
+ * AI_MAX_TOKENS dan jawaban tidak kosong. Kembalikan null untuk model non-Gemini 3+.
+ */
+export function geminiThinkingLevel(model = activeAiModel()) {
+  const name = String(model || '').toLowerCase();
+  if (!/^gemini-(?:[3-9]|[1-9]\d)(?:[.-]|$)/.test(name)) return null;
+  const allowed = geminiThinkingLevels(name);
+  const wanted = String(config.aiThinkingLevel || 'auto').trim().toLowerCase();
+  if (wanted !== 'auto' && allowed.includes(wanted)) return wanted;
+  if (allowed.includes('minimal')) return 'minimal';
+  if (allowed.includes('low')) return 'low';
+  return allowed[0];
 }
 
 function llmErrorDetail(body) {
@@ -75,13 +102,16 @@ export async function callLlm(user, text, history = []) {
   messages.push({ role: 'user', content: text });
   let res;
   if (kind === 'gemini') {
+    const generationConfig = { temperature: config.aiTemperature, maxOutputTokens: config.aiMaxTokens };
+    const thinking = geminiThinkingLevel(model);
+    if (thinking) generationConfig.thinkingConfig = { thinkingLevel: thinking };
     res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.aiApiKey },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: system }] },
         contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-        generationConfig: { temperature: config.aiTemperature, maxOutputTokens: config.aiMaxTokens },
+        generationConfig,
       }),
       signal: AbortSignal.timeout(20_000),
     });
@@ -149,7 +179,7 @@ export async function askAssistant(user, text, history = []) {
     const reply = await callLlm(user, clean, history);
     if (!reply) throw new Error('jawaban kosong');
     const safe = truncate(escapeHtml(reply), 3500);
-    const logId = logAi(user.id, 'assistant', reply, `${config.aiProvider}:${activeAiModel()}`);
+    const logId = logAi(user.id, 'assistant', reply, `${activeAiProvider()}:${activeAiModel()}`);
     return { answer: safe, source: 'ai', logId };
   } catch (err) {
     console.warn('[assistant] LLM gagal, fallback FAQ:', err.message);

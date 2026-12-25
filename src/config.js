@@ -35,6 +35,23 @@ const SUPPORTED_LANGS = ['id', 'en', 'jv', 'su', 'abs', 'max'];
 /** Model default Google AI Studio (Gemini API), tersedia di free tier. */
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
+/** Model default per provider; dipakai saat AI_MODEL kosong. */
+export const DEFAULT_AI_MODELS = {
+  gemini: DEFAULT_GEMINI_MODEL,
+  groq: 'llama-3.3-70b-versatile',
+  openrouter: 'meta-llama/llama-3.3-70b-instruct:free',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-haiku-latest',
+};
+
+/** Pilihan thinking level Gemini 3 (auto = level paling hemat sesuai model). */
+export const AI_THINKING_LEVELS = ['auto', 'minimal', 'low', 'medium', 'high'];
+
+function thinkingLevel(value) {
+  const text = String(value || '').trim().toLowerCase();
+  return AI_THINKING_LEVELS.includes(text) ? text : 'auto';
+}
+
 function langCode(value, fallback = 'id') {
   const code = String(value || '').trim().toLowerCase().split('-')[0];
   return SUPPORTED_LANGS.includes(code) ? code : fallback;
@@ -122,7 +139,8 @@ const envDefaults = {
   aiFreeMode: bool(process.env.AI_FREE_MODE, true),
   aiProvider: str(process.env.AI_PROVIDER, 'gemini').toLowerCase(),
   aiApiKey: str(process.env.AI_API_KEY),
-  aiModel: str(process.env.AI_MODEL, DEFAULT_GEMINI_MODEL),
+  aiModel: str(process.env.AI_MODEL),
+  aiThinkingLevel: thinkingLevel(process.env.AI_THINKING_LEVEL),
   aiTemperature: num(process.env.AI_TEMPERATURE, 0.3),
   aiMaxTokens: Math.max(50, int(process.env.AI_MAX_TOKENS, 500)),
   aiHistoryMessages: Math.max(0, int(process.env.AI_HISTORY_MESSAGES, 6)),
@@ -260,11 +278,24 @@ export function aiProviderLabel() {
   return 'Google AI Studio (Gemini)';
 }
 
-/** Model AI aktif; nama model Gemini yang sudah dimatikan dipetakan ke pengganti. */
+/** Provider AI yang dikenal; nilai lain diperlakukan sebagai gemini. */
+export function activeAiProvider() {
+  const provider = String(config.aiProvider || '').trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(DEFAULT_AI_MODELS, provider) ? provider : 'gemini';
+}
+
+/** Model default untuk provider tertentu. */
+export function defaultAiModel(provider = config.aiProvider) {
+  const raw = String(provider || '').trim().toLowerCase();
+  return DEFAULT_AI_MODELS[raw] || DEFAULT_GEMINI_MODEL;
+}
+
+/** Model AI aktif; AI_MODEL kosong = model default provider; nama Gemini 2.0 dipetakan ke pengganti. */
 export function activeAiModel() {
+  const provider = activeAiProvider();
   const model = String(config.aiModel || '').trim();
-  if (config.aiProvider !== 'gemini') return model;
-  const name = model || DEFAULT_GEMINI_MODEL;
+  const name = model || defaultAiModel(provider);
+  if (provider !== 'gemini') return name;
   return RETIRED_GEMINI_MODELS[name] || name;
 }
 
