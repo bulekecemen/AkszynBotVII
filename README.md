@@ -463,6 +463,36 @@ mengubah alur inti.
   openrouter.ai (model `:free`). Kuota gratis bervariasi; bila habis bot otomatis kembali ke
   FAQ tanpa biaya. Tidak ada biaya wajib.
 
+### Panel SMM Pusat Panel (`SMM_PANEL_ENABLED=false` default)
+
+Integrasi API Pusat Panel SMM (`POST SMM_PANEL_API_URL`, `application/x-www-form-urlencoded`,
+wajib `api_key` dan `secret_key`). Kunci API bisa diisi di `.env` atau di Panel Admin →
+Pengaturan .env → Panel SMM (nilai rahasia hanya bisa diubah OWNER; selalu disamarkan).
+Tidak ada retry otomatis untuk order agar order tidak ganda. Respons mentah, API key, dan
+secret key tidak pernah ditampilkan ke chat.
+
+- Perintah panel: `/panel` (menu), `/panelsaldo` (profil & saldo panel), `/layanan [kategori]`,
+  `/smmorder <service_id> <target> <quantity>`, `/orderkomentar <service_id> <target> <username> <komentar>`,
+  `/status <order_id>`, `/refill <order_id>`, `/refillmassal <id1,id2,...>`, `/smmcancel <order_id>`,
+  `/cancelmassal <id1,id2,...>`, `/refillstatus <refill_id>`, `/refillstatusmassal <id1,id2,...>`,
+  `/batal` (batalkan wizard). Alias `smm*` dan `saldopanel` juga tersedia.
+- Perintah yang sudah dipakai bot toko tidak diubah: `/menu` (menu utama), `/saldo` (saldo user),
+  `/order` (detail order), `/cancel` (batalkan alur). Perintah panel memakai nama terpisah di atas.
+- Jika argumen order kurang, bot menjalankan wizard interaktif (`/smmorder` atau `/orderkomentar`).
+  Wizard disimpan di session in-memory dan dibatalkan dengan `/batal` atau `/cancel`.
+- ID massal dipisahkan koma, spasi dan ID kosong dibuang, maksimal 100 ID unik; lebih dari itu
+  ditolak sebelum memanggil API. Quantity harus angka positif. Komentar custom boleh berisi baris baru.
+- Setiap order panel yang berhasil disimpan ke tabel `smm_panel_orders` (`panel_order_id`, layanan,
+  target, jumlah, komentar, charge, status panel terakhir) untuk pelacakan.
+- `SMM_PANEL_ADMIN_ONLY=true` (default): perintah panel hanya untuk admin/owner/operator agar saldo
+  panel tidak terpakai bebas. Bila `false`, semua user bisa memakai perintah panel; integrasi ini
+  belum memotong saldo user, jadi tambahkan sistem pembayaran sebelum membukanya untuk umum.
+- Nama action/field lama bisa diatur lewat `SMM_PANEL_ACTION_*` dan `SMM_PANEL_FIELD_*` (lihat
+  `.env.example`), misalnya `SMM_PANEL_ACTION_REFILL=refillorder`,
+  `SMM_PANEL_ACTION_REFILL_MASS=refillorders`, `SMM_PANEL_ACTION_CANCEL=cancelorder`,
+  `SMM_PANEL_ACTION_CANCEL_MASS=cancelorders`, `SMM_PANEL_FIELD_ORDER_ID=orderID`.
+- Rate limit: semua perintah panel dibatasi per user; pembuatan order dibatasi 3 percobaan per menit.
+
 ### Isi saldo otomatis QRIS (opsional)
 
 `PAYMENT_AUTO_ENABLED=true` dan `SEKALIPAY_API_KEY` terisi. QRIS otomatis memakai API key

@@ -151,6 +151,25 @@ const envDefaults = {
     'Kamu asisten toko top-up Telegram. Jawab seputar toko dan cara memakai bot, bahasa Indonesia, singkat dan sopan; jangan menyebut modal/biaya provider; arahkan ke kontak bantuan di luar topik.',
   ),
 
+  // Panel SMM Pusat Panel (opsional; default mati)
+  smmPanelEnabled: bool(process.env.SMM_PANEL_ENABLED, false),
+  smmPanelApiUrl: str(process.env.SMM_PANEL_API_URL, 'https://pusatpanelsmm.com/api/json.php'),
+  smmPanelApiKey: str(process.env.SMM_PANEL_API_KEY),
+  smmPanelSecretKey: str(process.env.SMM_PANEL_SECRET_KEY),
+  smmPanelTimeoutMs: Math.max(1000, int(process.env.SMM_PANEL_TIMEOUT_MS, 30000)),
+  smmPanelAdminOnly: bool(process.env.SMM_PANEL_ADMIN_ONLY, true),
+  smmPanelActionRefill: str(process.env.SMM_PANEL_ACTION_REFILL, 'refill'),
+  smmPanelActionRefillMass: str(process.env.SMM_PANEL_ACTION_REFILL_MASS, 'refill'),
+  smmPanelActionCancel: str(process.env.SMM_PANEL_ACTION_CANCEL, 'cancel'),
+  smmPanelActionCancelMass: str(process.env.SMM_PANEL_ACTION_CANCEL_MASS, 'cancel'),
+  smmPanelActionRefillStatus: str(process.env.SMM_PANEL_ACTION_REFILL_STATUS, 'refill_status'),
+  smmPanelActionRefillStatusMass: str(process.env.SMM_PANEL_ACTION_REFILL_STATUS_MASS, 'refill_status'),
+  smmPanelFieldStatusId: str(process.env.SMM_PANEL_FIELD_STATUS_ID, 'id'),
+  smmPanelFieldOrderId: str(process.env.SMM_PANEL_FIELD_ORDER_ID, 'order'),
+  smmPanelFieldOrderIds: str(process.env.SMM_PANEL_FIELD_ORDER_IDS, 'orders'),
+  smmPanelFieldRefillId: str(process.env.SMM_PANEL_FIELD_REFILL_ID, 'refill'),
+  smmPanelFieldRefillIds: str(process.env.SMM_PANEL_FIELD_REFILL_IDS, 'refills'),
+
   // Fitur bisnis, UX, keandalan (opsional)
   leaderboardEnabled: bool(process.env.LEADERBOARD_ENABLED, false),
   providerFailoverEnabled: bool(process.env.PROVIDER_FAILOVER_ENABLED, false),

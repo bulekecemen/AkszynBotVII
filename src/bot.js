@@ -53,6 +53,7 @@ import {
 } from './handlers/admin/dashboard.js';
 import { handleAddSaldoCommand } from './scenes/adminBalance.js';
 import { startDailyReport } from './handlers/admin/reportAdmin.js';
+import { handleSmmCommand, handleSmmText } from './handlers/smmPanel.js';
 
 const COMMANDS = [
   { command: 'start', description: 'Mulai & buka katalog' },
@@ -69,6 +70,22 @@ const COMMANDS = [
   { command: 'ref', description: 'Link referral & komisi' },
   { command: 'id', description: 'Info akun Anda' },
   { command: 'cancel', description: 'Batalkan proses berjalan' },
+];
+
+const SMM_COMMANDS = [
+  { command: 'panel', description: 'Menu Panel SMM' },
+  { command: 'panelsaldo', description: 'Profil & saldo panel SMM' },
+  { command: 'layanan', description: 'Daftar layanan panel SMM' },
+  { command: 'smmorder', description: 'Order panel SMM' },
+  { command: 'orderkomentar', description: 'Order custom comments panel SMM' },
+  { command: 'status', description: 'Status order panel SMM' },
+  { command: 'refill', description: 'Refill order panel SMM' },
+  { command: 'refillmassal', description: 'Refill massal panel SMM' },
+  { command: 'smmcancel', description: 'Cancel order panel SMM' },
+  { command: 'cancelmassal', description: 'Cancel massal panel SMM' },
+  { command: 'refillstatus', description: 'Status refill panel SMM' },
+  { command: 'refillstatusmassal', description: 'Status refill massal panel SMM' },
+  { command: 'batal', description: 'Batalkan wizard panel SMM' },
 ];
 
 async function guard(ctx, fn) {
@@ -135,6 +152,25 @@ export function createBot() {
     return handleAddSaldoCommand(ctx);
   });
 
+  // Panel SMM: nama perintah yang sudah dipakai bot toko (/menu, /saldo, /order, /cancel)
+  // tidak diubah. Semua akses dan kredensial dicek di handler.
+  const registerSmm = (names, action) => {
+    for (const name of names) bot.command(name, (ctx) => handleSmmCommand(ctx, ctx.session, action));
+  };
+  registerSmm(['panel', 'smm'], 'menu');
+  registerSmm(['panelsaldo', 'saldopanel', 'smmsaldo'], 'profile');
+  registerSmm(['layanan', 'smmlayanan'], 'services');
+  registerSmm(['smmorder'], 'order');
+  registerSmm(['orderkomentar', 'smmorderkomentar'], 'ordercomments');
+  registerSmm(['status', 'smmstatus'], 'status');
+  registerSmm(['refill', 'smmrefill'], 'refill');
+  registerSmm(['refillmassal', 'smmrefillmassal'], 'refillmass');
+  registerSmm(['smmcancel'], 'cancel');
+  registerSmm(['cancelmassal', 'smmcancelmassal'], 'cancelmass');
+  registerSmm(['refillstatus', 'smmrefillstatus'], 'refillstatus');
+  registerSmm(['refillstatusmassal', 'smmrefillstatusmassal'], 'refillstatusmass');
+  registerSmm(['batal', 'smmbatal'], 'cancelwizard');
+
   bot.on('callback_query', async (ctx) => {
     try {
       const data = ctx.callbackQuery?.data || '';
@@ -154,6 +190,7 @@ export function createBot() {
       if (ns !== 'noop') {
         session.admin = null;
         session.awaiting = null;
+        session.smm = null;
       }
       if (needsVerification(user)) {
         await answerCb(ctx, 'Verifikasi dulu.', true);
@@ -193,6 +230,7 @@ export function createBot() {
       const user = ctx.state.user;
       if (!user) return undefined;
 
+      if (session.awaiting === 'smm') return await handleSmmText(ctx, session, user, text);
       if (needsVerification(user) && !isAdmin(user.telegram_id)) return await handleVerifyText(ctx, user, text);
       if (!(await requireMembership(ctx, user))) return undefined;
       // Alur belanja & input pengguna didahulukan dari prompt admin yang tersisa.
@@ -348,7 +386,9 @@ async function main() {
     console.warn('[bot] getMe gagal:', err.message);
   }
 
-  bot.telegram.setMyCommands(COMMANDS).catch(() => {});
+  const publicCommands =
+    config.smmPanelEnabled && !config.smmPanelAdminOnly ? [...COMMANDS, ...SMM_COMMANDS] : COMMANDS;
+  bot.telegram.setMyCommands(publicCommands).catch(() => {});
 
   if (config.webhookUrl) {
     const url = `${config.webhookUrl}${app.locals.telegramWebhookPath}`;

@@ -90,6 +90,25 @@ export const ENV_SCHEMA = [
   { env: 'TEXT_AI_FALLBACK', key: 'textAiFallback', section: 'Asisten AI', label: 'AI menjawab chat bebas', type: 'bool' },
   { env: 'AI_SYSTEM_PROMPT', key: 'aiSystemPrompt', section: 'Asisten AI', label: 'Prompt sistem AI', type: 'text' },
 
+  // Panel SMM
+  { env: 'SMM_PANEL_ENABLED', key: 'smmPanelEnabled', section: 'Panel SMM', label: 'Panel SMM aktif', type: 'bool' },
+  { env: 'SMM_PANEL_API_URL', key: 'smmPanelApiUrl', section: 'Panel SMM', label: 'URL API panel SMM', type: 'url' },
+  { env: 'SMM_PANEL_API_KEY', key: 'smmPanelApiKey', section: 'Panel SMM', label: 'API key panel SMM', secret: true },
+  { env: 'SMM_PANEL_SECRET_KEY', key: 'smmPanelSecretKey', section: 'Panel SMM', label: 'Secret key panel SMM', secret: true },
+  { env: 'SMM_PANEL_ADMIN_ONLY', key: 'smmPanelAdminOnly', section: 'Panel SMM', label: 'Hanya admin yang boleh memakai perintah panel', type: 'bool' },
+  { env: 'SMM_PANEL_TIMEOUT_MS', key: 'smmPanelTimeoutMs', section: 'Panel SMM', label: 'Timeout request panel (ms)', type: 'int' },
+  { env: 'SMM_PANEL_ACTION_REFILL', key: 'smmPanelActionRefill', section: 'Panel SMM', label: 'Action refill satu order' },
+  { env: 'SMM_PANEL_ACTION_REFILL_MASS', key: 'smmPanelActionRefillMass', section: 'Panel SMM', label: 'Action refill massal' },
+  { env: 'SMM_PANEL_ACTION_CANCEL', key: 'smmPanelActionCancel', section: 'Panel SMM', label: 'Action cancel satu order' },
+  { env: 'SMM_PANEL_ACTION_CANCEL_MASS', key: 'smmPanelActionCancelMass', section: 'Panel SMM', label: 'Action cancel massal' },
+  { env: 'SMM_PANEL_ACTION_REFILL_STATUS', key: 'smmPanelActionRefillStatus', section: 'Panel SMM', label: 'Action status refill' },
+  { env: 'SMM_PANEL_ACTION_REFILL_STATUS_MASS', key: 'smmPanelActionRefillStatusMass', section: 'Panel SMM', label: 'Action status refill massal' },
+  { env: 'SMM_PANEL_FIELD_STATUS_ID', key: 'smmPanelFieldStatusId', section: 'Panel SMM', label: 'Field ID untuk status order' },
+  { env: 'SMM_PANEL_FIELD_ORDER_ID', key: 'smmPanelFieldOrderId', section: 'Panel SMM', label: 'Field ID order untuk refill/cancel' },
+  { env: 'SMM_PANEL_FIELD_ORDER_IDS', key: 'smmPanelFieldOrderIds', section: 'Panel SMM', label: 'Field daftar ID order massal' },
+  { env: 'SMM_PANEL_FIELD_REFILL_ID', key: 'smmPanelFieldRefillId', section: 'Panel SMM', label: 'Field ID refill untuk status refill' },
+  { env: 'SMM_PANEL_FIELD_REFILL_IDS', key: 'smmPanelFieldRefillIds', section: 'Panel SMM', label: 'Field daftar ID refill massal' },
+
   // Verifikasi
   { env: 'VERIFY_ENABLED', key: 'verifyEnabled', section: 'Verifikasi', label: 'Verifikasi user baru', type: 'bool' },
   { env: 'JOIN_1_ID', key: 'join1Id', section: 'Verifikasi', label: 'ID channel/grup 1' },

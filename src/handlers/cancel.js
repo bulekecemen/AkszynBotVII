@@ -14,6 +14,7 @@ export async function handleCancel(ctx, user, session) {
   session.awaitingProofTopupId = null;
   session.awaitingProofOrderId = null;
   session.search = null;
+  session.smm = null;
   if (flow?.orderId) {
     const order = getOrder(flow.orderId);
     if (order) await cancelOrderByUser(order.id, user.id);

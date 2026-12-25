@@ -797,6 +797,176 @@
       "user_editable": true,
       "rules": "nullable|string|in:true,false",
       "field_type": "text"
+    },
+    {
+      "name": "Panel SMM Aktif",
+      "description": "true = aktifkan integrasi Panel SMM Pusat Panel (/panel). Bisa juga diaktifkan di Panel Admin > Pengaturan .env > Panel SMM.",
+      "env_variable": "SMM_PANEL_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "URL API Panel SMM",
+      "description": "Endpoint JSON API panel SMM.",
+      "env_variable": "SMM_PANEL_API_URL",
+      "default_value": "https://pusatpanelsmm.com/api/json.php",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|url",
+      "field_type": "text"
+    },
+    {
+      "name": "API Key Panel SMM",
+      "description": "API key panel SMM. Dapat diubah di sini atau di Panel Admin > Pengaturan .env > Panel SMM.",
+      "env_variable": "SMM_PANEL_API_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Secret Key Panel SMM",
+      "description": "Secret key panel SMM. Dapat diubah di sini atau di Panel Admin > Pengaturan .env > Panel SMM.",
+      "env_variable": "SMM_PANEL_SECRET_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Panel SMM Khusus Admin",
+      "description": "true = perintah panel SMM hanya untuk admin/owner/operator.",
+      "env_variable": "SMM_PANEL_ADMIN_ONLY",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Timeout Panel SMM (ms)",
+      "description": "Batas waktu request ke panel SMM dalam milidetik.",
+      "env_variable": "SMM_PANEL_TIMEOUT_MS",
+      "default_value": "30000",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|min:1000",
+      "field_type": "text"
+    },
+    {
+      "name": "Action Refill Panel SMM",
+      "description": "Nama action refill satu order; ganti jika panel memakai nama lama (mis. refillorder).",
+      "env_variable": "SMM_PANEL_ACTION_REFILL",
+      "default_value": "refill",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Action Refill Massal Panel SMM",
+      "description": "Nama action refill massal; contoh nama lama: refillorders.",
+      "env_variable": "SMM_PANEL_ACTION_REFILL_MASS",
+      "default_value": "refill",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Action Cancel Panel SMM",
+      "description": "Nama action cancel satu order; contoh nama lama: cancelorder.",
+      "env_variable": "SMM_PANEL_ACTION_CANCEL",
+      "default_value": "cancel",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Action Cancel Massal Panel SMM",
+      "description": "Nama action cancel massal; contoh nama lama: cancelorders.",
+      "env_variable": "SMM_PANEL_ACTION_CANCEL_MASS",
+      "default_value": "cancel",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Action Status Refill Panel SMM",
+      "description": "Nama action cek status refill.",
+      "env_variable": "SMM_PANEL_ACTION_REFILL_STATUS",
+      "default_value": "refill_status",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Action Status Refill Massal Panel SMM",
+      "description": "Nama action cek status refill massal.",
+      "env_variable": "SMM_PANEL_ACTION_REFILL_STATUS_MASS",
+      "default_value": "refill_status",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Field ID Order Panel SMM",
+      "description": "Nama field ID order untuk status/refill/cancel; contoh nama lama: orderID.",
+      "env_variable": "SMM_PANEL_FIELD_ORDER_ID",
+      "default_value": "order",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Field ID Refill Panel SMM",
+      "description": "Nama field ID refill untuk cek status refill.",
+      "env_variable": "SMM_PANEL_FIELD_REFILL_ID",
+      "default_value": "refill",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Field ID Status Order Panel SMM",
+      "description": "Nama field ID untuk cek status order (default: id).",
+      "env_variable": "SMM_PANEL_FIELD_STATUS_ID",
+      "default_value": "id",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Field Daftar ID Order Massal Panel SMM",
+      "description": "Nama field daftar ID untuk refill/cancel massal (default: orders).",
+      "env_variable": "SMM_PANEL_FIELD_ORDER_IDS",
+      "default_value": "orders",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Field Daftar ID Refill Massal Panel SMM",
+      "description": "Nama field daftar ID untuk status refill massal (default: refills).",
+      "env_variable": "SMM_PANEL_FIELD_REFILL_IDS",
+      "default_value": "refills",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
     }
   ]
 }

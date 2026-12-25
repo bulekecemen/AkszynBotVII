@@ -16,6 +16,7 @@ function fresh() {
     verify: { captcha: null, captchaOk: false, done: false },
     ai: { history: [], lastAt: 0 },
     admin: null,
+    smm: null,
     updatedAt: Date.now(),
   };
 }
