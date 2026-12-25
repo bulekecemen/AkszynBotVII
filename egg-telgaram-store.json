@@ -6,7 +6,7 @@
   },
   "exported_at": "2026-12-25T00:00:00+00:00",
   "name": "AkszynBotVII - Telgaram Store",
-  "author": "bulekecemen",
+  "author": "60441191+bulekecemen@users.noreply.github.com",
   "description": "Egg khusus bot Telegram AkszynBotVII / Telgaram Store (Node.js 22 + Telegraf + SQLite). Katalog, saldo, QRIS otomatis SekaliPay, struk gambar, backup ke channel, dan webhook di port alokasi panel. Variabel egg langsung menjadi environment variable, jadi .env tidak wajib. AUTO_UPDATE=1 (default) otomatis menarik update kode dari branch Git setiap server start, lalu memasang ulang dependensi bila package-lock berubah.",
   "features": null,
   "docker_images": {
