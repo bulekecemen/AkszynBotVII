@@ -333,6 +333,12 @@ Rust worker opsional: `cd rust-worker && cargo build --release`, lalu pakai
 8. Simpan SQLite di volume persisten (`DB_PATH`, default `data/bot.db`). Pakai long polling.
 9. Backup tetap lewat node-cron ke channel. Worker Rust opsional hanya bila panel mendukung
    egg yang sesuai; jika tidak, jalankan di VPS.
+10. Bila status server **Unavailable** (panel Pterodactyl v2) atau gagal install di panel
+    lama: skrip instalasi egg gagal. Cek log di node
+    `/var/log/pterodactyl/install/<uuid-server>.log`. Di panel v2, server dengan status
+    install gagal tidak bisa diperbaiki; hapus server itu lalu buat ulang dengan egg terbaru
+    dari `main`. Egg memakai container instalasi `ghcr.io/pterodactyl/installers:debian`
+    (entrypoint `bash`); image `:alpine` tidak punya `bash`.
 
 ### Webhook Telegram + Nginx + TLS (opsional)
 
