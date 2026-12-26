@@ -9,6 +9,8 @@ opsional, struk digital bergambar gaya Canva (fallback teks), serta fitur opsion
 Bot ini adalah hasil refactor dari bot lama (JSON store): command dan logika yang masih jalan
 dipertahankan dan dipindahkan ke struktur baru.
 
+Versi saat ini: **2.1.0** (`package.json`). Daftar fitur per versi ada di [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## 1. Peta folder
