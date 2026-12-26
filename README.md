@@ -496,6 +496,14 @@ secret key tidak pernah ditampilkan ke chat.
   otomatis (klaim atomik, tanpa order ganda) dan hasilnya dikirim ke chat user. Bila panel
   menolak atau gagal, dana dikembalikan ke saldo user (`refund_balance`) dan admin diberi tahu.
   Tombol ini juga tampil saat saldo kurang, sehingga user bisa membayar order tanpa isi saldo dulu.
+- **Deposit saldo untuk order Jasa sosmed** (tampil saat saldo kurang, `SMM_PANEL_PAYMENT_ENABLED=true`):
+  tombol `💰 Deposit Saldo & Bayar` menyimpan order di tabel `smm_pending_deposits` (`pending`), lalu
+  user memilih deposit `⚡ Deposit Otomatis (QRIS)` (tagihan isi saldo SekaliPay, `bal:auto`) atau
+  `➕ Deposit Manual (Transfer)` (nominal unik, konfirmasi admin). Setelah saldo masuk lewat topup
+  otomatis, konfirmasi topup manual, atau tambah saldo admin, bot otomatis memotong saldo sebesar
+  total order dan mengirim order ke panel (sekali saja, klaim atomik). Bila panel menolak, saldo
+  dikembalikan (`refund_balance`). Order menunggu bisa dibatalkan lewat tombol `❌ Batalkan Order`
+  (`smm:depx`); satu user hanya boleh punya satu order menunggu.
 - Harga jual = `harga panel × jumlah ÷ SMM_PANEL_PRICE_UNIT × SMM_PANEL_CURRENCY_RATE ×
   (1 + SMM_PANEL_MARKUP_PERCENT/100)`, dibulatkan ke atas ke Rupiah. Default harga panel dianggap
   per 1000 jumlah, kurs 1 (sudah Rupiah), markup 0%. Jumlah divalidasi terhadap `min`/`max` layanan;

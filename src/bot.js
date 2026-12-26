@@ -192,7 +192,7 @@ export function createBot() {
         session.admin = null;
         session.awaiting = null;
         // Tombol pembayaran Jasa sosmed butuh wizard aktif di session.
-        const keepSmm = ns === 'smm' && ['pay', 'pc', 'qris'].includes(data.split(':')[1]);
+        const keepSmm = ns === 'smm' && ['pay', 'pc', 'qris', 'dep'].includes(data.split(':')[1]);
         if (!keepSmm) session.smm = null;
       }
       if (needsVerification(user)) {

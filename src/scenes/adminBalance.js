@@ -2,6 +2,7 @@ import { creditBalance, debitBalance, getBalance } from '../db/balance.js';
 import { findUser } from '../db/users.js';
 import { logAdmin } from '../db/adminLog.js';
 import { notifyUser } from '../services/notify.js';
+import { queueSmmPendingResume } from '../services/smmPendingDeposit.js';
 import { escapeHtml, rupiah } from '../ui/format.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
@@ -25,6 +26,7 @@ export async function applyAdminBalance(adminId, targetText, nominal, note = '')
       user.telegram_id,
       `💼 <b>Saldo Anda ${amount > 0 ? 'bertambah' : 'berkurang'}</b>\n<blockquote>Nominal: ${amount > 0 ? '+' : '-'}${rupiah(Math.abs(amount))}\nSaldo sekarang: ${rupiah(result.balance)}${note ? `\nCatatan: ${escapeHtml(note)}` : ''}</blockquote>`,
     ).catch(() => {});
+    if (amount > 0) queueSmmPendingResume(user.id);
     return { ok: true, user, balance: result.balance, label };
   } catch (err) {
     if (err.message === 'SALDO_TIDAK_CUKUP') return { ok: false, reason: 'Saldo user tidak cukup untuk dikurangi.' };

@@ -1,6 +1,15 @@
-import { config, isAdmin } from '../config.js';
+import { config, isAdmin, isAutoTopupEnabled } from '../config.js';
 import { SmmPanelError, buildConfiguredSmmPanelClient, normalizeIds } from '../services/smmPanelClient.js';
 import { isSmmAutoPayAvailable, createSmmAutoInvoice, checkSmmAutoPayment } from '../services/smmAutoPay.js';
+import {
+  activeSmmPendingDeposit,
+  cancelSmmPendingDeposit,
+  createSmmPendingDepositOrder,
+  processSmmPendingDeposit,
+} from '../services/smmPendingDeposit.js';
+import { createTopupInvoice, listPaymentChannels, channelIsOn } from '../services/gateway/qris.js';
+import { createManualTopup } from '../services/topup.js';
+import { manualTopupText } from '../scenes/topupSaldo.js';
 import { sendQrImage } from '../services/telegramUpload.js';
 import { checkRate } from '../middlewares/rateLimit.js';
 import { recordSmmPanelOrder, updateSmmPanelOrderStatus } from '../db/smmPanelOrders.js';
@@ -806,22 +815,6 @@ async function prepareOrder(ctx, session, userId, payload) {
   }
   const balance = pay ? getBalance(user.id) : 0;
   const autoPay = pay && isSmmAutoPayAvailable();
-  if (pay && balance < total && !autoPay) {
-    clearWizard(session);
-    return respondText(ctx, {
-      text: [
-        '❌ <b>Saldo tidak cukup</b>',
-        `<blockquote>Total bayar: ${rupiah(total)}`,
-        `Saldo Anda: ${rupiah(balance)}`,
-        `Kurang: ${rupiah(total - balance)}</blockquote>`,
-        'Isi saldo dulu lalu ulangi order.',
-      ].join('\n'),
-      keyboard: keyboard([
-        [button('💰 Isi Saldo', 'bal:menu'), button('🛍️ Katalog', 'smm:cat')],
-        [button('🏠 Menu Utama', 'm:main')],
-      ]),
-    });
-  }
 
   const order = { service: String(service.id), data: payload.data, quantity };
   if (isComments) {
@@ -861,8 +854,18 @@ async function prepareOrder(ctx, session, userId, payload) {
   }
   lines.push('</blockquote>');
   if (!pay) lines.push('Tekan ✅ Kirim Order untuk memproses.');
-  else if (autoPay) lines.push('Tekan ✅ Bayar & Order untuk bayar dengan saldo, atau 💳 Bayar Otomatis (QRIS) untuk bayar lewat QRIS.');
-  else lines.push('Tekan ✅ Bayar & Order untuk memproses.');
+  else if (balance >= total) {
+    lines.push(
+      autoPay
+        ? 'Tekan ✅ Bayar & Order untuk bayar dengan saldo, atau 💳 Bayar Otomatis (QRIS) untuk bayar lewat QRIS.'
+        : 'Tekan ✅ Bayar & Order untuk memproses.',
+    );
+  } else {
+    const options = [];
+    if (autoPay) options.push('💳 Bayar Otomatis (QRIS)');
+    options.push('💰 Deposit Saldo & Bayar');
+    lines.push(`Saldo kurang ${rupiah(total - balance)}. Tekan ${options.join(' atau ')} untuk membayar.`);
+  }
   return respondText(ctx, {
     text: lines.join('\n'),
     keyboard: smmConfirmKeyboard({ pay, enough: balance >= total, autoPay }),
@@ -874,6 +877,7 @@ function smmConfirmKeyboard({ pay, enough, autoPay }) {
   if (!pay) rows.push([button('✅ Kirim Order', 'smm:pay')]);
   else if (enough) rows.push([button('✅ Bayar & Order', 'smm:pay')]);
   if (pay && autoPay) rows.push([button('💳 Bayar Otomatis (QRIS)', 'smm:qris')]);
+  if (pay && !enough) rows.push([button('💰 Deposit Saldo & Bayar', 'smm:dep')]);
   rows.push([button('❌ Batal', 'smm:pc')]);
   return keyboard(rows);
 }
@@ -1135,6 +1139,267 @@ async function handleSmmQcheck(ctx, ref) {
   });
 }
 
+function clampDeposit(value, min, max) {
+  const lo = Math.max(1, Math.trunc(Number(min) || 1));
+  const hi = Number(max) > 0 ? Math.max(lo, Math.trunc(Number(max))) : Number.MAX_SAFE_INTEGER;
+  const raw = Math.trunc(Number(value) || 0);
+  return Math.min(Math.max(raw, lo), hi);
+}
+
+function depositMethodKeyboard({ auto }) {
+  const rows = [];
+  if (auto) rows.push([button('⚡ Deposit Otomatis (QRIS)', 'smm:depa')]);
+  rows.push([button('➕ Deposit Manual (Transfer)', 'smm:depm')]);
+  rows.push([button('❌ Batalkan Order', 'smm:depx')]);
+  rows.push([button('🏠 Menu Utama', 'm:main')]);
+  return keyboard(rows);
+}
+
+async function handleSmmDeposit(ctx, session) {
+  const wizard = session?.smm;
+  const d = wizard?.data;
+  if (!wizard || wizard.step !== 'confirm' || !d?.order) {
+    return respondText(ctx, {
+      text: '⌛ Sesi order sudah berakhir. Mulai order lagi dari katalog.',
+      keyboard: NOT_FOUND_KEYBOARD,
+    });
+  }
+  const userId = actorId(ctx);
+  if (String(wizard.userId) !== String(userId)) {
+    return respondText(ctx, { text: '❌ Sesi order ini bukan milik Anda.' });
+  }
+  if (!paymentEnabled()) {
+    return respondText(ctx, { text: 'Pembayaran saldo nonaktif. Order tidak memotong saldo.' });
+  }
+  const user = getUserByTelegramId(userId);
+  if (!user) {
+    return respondText(ctx, { text: '❌ Data akun belum siap. Kirim /start lalu coba lagi.' });
+  }
+  const total = Number(d.total) || 0;
+  const balance = getBalance(user.id);
+  if (balance >= total) {
+    return respondText(ctx, {
+      text: `✅ Saldo Anda cukup (${rupiah(balance)}). Tekan ✅ Bayar & Order untuk memproses.`,
+      keyboard: smmConfirmKeyboard({ pay: true, enough: true, autoPay: isSmmAutoPayAvailable() }),
+    });
+  }
+
+  const created = createSmmPendingDepositOrder({
+    telegramId: userId,
+    userId: user.id,
+    order: d.order,
+    serviceName: d.serviceName,
+    quantity: d.quantity,
+    amount: total,
+    type: d.order.komen !== undefined ? 'comments' : 'default',
+  });
+  if (!created.ok) {
+    const active = activeSmmPendingDeposit(userId);
+    const rows = [];
+    if (active) rows.push([button('❌ Batalkan Order Menunggu', 'smm:depx')]);
+    rows.push([button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')]);
+    return respondText(ctx, { text: `❌ ${escapeHtml(created.reason)}`, keyboard: keyboard(rows) });
+  }
+  clearWizard(session);
+  const pending = created.pending;
+  const shortfall = total - balance;
+  const suggest = clampDeposit(shortfall, config.topupMin, config.topupMax);
+  const canAuto = isAutoTopupEnabled();
+  const lines = [
+    '💰 <b>Deposit Saldo untuk Order Jasa sosmed</b>',
+    '<blockquote>',
+    `Order menunggu: #${pending.id}`,
+    `Layanan: ${textValue(d.serviceName)} (ID ${textValue(d.order.service)})`,
+    `Target: ${textValue(d.order.data)}`,
+    `Jumlah: ${escapeHtml(String(d.quantity))}`,
+    `Total order: ${rupiah(total)}`,
+    `Saldo Anda: ${rupiah(balance)}`,
+    `Kurang: ${rupiah(shortfall)}`,
+    `Saran deposit: ${rupiah(suggest)}`,
+    '</blockquote>',
+    'Pilih metode deposit. Setelah saldo masuk, order Jasa sosmed diproses otomatis dari saldo Anda.',
+  ];
+  if (!canAuto) lines.push('Deposit otomatis (QRIS) sedang nonaktif. Gunakan Deposit Manual.');
+  return respondText(ctx, { text: lines.join('\n'), keyboard: depositMethodKeyboard({ auto: canAuto }) });
+}
+
+async function handleSmmDepositAuto(ctx) {
+  const userId = actorId(ctx);
+  const pending = activeSmmPendingDeposit(userId);
+  if (!pending || pending.status !== 'pending') {
+    return respondText(ctx, {
+      text: '⌛ Tidak ada order Jasa sosmed yang menunggu deposit. Mulai order lagi dari katalog.',
+      keyboard: NOT_FOUND_KEYBOARD,
+    });
+  }
+  if (!isAutoTopupEnabled()) {
+    return respondText(ctx, {
+      text: '⚠️ Deposit otomatis (QRIS) sedang nonaktif. Gunakan Deposit Manual.',
+      keyboard: depositMethodKeyboard({ auto: false }),
+    });
+  }
+  const user = getUserByTelegramId(userId);
+  if (!user) {
+    return respondText(ctx, { text: '❌ Data akun belum siap. Kirim /start lalu coba lagi.' });
+  }
+  const balance = getBalance(user.id);
+  const shortfall = Number(pending.amount) - balance;
+  if (shortfall <= 0) {
+    const result = await processSmmPendingDeposit(pending.id, 'Deposit saldo');
+    return respondText(ctx, {
+      text: result?.ok
+        ? '✅ Saldo Anda cukup. Order Jasa sosmed sedang atau sudah diproses otomatis.'
+        : `⏳ ${escapeHtml(result?.reason || 'Order belum bisa diproses.')}`,
+      keyboard: keyboard([[button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
+
+  let channels = [];
+  try {
+    channels = await listPaymentChannels({ force: true });
+  } catch {
+    return respondText(ctx, {
+      text: '❌ Daftar channel pembayaran SekaliPay belum bisa diambil. Coba lagi nanti.',
+      keyboard: depositMethodKeyboard({ auto: true }),
+    });
+  }
+  const active = channels.filter(channelIsOn);
+  const channel =
+    active.find((c) => /qris/i.test(String(c.type || ''))) ||
+    active.find((c) => /qris|qr/i.test(`${c.name || ''} ${c.service || ''}`)) ||
+    null;
+  if (!channel?.service) {
+    return respondText(ctx, {
+      text: '❌ Channel QRIS otomatis belum tersedia di SekaliPay. Gunakan Deposit Manual.',
+      keyboard: depositMethodKeyboard({ auto: false }),
+    });
+  }
+  const chMin = Number(channel.minimum) || 0;
+  const chMax = Number(channel.maximum) || 0;
+  const tpMin = Number(config.topupMin) || 1;
+  const tpMax = Number(config.topupMax) || 0;
+  const min = Math.max(tpMin, chMin);
+  const max = chMax > 0 && tpMax > 0 ? Math.min(chMax, tpMax) : chMax || tpMax || 0;
+  const amount = clampDeposit(shortfall, min, max);
+  let result;
+  try {
+    result = await createTopupInvoice(user, amount, channel.service);
+  } catch (error) {
+    console.error('[smm-deposit] gagal buat tagihan otomatis:', error?.code || error?.name || 'unknown');
+    result = { ok: false, reason: 'Gagal membuat tagihan pembayaran. Coba lagi nanti.' };
+  }
+  if (!result?.ok) {
+    return respondText(ctx, {
+      text: `❌ ${escapeHtml(result?.reason || 'Gagal membuat tagihan pembayaran.')}`,
+      keyboard: depositMethodKeyboard({ auto: true }),
+    });
+  }
+  const topup = result.topup;
+  const totalBill = Number(topup.unique_amount) || Number(topup.amount) || 0;
+  const creditAmount = Number(result.price) || Number(topup.price) || Number(topup.amount) || 0;
+  const adminFee = Math.max(0, totalBill - creditAmount);
+  const feeInfo = adminFee > 0 ? `Biaya admin: ${rupiah(adminFee)}` : 'Biaya admin: Rp0';
+  const payLinks = Array.isArray(result.paymentLinks) && result.paymentLinks.length
+    ? result.paymentLinks
+    : result.checkoutUrl || result.paymentLink
+      ? [{ key: 'payment_link', label: 'Link Pembayaran', url: result.checkoutUrl || result.paymentLink }]
+      : [];
+  const linkLines = payLinks.map((l) => `🔗 <b>${escapeHtml(l.label)}</b>: <a href="${escapeHtml(l.url)}">${escapeHtml(l.url)}</a>`);
+  const lines = [
+    `⚡ <b>Deposit Otomatis (QRIS) — Order Jasa sosmed #${pending.id}</b>`,
+    `<blockquote>Saldo yang masuk: <b>${rupiah(creditAmount)}</b>\nTotal bayar: <b>${rupiah(totalBill)}</b>\nMetode: ${escapeHtml(result.channelName || topup.channel || 'SekaliPay')}\n${feeInfo}${result.virtualAccount ? `\nNomor Virtual Account: <code>${escapeHtml(result.virtualAccount)}</code>` : ''}\nBatas waktu: ${formatDate(topup.expires_at)}</blockquote>`,
+    result.reused ? 'Anda masih punya tagihan berjalan. Selesaikan tagihan ini dulu; bot tidak membuat invoice baru.' : '',
+    result.qrLink || result.qrString
+      ? 'Buka gambar QRIS di atas (ketuk file gambar), lalu scan. Atau bayar lewat link pembayaran di bawah. Nominal QR harus sama dengan Total bayar di atas.'
+      : result.virtualAccount
+        ? 'Bayar ke nomor Virtual Account di atas.'
+        : linkLines.length
+          ? 'Buka tautan pembayaran di bawah, lalu selesaikan pembayaran.'
+          : 'Tagihan masih disiapkan oleh SekaliPay. Tekan Cek Status Bayar beberapa saat lagi.',
+    'Saldo masuk otomatis setelah pembayaran terverifikasi, lalu order Jasa sosmed diproses otomatis dari saldo Anda.',
+    ...(linkLines.length ? ['', '<b>Link Pembayaran:</b>', ...linkLines] : []),
+  ].filter(Boolean).join('\n');
+  const kbRows = [];
+  for (const l of payLinks) kbRows.push([{ text: `🔗 ${l.label}`, url: l.url }]);
+  kbRows.push([button('🔄 Cek Status Bayar', `bal:check:${topup.id}`)]);
+  kbRows.push([button('❌ Batalkan Order Jasa sosmed', 'smm:depx')]);
+  kbRows.push([button('🏠 Menu Utama', 'm:main')]);
+  const kb = { reply_markup: { inline_keyboard: kbRows } };
+  if (result.qrLink || result.qrString) {
+    try {
+      const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
+      return await sendQrImage(chatId, result.qrLink || null, result.data, {
+        caption: lines,
+        parse_mode: 'HTML',
+        reply_markup: kb.reply_markup,
+      });
+    } catch {
+      /* kirim teks dengan link */
+    }
+  }
+  return respondText(ctx, { text: lines, keyboard: kb });
+}
+
+async function handleSmmDepositManual(ctx) {
+  const userId = actorId(ctx);
+  const pending = activeSmmPendingDeposit(userId);
+  if (!pending || pending.status !== 'pending') {
+    return respondText(ctx, {
+      text: '⌛ Tidak ada order Jasa sosmed yang menunggu deposit. Mulai order lagi dari katalog.',
+      keyboard: NOT_FOUND_KEYBOARD,
+    });
+  }
+  const user = getUserByTelegramId(userId);
+  if (!user) {
+    return respondText(ctx, { text: '❌ Data akun belum siap. Kirim /start lalu coba lagi.' });
+  }
+  const balance = getBalance(user.id);
+  const shortfall = Number(pending.amount) - balance;
+  if (shortfall <= 0) {
+    const result = await processSmmPendingDeposit(pending.id, 'Deposit saldo');
+    return respondText(ctx, {
+      text: result?.ok
+        ? '✅ Saldo Anda cukup. Order Jasa sosmed sedang atau sudah diproses otomatis.'
+        : `⏳ ${escapeHtml(result?.reason || 'Order belum bisa diproses.')}`,
+      keyboard: keyboard([[button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
+  const amount = clampDeposit(shortfall, config.topupMin, config.topupMax);
+  const created = createManualTopup(user, amount);
+  if (!created.ok) {
+    return respondText(ctx, {
+      text: `❌ ${escapeHtml(created.reason)}`,
+      keyboard: depositMethodKeyboard({ auto: isAutoTopupEnabled() }),
+    });
+  }
+  const topup = created.topup;
+  const text = [
+    manualTopupText(topup),
+    '',
+    `🧾 Order Jasa sosmed #${pending.id} menunggu deposit. Setelah admin mengonfirmasi saldo masuk, order diproses otomatis dari saldo Anda.`,
+  ].join('\n');
+  return respondText(ctx, {
+    text,
+    keyboard: keyboard([
+      [button('✅ Saya Sudah Transfer', `bal:sent:${topup.id}`), button('📎 Bukti', `bal:proof:${topup.id}`)],
+      [button('❌ Batal Isi Saldo', `bal:cancel:${topup.id}`), button('❌ Batalkan Order', 'smm:depx')],
+      [button('🏠 Menu Utama', 'm:main')],
+    ]),
+  });
+}
+
+async function handleSmmDepositCancel(ctx, session) {
+  const userId = actorId(ctx);
+  const removed = cancelSmmPendingDeposit(userId);
+  clearWizard(session);
+  return respondText(ctx, {
+    text: removed
+      ? '❌ Order Jasa sosmed yang menunggu deposit dibatalkan.'
+      : 'Tidak ada order Jasa sosmed yang menunggu deposit.',
+    keyboard: backKeyboard(),
+  });
+}
+
 function startWizard(ctx, session, type) {
   session.awaiting = 'smm';
   session.smm = { type, step: 'service', data: {} };
@@ -1389,6 +1654,14 @@ export async function handleSmmCallback(ctx, session, parts = []) {
         return await handleSmmQris(ctx, session);
       case 'qchk':
         return await handleSmmQcheck(ctx, arg);
+      case 'dep':
+        return await handleSmmDeposit(ctx, session);
+      case 'depa':
+        return await handleSmmDepositAuto(ctx);
+      case 'depm':
+        return await handleSmmDepositManual(ctx);
+      case 'depx':
+        return await handleSmmDepositCancel(ctx, session);
       case 'pc':
         clearWizard(session);
         return respondText(ctx, { text: '❌ Order dibatalkan.', keyboard: backKeyboard() });

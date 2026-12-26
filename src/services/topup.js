@@ -5,6 +5,7 @@ import { creditBalance } from '../db/balance.js';
 import { getUserById } from '../db/users.js';
 import { logAdmin } from '../db/adminLog.js';
 import { notifyAdmin, notifyUser } from './notify.js';
+import { queueSmmPendingResume } from './smmPendingDeposit.js';
 import { rupiah, escapeHtml } from '../ui/format.js';
 
 const ALLOWED = ['status', 'proof_file_id', 'note', 'admin_id', 'paid_at', 'chat_id', 'message_id', 'invoice_ref', 'channel', 'method', 'unique_amount', 'expires_at', 'price', 'provider_invoice'];
@@ -133,6 +134,7 @@ export function confirmTopup(adminId, topupId, note = '') {
       user?.telegram_id,
       `✅ <b>Isi saldo berhasil</b>\n<blockquote>Nominal: ${rupiah(topup.amount)}${bonus > 0 ? `\nBonus: ${rupiah(bonus)}` : ''}\nSaldo sekarang: ${rupiah((getUserById(topup.user_id)?.balance ?? 0))}</blockquote>`,
     ).catch(() => {});
+    queueSmmPendingResume(topup.user_id);
     return { ok: true, topup: getTopup(topup.id), bonus };
   });
 }
@@ -165,6 +167,7 @@ export function creditAutoTopup(invoiceRef, amount, note = '') {
     updateTopup(topup.id, { status: 'paid', paid_at: nowIso() });
     const user = getUserById(topup.user_id);
     notifyUser(user?.telegram_id, `✅ <b>Saldo masuk otomatis</b>\nNominal: ${rupiah(creditAmount)}${bonus > 0 ? ` + bonus ${rupiah(bonus)}` : ''}`).catch(() => {});
+    queueSmmPendingResume(topup.user_id);
     return { ok: true, topup: getTopup(topup.id) };
   });
 }
