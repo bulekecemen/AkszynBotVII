@@ -53,7 +53,7 @@ import {
 } from './handlers/admin/dashboard.js';
 import { handleAddSaldoCommand } from './scenes/adminBalance.js';
 import { startDailyReport } from './handlers/admin/reportAdmin.js';
-import { handleSmmCommand, handleSmmText } from './handlers/smmPanel.js';
+import { handleSmmCallback, handleSmmCommand, handleSmmText } from './handlers/smmPanel.js';
 
 const COMMANDS = [
   { command: 'start', description: 'Mulai & buka katalog' },
@@ -207,6 +207,7 @@ export function createBot() {
       if (ns === 'bal') return await handleBalanceCb(ctx, session, user, data.split(':'));
       if (ns === 'hist') return await handleHistoryCallback(ctx, session, user, data.split(':'));
       if (ns === 'panduan') return await handleGuideCallback(ctx);
+      if (ns === 'smm') return await handleSmmCallback(ctx, session, data.split(':'));
       if (ns === 'ref') return await handleReferralCallback(ctx, user, data.split(':'));
       if (ns === 'rev') return await handleReviewCallback(ctx, user, data.split(':'));
       if (ns === 'spin') return await handleSpinCallback(ctx, session, user, data.split(':'));

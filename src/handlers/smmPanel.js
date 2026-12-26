@@ -2,7 +2,8 @@ import { config, isAdmin } from '../config.js';
 import { SmmPanelError, createSmmPanelClient, normalizeIds } from '../services/smmPanelClient.js';
 import { checkRate } from '../middlewares/rateLimit.js';
 import { recordSmmPanelOrder, updateSmmPanelOrderStatus } from '../db/smmPanelOrders.js';
-import { respondText } from '../ui/respond.js';
+import { answerCb, respondText } from '../ui/respond.js';
+import { button, keyboard } from '../keyboards/mainMenu.js';
 import { escapeHtml, truncate } from '../ui/format.js';
 
 const ADMIN_ONLY_TEXT = '⛔ Perintah ini khusus admin toko.';
@@ -447,7 +448,12 @@ export async function handleSmmCommand(ctx, session, action) {
   if (problem) return respondText(ctx, { text: problem });
   clearWizard(session);
 
-  if (action === 'menu') return respondText(ctx, { text: smmMenuText() });
+  if (action === 'menu') {
+    return respondText(ctx, {
+      text: smmMenuText(),
+      keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
 
   if (!checkRate(`smm:${userId}`, { max: 8, windowMs: 10_000 })) {
     return respondText(ctx, { text: '⏳ Terlalu cepat. Tunggu beberapa detik lalu coba lagi.' });
@@ -547,6 +553,12 @@ export async function handleSmmCommand(ctx, session, action) {
   } catch (error) {
     return replyError(ctx, error);
   }
+}
+
+export async function handleSmmCallback(ctx, session, parts = []) {
+  await answerCb(ctx);
+  if (!parts[1] || parts[1] === 'menu') return handleSmmCommand(ctx, session, 'menu');
+  return respondText(ctx, { text: 'Menu panel tidak dikenal.' });
 }
 
 export async function handleSmmText(ctx, session, user, text) {
