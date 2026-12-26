@@ -4,7 +4,7 @@ import { checkRate } from '../middlewares/rateLimit.js';
 import { recordSmmPanelOrder, updateSmmPanelOrderStatus } from '../db/smmPanelOrders.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
-import { escapeHtml, truncate } from '../ui/format.js';
+import { chunk, escapeHtml, truncate, truncateButton } from '../ui/format.js';
 
 const ADMIN_ONLY_TEXT = '⛔ Perintah ini khusus admin toko.';
 const DISABLED_TEXT =
@@ -12,6 +12,15 @@ const DISABLED_TEXT =
 const MISSING_CREDENTIALS_TEXT =
   '⚠️ Kredensial Jasa sosmed belum lengkap. Isi SMM_PANEL_API_KEY dan SMM_PANEL_SECRET_KEY di Panel Admin → Pengaturan .env → Jasa Sosmed.';
 const GENERIC_ERROR_TEXT = 'Terjadi kesalahan saat memproses permintaan Jasa sosmed.';
+const SERVICES_TTL_MS = 5 * 60_000;
+const SERVICE_PAGE_SIZE = 8;
+const PROMPT_REASKS = {
+  status: 'Kirim ID order yang ingin dicek.',
+  refill: 'Kirim ID order yang ingin di-refill.',
+  cancel: 'Kirim ID order yang ingin di-cancel.',
+  refstatus: 'Kirim ID refill yang ingin dicek statusnya.',
+};
+let servicesCache = { at: 0, items: [] };
 
 const FIELD_LABELS = {
   status: 'Status',
@@ -67,6 +76,27 @@ function accessProblem(userId) {
   return null;
 }
 
+function backKeyboard(extraRows = []) {
+  return keyboard([
+    ...extraRows,
+    [button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')],
+  ]);
+}
+
+function rateLimited(ctx) {
+  return respondText(ctx, { text: '⏳ Terlalu cepat. Tunggu beberapa detik lalu coba lagi.', keyboard: backKeyboard() });
+}
+
+async function needAccess(ctx, userId) {
+  const problem = accessProblem(userId);
+  if (!problem) return false;
+  await respondText(ctx, {
+    text: problem,
+    keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+  });
+  return true;
+}
+
 function buildClient() {
   return createSmmPanelClient({
     apiUrl: config.smmPanelApiUrl,
@@ -93,29 +123,213 @@ function buildClient() {
 
 export function smmMenuText() {
   return [
-    '🤖 <b>Menu Jasa sosmed</b>',
-    '<blockquote>Perintah Jasa sosmed (Pusat Panel). Kunci API dan secret tidak pernah ditampilkan.</blockquote>',
-    '<b>Cek</b>',
-    '• /panelsaldo — profil dan saldo panel',
-    '• /layanan [kategori] — daftar layanan panel',
-    '• /status &lt;order_id&gt; — cek status order',
-    '• /refillstatus &lt;refill_id&gt; — cek status refill',
-    '• /refillstatusmassal &lt;id1,id2,...&gt; — status refill massal (maks 100 ID)',
+    '🤖 <b>Jasa sosmed</b>',
+    '<blockquote>Pilih menu lewat tombol di bawah. Katalog layanan, order, cek status, refill, dan cancel terhubung langsung ke panel. Kunci API dan secret tidak pernah ditampilkan.</blockquote>',
     '',
-    '<b>Order</b>',
-    '• /smmorder &lt;service_id&gt; &lt;target&gt; &lt;quantity&gt; — order default',
-    '• /orderkomentar &lt;service_id&gt; &lt;target&gt; &lt;username&gt; &lt;komentar&gt; — order custom comments',
-    '',
-    '<b>Refill dan cancel</b>',
-    '• /refill &lt;order_id&gt; — request refill satu order',
-    '• /refillmassal &lt;id1,id2,...&gt; — refill massal (maks 100 ID)',
-    '• /smmcancel &lt;order_id&gt; — request cancel satu order',
-    '• /cancelmassal &lt;id1,id2,...&gt; — cancel massal (maks 100 ID)',
-    '',
-    'Jika argumen order kurang, bot menjalankan wizard. Ketik /batal untuk membatalkan wizard.',
-    '',
-    '<i>Catatan: /menu, /saldo, /order, dan /cancel sudah dipakai bot toko. Perintah panel memakai nama di atas.</i>',
+    '<i>Aksi massal: /refillmassal &lt;id1,id2,...&gt; dan /cancelmassal &lt;id1,id2,...&gt; (maks 100 ID).</i>',
   ].join('\n');
+}
+
+export function smmMenuKeyboard() {
+  return keyboard([
+    [button('🛍️ Katalog Layanan', 'smm:cat')],
+    [button('👤 Saldo Panel', 'smm:profile'), button('📋 Cek Status', 'smm:status')],
+    [button('🛒 Order Custom Comments', 'smm:comments')],
+    [button('🔁 Refill', 'smm:refill'), button('❌ Cancel', 'smm:cancel')],
+    [button('📦 Status Refill', 'smm:refstatus')],
+    [button('🏠 Menu Utama', 'm:main')],
+  ]);
+}
+
+async function loadServices(force = false) {
+  const now = Date.now();
+  if (!force && servicesCache.at && now - servicesCache.at < SERVICES_TTL_MS) return servicesCache.items;
+  const data = await buildClient().services();
+  if (!Array.isArray(data)) {
+    throw new SmmPanelError('Respons daftar layanan dari panel tidak valid.', { code: 'INVALID_SERVICES' });
+  }
+  const items = data.filter(
+    (s) =>
+      s &&
+      typeof s === 'object' &&
+      !Array.isArray(s) &&
+      s.id !== undefined &&
+      s.id !== null &&
+      String(s.id).trim() !== '' &&
+      s.name !== undefined &&
+      s.name !== null &&
+      String(s.name).trim() !== '',
+  );
+  servicesCache = { at: now, items };
+  return items;
+}
+
+function serviceCategories(items) {
+  const map = new Map();
+  for (const service of items) {
+    const name = String(service.category ?? '').trim() || 'Lainnya';
+    if (!map.has(name)) map.set(name, []);
+    map.get(name).push(service);
+  }
+  return [...map.entries()]
+    .map(([name, list]) => ({ name, items: list }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+}
+
+function serviceKind(service) {
+  const type = `${service?.type ?? ''} ${service?.service_type ?? ''} ${service?.subcategory ?? ''}`.toLowerCase();
+  const name = String(service?.name ?? '').toLowerCase();
+  if (/comment/.test(type) || /custom\s+comments?/.test(name)) return 'comments';
+  return 'default';
+}
+
+function serviceDetailText(service) {
+  const lines = [
+    `🛍️ <b>${textValue(service.name)}</b>`,
+    '<blockquote>',
+    `ID Layanan: <code>${textValue(service.id)}</code>`,
+  ];
+  if (service.category) lines.push(`Kategori: ${textValue(service.category)}`);
+  if (service.price !== undefined && service.price !== null && String(service.price).trim() !== '') {
+    lines.push(`Harga: ${textValue(service.price)}`);
+  }
+  if (service.min !== undefined || service.max !== undefined) {
+    lines.push(`Min / Maks: ${textValue(service.min)} / ${textValue(service.max)}`);
+  }
+  const type = service.type ?? service.service_type;
+  if (type !== undefined && type !== null && String(type).trim() !== '') lines.push(`Tipe: ${textValue(type)}`);
+  lines.push('</blockquote>');
+  const comments = serviceKind(service) === 'comments';
+  lines.push(comments ? 'Tekan 💬 Order Custom Comments untuk mengisi komentar.' : 'Tekan 🛒 Order untuk melanjutkan.');
+  return lines.join('\n');
+}
+
+function serviceBackKeyboard(service, items) {
+  const cats = serviceCategories(items);
+  const catName = String(service.category ?? '').trim() || 'Lainnya';
+  const catIndex = Math.max(0, cats.findIndex((c) => c.name === catName));
+  const index = cats[catIndex]?.items.findIndex((s) => String(s.id) === String(service.id)) ?? 0;
+  const page = Math.max(1, Math.floor(Math.max(0, index) / SERVICE_PAGE_SIZE) + 1);
+  const comments = serviceKind(service) === 'comments';
+  return keyboard([
+    [
+      button(comments ? '💬 Order Custom Comments' : '🛒 Order', `smm:order:${String(service.id).slice(0, 48)}`),
+    ],
+    [button('◀️ Kategori', `smm:catc:${catIndex}:${page}`), button('🏠 Menu Utama', 'm:main')],
+  ]);
+}
+
+async function showServicesCatalog(ctx) {
+  const items = await loadServices();
+  const cats = serviceCategories(items);
+  if (!cats.length) {
+    return respondText(ctx, {
+      text: 'Belum ada layanan yang tersedia di panel.',
+      keyboard: backKeyboard(),
+    });
+  }
+  const lines = [
+    '🛍️ <b>Katalog Jasa sosmed</b>',
+    `<blockquote>Pilih kategori layanan. Total: ${items.length} layanan dalam ${cats.length} kategori.</blockquote>`,
+  ];
+  const rows = chunk(
+    cats.map((c, index) => button(truncateButton(`📂 ${c.name} (${c.items.length})`, 40), `smm:catc:${index}:1`)),
+    2,
+  );
+  rows.push([button('👤 Saldo Panel', 'smm:profile'), button('📋 Cek Status', 'smm:status')]);
+  rows.push([button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')]);
+  return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
+}
+
+async function showServiceCategory(ctx, catIndex, pageNumber) {
+  const items = await loadServices();
+  const cats = serviceCategories(items);
+  const cat = cats[catIndex];
+  if (!cat) return showServicesCatalog(ctx);
+  const pages = Math.max(1, Math.ceil(cat.items.length / SERVICE_PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(pageNumber) || 1), pages);
+  const slice = cat.items.slice((page - 1) * SERVICE_PAGE_SIZE, page * SERVICE_PAGE_SIZE);
+  const lines = [
+    `📂 <b>${escapeHtml(truncate(cat.name, 80))}</b>`,
+    `<blockquote>Halaman ${page} / ${pages} · Total ${cat.items.length} layanan</blockquote>`,
+  ];
+  const rows = slice.map((service) => {
+    const icon = serviceKind(service) === 'comments' ? '💬' : '📈';
+    const price =
+      service.price !== undefined && service.price !== null && String(service.price).trim() !== ''
+        ? ` — ${String(service.price)}`
+        : '';
+    const label = truncateButton(`${icon} ${String(service.name)}${price}`, 60);
+    return [button(label, `smm:svc:${String(service.id).slice(0, 48)}`)];
+  });
+  const nav = [];
+  if (page > 1) nav.push(button('⬅️ Sebelumnya', `smm:catc:${catIndex}:${page - 1}`));
+  if (page < pages) nav.push(button('➡️ Berikutnya', `smm:catc:${catIndex}:${page + 1}`));
+  if (nav.length) rows.push(nav);
+  rows.push([button('◀️ Kategori', 'smm:cat'), button('🏠 Menu Utama', 'm:main')]);
+  return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
+}
+
+async function findService(serviceId) {
+  let items = await loadServices();
+  let service = items.find((s) => String(s.id) === String(serviceId));
+  if (!service) {
+    items = await loadServices(true);
+    service = items.find((s) => String(s.id) === String(serviceId));
+  }
+  return { items, service };
+}
+
+const NOT_FOUND_KEYBOARD = keyboard([
+  [button('🛍️ Katalog', 'smm:cat'), button('🏠 Menu Utama', 'm:main')],
+]);
+
+async function showServiceDetail(ctx, serviceId) {
+  const { items, service } = await findService(serviceId);
+  if (!service) {
+    return respondText(ctx, {
+      text: '❌ Layanan tidak ditemukan. Katalog mungkin sudah berubah. Buka ulang katalog.',
+      keyboard: NOT_FOUND_KEYBOARD,
+    });
+  }
+  return respondText(ctx, { text: serviceDetailText(service), keyboard: serviceBackKeyboard(service, items) });
+}
+
+async function startOrderFromCatalog(ctx, session, serviceId) {
+  const { service } = await findService(serviceId);
+  if (!service) {
+    return respondText(ctx, {
+      text: '❌ Layanan tidak ditemukan. Katalog mungkin sudah berubah. Buka ulang katalog.',
+      keyboard: NOT_FOUND_KEYBOARD,
+    });
+  }
+  const type = serviceKind(service) === 'comments' ? 'comments' : 'default';
+  const total = type === 'comments' ? 3 : 2;
+  const label = type === 'comments' ? 'Custom Comments' : 'Default';
+  session.awaiting = 'smm';
+  session.smm = {
+    type,
+    step: 'target',
+    data: { service: String(service.id), serviceName: String(service.name) },
+  };
+  return respondText(ctx, {
+    text: [
+      `🧩 <b>Order Jasa sosmed — ${label}</b>`,
+      `<blockquote>Layanan: ${textValue(service.name)} (ID ${textValue(service.id)})`,
+      `Langkah 1/${total}: kirim URL atau username target.`,
+      'Ketik /batal untuk membatalkan.</blockquote>',
+    ].join('\n'),
+    keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+  });
+}
+
+function startPrompt(ctx, session, type, promptText) {
+  session.awaiting = 'smm';
+  session.smm = { type, step: 'input', data: {} };
+  return respondText(ctx, {
+    text: `${promptText}\nKetik /batal untuk membatalkan.`,
+    keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
+  });
 }
 
 export function formatProfile(profile) {
@@ -382,11 +596,21 @@ async function submitOrder(ctx, session, userId, payload) {
     if (payload.username) lines.push(`Username: ${escapeHtml(truncate(String(payload.username), 60))}`);
     lines.push('</blockquote>');
     if (orderId) {
-      lines.push(`Cek progres dengan /status ${escapeHtml(truncate(orderId, 60))}.`);
+      lines.push(`Cek progres dengan /status ${escapeHtml(truncate(orderId, 60))} atau tombol di bawah.`);
     } else {
       lines.push('Periksa panel untuk memastikan order tercatat.');
     }
-    return respondText(ctx, { text: lines.join('\n') });
+    const rows = [];
+    if (orderId) {
+      rows.push([
+        button('📋 Cek Status', `smm:st:${String(orderId).slice(0, 48)}`),
+        button('🛍️ Katalog', 'smm:cat'),
+      ]);
+    } else {
+      rows.push([button('🛍️ Katalog', 'smm:cat')]);
+    }
+    rows.push([button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')]);
+    return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
   } catch (error) {
     clearWizard(session);
     return replyError(ctx, error);
@@ -401,8 +625,65 @@ function startWizard(ctx, session, type) {
   return respondText(ctx, {
     text: [
       `🧩 <b>Order Jasa sosmed — ${label}</b>`,
-      `<blockquote>Langkah 1/${total}: kirim ID layanan (service_id). Lihat daftar dengan /layanan.\nKetik /batal untuk membatalkan.</blockquote>`,
+      `<blockquote>Langkah 1/${total}: kirim ID layanan (service_id), atau pilih lewat 🛍️ Katalog di /panel.\nKetik /batal untuk membatalkan.</blockquote>`,
     ].join('\n'),
+    keyboard: keyboard([[button('🛍️ Katalog', 'smm:cat'), button('🏠 Menu Utama', 'm:main')]]),
+  });
+}
+
+async function performStatus(ctx, orderId) {
+  const data = await buildClient().status(orderId);
+  const item = Array.isArray(data) ? data[0] : data;
+  if (item && typeof item === 'object' && item.status !== undefined) {
+    try {
+      updateSmmPanelOrderStatus(orderId, String(item.status));
+    } catch (err) {
+      console.warn('[smm-panel] gagal memperbarui status lokal:', err?.code || err?.name || 'db');
+    }
+  }
+  return respondText(ctx, {
+    text: formatOrderStatus(data, orderId),
+    keyboard: backKeyboard([[button('🔁 Refill', 'smm:refill'), button('❌ Cancel', 'smm:cancel')]]),
+  });
+}
+
+async function performRefill(ctx, orderId) {
+  const data = await buildClient().refill(orderId);
+  return respondText(ctx, {
+    text: formatSingleDetail(data, {
+      title: 'Permintaan Refill Terkirim',
+      idLabel: 'ID Order',
+      fallbackId: orderId,
+      idKey: 'order',
+    }),
+    keyboard: backKeyboard(),
+  });
+}
+
+async function performCancel(ctx, orderId) {
+  const data = await buildClient().cancel(orderId);
+  return respondText(ctx, {
+    text: formatSingleDetail(data, {
+      title: 'Permintaan Cancel Terkirim',
+      idLabel: 'ID Order',
+      fallbackId: orderId,
+      idKey: 'order',
+    }),
+    keyboard: backKeyboard(),
+  });
+}
+
+async function performRefillStatus(ctx, refillId) {
+  const data = await buildClient().refillStatus(refillId);
+  return respondText(ctx, {
+    text: formatSingleDetail(data, {
+      icon: '📋',
+      title: 'Status Refill',
+      idLabel: 'ID Refill',
+      fallbackId: refillId,
+      idKey: 'refill',
+    }),
+    keyboard: backKeyboard(),
   });
 }
 
@@ -449,10 +730,7 @@ export async function handleSmmCommand(ctx, session, action) {
   clearWizard(session);
 
   if (action === 'menu') {
-    return respondText(ctx, {
-      text: smmMenuText(),
-      keyboard: keyboard([[button('🏠 Menu Utama', 'm:main')]]),
-    });
+    return respondText(ctx, { text: smmMenuText(), keyboard: smmMenuKeyboard() });
   }
 
   if (!checkRate(`smm:${userId}`, { max: 8, windowMs: 10_000 })) {
@@ -465,11 +743,11 @@ export async function handleSmmCommand(ctx, session, action) {
     switch (action) {
       case 'profile': {
         const data = await buildClient().profile();
-        return respondText(ctx, { text: formatProfile(data) });
+        return respondText(ctx, { text: formatProfile(data), keyboard: backKeyboard() });
       }
       case 'services': {
         const data = await buildClient().services();
-        return respondText(ctx, { text: formatServices(data, body) });
+        return respondText(ctx, { text: formatServices(data, body), keyboard: backKeyboard() });
       }
       case 'order':
         return handleOrderCommand(ctx, session, userId, body, 'default');
@@ -477,75 +755,85 @@ export async function handleSmmCommand(ctx, session, action) {
         return handleOrderCommand(ctx, session, userId, body, 'comments');
       case 'status': {
         const orderId = firstArg(body);
-        if (!orderId) return respondText(ctx, { text: 'Gunakan: /status &lt;order_id&gt;' });
-        const data = await buildClient().status(orderId);
-        const item = Array.isArray(data) ? data[0] : data;
-        if (item && typeof item === 'object' && item.status !== undefined) {
-          try {
-            updateSmmPanelOrderStatus(orderId, String(item.status));
-          } catch (err) {
-            console.warn('[smm-panel] gagal memperbarui status lokal:', err?.code || err?.name || 'db');
-          }
+        if (!orderId) {
+          return respondText(ctx, {
+            text: 'Gunakan: /status &lt;order_id&gt;',
+            keyboard: backKeyboard(),
+          });
         }
-        return respondText(ctx, { text: formatOrderStatus(data, orderId) });
+        return performStatus(ctx, orderId);
       }
       case 'refill': {
         const orderId = firstArg(body);
-        if (!orderId) return respondText(ctx, { text: 'Gunakan: /refill &lt;order_id&gt;' });
-        const data = await buildClient().refill(orderId);
-        return respondText(ctx, {
-          text: formatSingleDetail(data, {
-            title: 'Permintaan Refill Terkirim',
-            idLabel: 'ID Order',
-            fallbackId: orderId,
-            idKey: 'order',
-          }),
-        });
+        if (!orderId) {
+          return respondText(ctx, {
+            text: 'Gunakan: /refill &lt;order_id&gt;',
+            keyboard: backKeyboard(),
+          });
+        }
+        return performRefill(ctx, orderId);
       }
       case 'refillmass': {
-        if (!body) return respondText(ctx, { text: 'Gunakan: /refillmassal &lt;id1,id2,...&gt;' });
+        if (!body) {
+          return respondText(ctx, {
+            text: 'Gunakan: /refillmassal &lt;id1,id2,...&gt;',
+            keyboard: backKeyboard(),
+          });
+        }
         const ids = normalizeIds(body);
         const data = await buildClient().refillMass(ids);
-        return respondText(ctx, { text: formatMassResult(data, 'order', 'Refill Massal') });
+        return respondText(ctx, {
+          text: formatMassResult(data, 'order', 'Refill Massal'),
+          keyboard: backKeyboard(),
+        });
       }
       case 'cancel': {
         const orderId = firstArg(body);
-        if (!orderId) return respondText(ctx, { text: 'Gunakan: /smmcancel &lt;order_id&gt;' });
-        const data = await buildClient().cancel(orderId);
-        return respondText(ctx, {
-          text: formatSingleDetail(data, {
-            title: 'Permintaan Cancel Terkirim',
-            idLabel: 'ID Order',
-            fallbackId: orderId,
-            idKey: 'order',
-          }),
-        });
+        if (!orderId) {
+          return respondText(ctx, {
+            text: 'Gunakan: /smmcancel &lt;order_id&gt;',
+            keyboard: backKeyboard(),
+          });
+        }
+        return performCancel(ctx, orderId);
       }
       case 'cancelmass': {
-        if (!body) return respondText(ctx, { text: 'Gunakan: /cancelmassal &lt;id1,id2,...&gt;' });
+        if (!body) {
+          return respondText(ctx, {
+            text: 'Gunakan: /cancelmassal &lt;id1,id2,...&gt;',
+            keyboard: backKeyboard(),
+          });
+        }
         const ids = normalizeIds(body);
         const data = await buildClient().cancelMass(ids);
-        return respondText(ctx, { text: formatMassResult(data, 'order', 'Cancel Massal') });
+        return respondText(ctx, {
+          text: formatMassResult(data, 'order', 'Cancel Massal'),
+          keyboard: backKeyboard(),
+        });
       }
       case 'refillstatus': {
         const refillId = firstArg(body);
-        if (!refillId) return respondText(ctx, { text: 'Gunakan: /refillstatus &lt;refill_id&gt;' });
-        const data = await buildClient().refillStatus(refillId);
-        return respondText(ctx, {
-          text: formatSingleDetail(data, {
-            icon: '📋',
-            title: 'Status Refill',
-            idLabel: 'ID Refill',
-            fallbackId: refillId,
-            idKey: 'refill',
-          }),
-        });
+        if (!refillId) {
+          return respondText(ctx, {
+            text: 'Gunakan: /refillstatus &lt;refill_id&gt;',
+            keyboard: backKeyboard(),
+          });
+        }
+        return performRefillStatus(ctx, refillId);
       }
       case 'refillstatusmass': {
-        if (!body) return respondText(ctx, { text: 'Gunakan: /refillstatusmassal &lt;id1,id2,...&gt;' });
+        if (!body) {
+          return respondText(ctx, {
+            text: 'Gunakan: /refillstatusmassal &lt;id1,id2,...&gt;',
+            keyboard: backKeyboard(),
+          });
+        }
         const ids = normalizeIds(body);
         const data = await buildClient().refillStatusMass(ids);
-        return respondText(ctx, { text: formatMassResult(data, 'refill', 'Status Refill Massal') });
+        return respondText(ctx, {
+          text: formatMassResult(data, 'refill', 'Status Refill Massal'),
+          keyboard: backKeyboard(),
+        });
       }
       default:
         return respondText(ctx, { text: 'Perintah panel tidak dikenal.' });
@@ -557,8 +845,48 @@ export async function handleSmmCommand(ctx, session, action) {
 
 export async function handleSmmCallback(ctx, session, parts = []) {
   await answerCb(ctx);
-  if (!parts[1] || parts[1] === 'menu') return handleSmmCommand(ctx, session, 'menu');
-  return respondText(ctx, { text: 'Menu panel tidak dikenal.' });
+  const action = parts[1] || 'menu';
+  if (action === 'menu') return handleSmmCommand(ctx, session, 'menu');
+  const userId = actorId(ctx);
+  if (await needAccess(ctx, userId)) return;
+  const arg = parts.slice(2).join(':');
+
+  try {
+    switch (action) {
+      case 'cat':
+        return await showServicesCatalog(ctx);
+      case 'catc':
+        return await showServiceCategory(ctx, Number(parts[2]), Number(parts[3]) || 1);
+      case 'svc':
+        return await showServiceDetail(ctx, arg);
+      case 'order':
+        return await startOrderFromCatalog(ctx, session, arg);
+      case 'comments':
+        return await startWizard(ctx, session, 'comments');
+      case 'profile': {
+        if (!checkRate(`smm:${userId}`, { max: 8, windowMs: 10_000 })) return rateLimited(ctx);
+        const data = await buildClient().profile();
+        return respondText(ctx, { text: formatProfile(data), keyboard: backKeyboard() });
+      }
+      case 'status':
+        return startPrompt(ctx, session, 'status', '📋 Kirim ID order yang ingin dicek.');
+      case 'st': {
+        if (!arg) return startPrompt(ctx, session, 'status', '📋 Kirim ID order yang ingin dicek.');
+        if (!checkRate(`smm:${userId}`, { max: 8, windowMs: 10_000 })) return rateLimited(ctx);
+        return await performStatus(ctx, arg);
+      }
+      case 'refill':
+        return startPrompt(ctx, session, 'refill', '🔁 Kirim ID order yang ingin di-refill.');
+      case 'cancel':
+        return startPrompt(ctx, session, 'cancel', '❌ Kirim ID order yang ingin di-cancel.');
+      case 'refstatus':
+        return startPrompt(ctx, session, 'refstatus', '📦 Kirim ID refill yang ingin dicek statusnya.');
+      default:
+        return respondText(ctx, { text: 'Menu Jasa sosmed tidak dikenal.', keyboard: backKeyboard() });
+    }
+  } catch (error) {
+    return replyError(ctx, error);
+  }
 }
 
 export async function handleSmmText(ctx, session, user, text) {
@@ -571,9 +899,28 @@ export async function handleSmmText(ctx, session, user, text) {
 
   const wizard = session.smm;
   const data = wizard.data || (wizard.data = {});
-  const total = wizard.type === 'comments' ? 4 : 3;
   const say = (textOut) => respondText(ctx, { text: textOut });
   const input = String(text ?? '').trim();
+
+  if (PROMPT_REASKS[wizard.type]) {
+    const id = firstArg(input);
+    if (!id) return say(`❌ ID tidak boleh kosong. ${PROMPT_REASKS[wizard.type]}`);
+    if (!checkRate(`smm:${actorId(ctx)}`, { max: 8, windowMs: 10_000 })) {
+      clearWizard(session);
+      return rateLimited(ctx);
+    }
+    clearWizard(session);
+    try {
+      if (wizard.type === 'status') return await performStatus(ctx, id);
+      if (wizard.type === 'refill') return await performRefill(ctx, id);
+      if (wizard.type === 'cancel') return await performCancel(ctx, id);
+      return await performRefillStatus(ctx, id);
+    } catch (error) {
+      return replyError(ctx, error);
+    }
+  }
+
+  const total = wizard.type === 'comments' ? (data.service ? 3 : 4) : data.service ? 2 : 3;
 
   if (wizard.step === 'service') {
     if (!input) return say('Kirim ID layanan (service_id), contoh: 123.');
@@ -587,17 +934,17 @@ export async function handleSmmText(ctx, session, user, text) {
     data.data = input;
     if (wizard.type === 'comments') {
       wizard.step = 'username';
-      return say('Langkah 3/4: kirim username pemilik komentar. Kirim <code>-</code> jika tidak ada.');
+      return say(`Langkah ${total - 1}/${total}: kirim username pemilik komentar. Kirim <code>-</code> jika tidak ada.`);
     }
     wizard.step = 'quantity';
-    return say('Langkah 3/3: kirim jumlah order (angka positif).');
+    return say(`Langkah ${total}/${total}: kirim jumlah order (angka positif).`);
   }
 
   if (wizard.step === 'username') {
     if (!input) return say('Kirim username pemilik komentar. Kirim <code>-</code> jika tidak ada.');
     data.username = input === '-' ? '' : input;
     wizard.step = 'comments';
-    return say('Langkah 4/4: kirim komentar. Boleh lebih dari satu baris.');
+    return say(`Langkah ${total}/${total}: kirim komentar. Boleh lebih dari satu baris.`);
   }
 
   if (wizard.step === 'comments') {
