@@ -9,7 +9,7 @@ opsional, struk digital bergambar gaya Canva (fallback teks), serta fitur opsion
 Bot ini adalah hasil refactor dari bot lama (JSON store): command dan logika yang masih jalan
 dipertahankan dan dipindahkan ke struktur baru.
 
-Versi saat ini: **2.1.0** (`package.json`). Daftar fitur per versi ada di [CHANGELOG.md](CHANGELOG.md).
+Versi saat ini: **2.2.0** (`package.json`). Daftar fitur per versi ada di [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -498,6 +498,10 @@ secret key tidak pernah ditampilkan ke chat.
   otomatis (klaim atomik, tanpa order ganda) dan hasilnya dikirim ke chat user. Bila panel
   menolak atau gagal, dana dikembalikan ke saldo user (`refund_balance`) dan admin diberi tahu.
   Tombol ini juga tampil saat saldo kurang, sehingga user bisa membayar order tanpa isi saldo dulu.
+- **Isi saldo otomatis dari menu Jasa sosmed**: tombol `⚡ Isi Saldo Otomatis` tampil di menu
+  Jasa sosmed bila `PAYMENT_AUTO_ENABLED=true` dan `SEKALIPAY_API_KEY` terisi. User memilih channel
+  SekaliPay, mengetik nominal, lalu membayar tagihan QRIS/VA. Saldo masuk otomatis dan bisa dipakai
+  untuk order Jasa sosmed (termasuk order yang menunggu deposit).
 - **Deposit saldo untuk order Jasa sosmed** (tampil saat saldo kurang, `SMM_PANEL_PAYMENT_ENABLED=true`):
   tombol `💰 Deposit Saldo & Bayar` menyimpan order di tabel `smm_pending_deposits` (`pending`), lalu
   user memilih deposit `⚡ Deposit Otomatis (QRIS)` (tagihan isi saldo SekaliPay, `bal:auto`) atau

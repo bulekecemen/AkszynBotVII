@@ -205,14 +205,17 @@ export function smmMenuText() {
 }
 
 export function smmMenuKeyboard() {
-  return keyboard([
+  const rows = [
     [button('🛍️ Katalog Layanan', 'smm:cat')],
     [button('👤 Saldo Panel', 'smm:profile'), button('📋 Cek Status', 'smm:status')],
     [button('🛒 Order Custom Comments', 'smm:comments')],
     [button('🔁 Refill', 'smm:refill'), button('❌ Cancel', 'smm:cancel')],
     [button('📦 Status Refill', 'smm:refstatus')],
-    [button('🏠 Menu Utama', 'm:main')],
-  ]);
+  ];
+  // Isi saldo otomatis hanya tampil bila QRIS otomatis aktif.
+  if (isAutoTopupEnabled()) rows.splice(1, 0, [button('⚡ Isi Saldo Otomatis', 'smm:topup')]);
+  rows.push([button('🏠 Menu Utama', 'm:main')]);
+  return keyboard(rows);
 }
 
 async function loadServices(force = false) {
@@ -1155,6 +1158,85 @@ function depositMethodKeyboard({ auto }) {
   return keyboard(rows);
 }
 
+async function handleSmmTopup(ctx) {
+  if (!isAutoTopupEnabled()) {
+    return respondText(ctx, {
+      text: '⚠️ Isi saldo otomatis sedang nonaktif. Admin dapat mengaktifkannya lewat PAYMENT_AUTO_ENABLED dan kunci SekaliPay.',
+      keyboard: backKeyboard(),
+    });
+  }
+  let channels = [];
+  try {
+    channels = await listPaymentChannels({ force: true });
+  } catch {
+    return respondText(ctx, {
+      text: '❌ Daftar channel pembayaran SekaliPay belum bisa diambil. Coba lagi nanti.',
+      keyboard: backKeyboard(),
+    });
+  }
+  if (!channels.length) {
+    return respondText(ctx, {
+      text: 'Belum ada channel pembayaran yang tersedia di SekaliPay.',
+      keyboard: backKeyboard(),
+    });
+  }
+  const rows = channels.map((c) => {
+    const on = channelIsOn(c);
+    const flat = Number(c.fee_flat) || 0;
+    const pct = Number(c.fee_percentage) || 0;
+    const fee = flat || pct ? ` · biaya ${flat ? rupiah(flat) : ''}${flat && pct ? ' + ' : ''}${pct ? `${pct}%` : ''}` : ' · tanpa biaya';
+    return [button(`${on ? '✅' : '⏸'} ${c.name || c.service}${fee}`, `smm:tch:${c.service}`)];
+  });
+  rows.push([button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')]);
+  return respondText(ctx, {
+    text: [
+      '⚡ <b>Isi Saldo Otomatis Jasa sosmed</b>',
+      '<blockquote>Pilih channel pembayaran dari SekaliPay. Channel bertanda ⏸ sedang sementara tidak tersedia. Saldo masuk otomatis setelah pembayaran terverifikasi, lalu bisa dipakai untuk order Jasa sosmed.</blockquote>',
+      'Biaya yang tampil hanya perkiraan. Total bayar final mengikuti tagihan dari SekaliPay.',
+    ].join('\n'),
+    keyboard: keyboard(rows),
+  });
+}
+
+async function handleSmmTopupChannel(ctx, session, service) {
+  if (!service) return handleSmmTopup(ctx);
+  let channels = [];
+  try {
+    channels = await listPaymentChannels();
+  } catch {
+    return respondText(ctx, {
+      text: '❌ Daftar channel pembayaran SekaliPay belum bisa diambil. Coba lagi nanti.',
+      keyboard: backKeyboard(),
+    });
+  }
+  const channel = channels.find((c) => String(c.service) === String(service));
+  if (!channel) {
+    return respondText(ctx, {
+      text: '❌ Channel pembayaran tidak ditemukan. Pilih channel lain.',
+      keyboard: keyboard([[button('◀️ Isi Saldo Otomatis', 'smm:topup'), button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
+  if (!channelIsOn(channel)) {
+    return respondText(ctx, {
+      text: `⏸ ${escapeHtml(channel.name || channel.service)} sedang sementara tidak tersedia. Pilih channel lain.`,
+      keyboard: keyboard([[button('📱 Pilih Channel Lagi', 'smm:topup'), button('🏠 Menu Utama', 'm:main')]]),
+    });
+  }
+  session.topupChannel = String(service);
+  session.awaiting = 'topup_auto_amount';
+  const min = Number(channel.minimum) || 0;
+  const max = Number(channel.maximum) || 0;
+  const lines = [
+    `⚡ <b>Isi Saldo Otomatis Jasa sosmed · ${escapeHtml(channel.name || channel.service)}</b>`,
+    `<blockquote>Channel: ${escapeHtml(channel.name || channel.service)} (${escapeHtml(channel.type || '-')})\nMinimal: ${rupiah(min)}\nMaksimal: ${rupiah(max)}</blockquote>`,
+    'Ketik nominal yang ingin diisi (angka bulat rupiah). Saldo masuk otomatis setelah pembayaran terverifikasi, lalu bisa dipakai untuk order Jasa sosmed.',
+  ];
+  return respondText(ctx, {
+    text: lines.join('\n'),
+    keyboard: keyboard([[button('❌ Batal', 'smm:menu')]]),
+  });
+}
+
 async function handleSmmDeposit(ctx, session) {
   const wizard = session?.smm;
   const d = wizard?.data;
@@ -1654,6 +1736,12 @@ export async function handleSmmCallback(ctx, session, parts = []) {
         return await handleSmmQris(ctx, session);
       case 'qchk':
         return await handleSmmQcheck(ctx, arg);
+      case 'topup': {
+        if (!checkRate(`smm:${userId}`, { max: 8, windowMs: 10_000 })) return rateLimited(ctx);
+        return await handleSmmTopup(ctx);
+      }
+      case 'tch':
+        return await handleSmmTopupChannel(ctx, session, arg);
       case 'dep':
         return await handleSmmDeposit(ctx, session);
       case 'depa':

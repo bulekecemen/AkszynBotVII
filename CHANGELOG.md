@@ -2,6 +2,15 @@
 
 Format: versi mengikuti `package.json` (`major.minor.patch`).
 
+## 2.2.0 — 26 Desember 2026
+
+### Jasa sosmed
+
+- Tombol `⚡ Isi Saldo Otomatis` di menu Jasa sosmed (`smm:topup`). Tampil bila
+  `PAYMENT_AUTO_ENABLED=true` dan `SEKALIPAY_API_KEY` terisi. User memilih channel SekaliPay,
+  mengetik nominal, lalu membayar tagihan QRIS/VA. Saldo masuk otomatis dan dipakai untuk
+  order Jasa sosmed. Tagihan memakai alur isi saldo otomatis yang sama (`topups`).
+
 ## 2.1.0 — 26 Desember 2026
 
 Rilis fitur Jasa sosmed (Panel SMM), asisten AI, bahasa daerah, dan perbaikan bot.
