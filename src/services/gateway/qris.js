@@ -10,7 +10,8 @@ import { pushOrderStatus } from '../orderStatus.js';
 import { notifyAdmin } from '../notify.js';
 import { escapeHtml, rupiah } from '../../ui/format.js';
 import { qrStringCandidate } from '../qris.js';
-import { getSmmAutoPaymentByRef, paySmmFromInvoiceRef } from '../smmAutoPay.js';
+import { getSmmAutoPaymentByRef } from '../../db/smmAutoPayments.js';
+import { paySmmFromInvoiceRef } from '../smmAutoPay.js';
 
 function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
