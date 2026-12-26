@@ -37,15 +37,16 @@ export function mainMenuKeyboard({ counts, admin = false, lang = 'id', maintenan
   rows.push([button(t(lang, 'topup'), 'bal:menu'), button(t(lang, 'orders'), 'hist:list')]);
   const extras = [button(t(lang, 'search'), 'cari:semua'), button(t(lang, 'guide'), 'panduan')];
   rows.push(extras);
+  // Jasa sosmed hanya tampil bila fitur aktif dan user berhak memakainya.
+  // Ditempatkan di tengah menu (bukan di bawah) agar mudah dijangkau.
+  if (config.smmPanelEnabled && (!config.smmPanelAdminOnly || admin)) {
+    rows.push([button('📈 Jasa sosmed', 'smm:menu')]);
+  }
   if (isAiEnabled()) rows.push([button(t(lang, 'ai'), 'ai:open')]);
   if (config.leaderboardEnabled) rows.push([button(t(lang, 'leaderboard'), 'lb:top')]);
   if (config.referralEnabled) rows.push([button(t(lang, 'referral'), 'ref:menu')]);
   if (config.langToggleEnabled) {
     rows.push([button('🌏 Bahasa / Language', 'lang:menu')]);
-  }
-  // Jasa sosmed hanya tampil bila fitur aktif dan user berhak memakainya.
-  if (config.smmPanelEnabled && (!config.smmPanelAdminOnly || admin)) {
-    rows.push([button('📈 Jasa sosmed', 'smm:menu')]);
   }
   if (admin) rows.push([button(t(lang, 'admin'), 'adm:home')]);
   if (maintenance) rows.push([button(t(lang, 'mainMenu'), 'm:main')]);
