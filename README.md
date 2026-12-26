@@ -483,10 +483,18 @@ secret key tidak pernah ditampilkan ke chat.
 - ID massal dipisahkan koma, spasi dan ID kosong dibuang, maksimal 100 ID unik; lebih dari itu
   ditolak sebelum memanggil API. Quantity harus angka positif. Komentar custom boleh berisi baris baru.
 - Setiap order panel yang berhasil disimpan ke tabel `smm_panel_orders` (`panel_order_id`, layanan,
-  target, jumlah, komentar, charge, status panel terakhir) untuk pelacakan.
-- `SMM_PANEL_ADMIN_ONLY=true` (default): perintah panel hanya untuk admin/owner/operator agar saldo
-  panel tidak terpakai bebas. Bila `false`, semua user bisa memakai perintah panel; integrasi ini
-  belum memotong saldo user, jadi tambahkan sistem pembayaran sebelum membukanya untuk umum.
+  target, jumlah, komentar, charge, status panel terakhir, `service_name`, `total_paid`,
+  `payment_status`) untuk pelacakan.
+- **Pembayaran saldo user** (`SMM_PANEL_PAYMENT_ENABLED=true` default): sebelum order dikirim, bot
+  menampilkan ringkasan dan tombol `✅ Bayar & Order`. Saldo dipotong atomik saat tombol ditekan.
+  Bila saldo kurang, order tidak dikirim. Bila panel menolak atau gagal, saldo otomatis dikembalikan
+  (`refund_balance`). Untuk mode uji admin tanpa potong saldo, set `SMM_PANEL_PAYMENT_ENABLED=false`.
+- Harga jual = `harga panel × jumlah ÷ SMM_PANEL_PRICE_UNIT × SMM_PANEL_CURRENCY_RATE ×
+  (1 + SMM_PANEL_MARKUP_PERCENT/100)`, dibulatkan ke atas ke Rupiah. Default harga panel dianggap
+  per 1000 jumlah, kurs 1 (sudah Rupiah), markup 0%. Jumlah divalidasi terhadap `min`/`max` layanan;
+  untuk custom comments jumlah = banyak baris komentar.
+- `SMM_PANEL_ADMIN_ONLY=true` (default): perintah panel hanya untuk admin/owner/operator. Bila
+  `false`, semua user bisa memakai perintah panel dan membayar dengan saldo masing-masing.
 - Nama action/field lama bisa diatur lewat `SMM_PANEL_ACTION_*` dan `SMM_PANEL_FIELD_*` (lihat
   `.env.example`), misalnya `SMM_PANEL_ACTION_REFILL=refillorder`,
   `SMM_PANEL_ACTION_REFILL_MASS=refillorders`, `SMM_PANEL_ACTION_CANCEL=cancelorder`,

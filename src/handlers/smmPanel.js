@@ -2,9 +2,11 @@ import { config, isAdmin } from '../config.js';
 import { SmmPanelError, createSmmPanelClient, normalizeIds } from '../services/smmPanelClient.js';
 import { checkRate } from '../middlewares/rateLimit.js';
 import { recordSmmPanelOrder, updateSmmPanelOrderStatus } from '../db/smmPanelOrders.js';
+import { creditBalance, debitBalance, getBalance } from '../db/balance.js';
+import { getUserByTelegramId } from '../db/users.js';
 import { answerCb, respondText } from '../ui/respond.js';
 import { button, keyboard } from '../keyboards/mainMenu.js';
-import { chunk, escapeHtml, truncate, truncateButton } from '../ui/format.js';
+import { chunk, escapeHtml, rupiah, truncate, truncateButton } from '../ui/format.js';
 
 const ADMIN_ONLY_TEXT = '⛔ Perintah ini khusus admin toko.';
 const DISABLED_TEXT =
@@ -306,6 +308,64 @@ function serviceKind(service) {
   return 'default';
 }
 
+function paymentEnabled() {
+  return Boolean(config.smmPanelPaymentEnabled);
+}
+
+function priceSettings() {
+  const unit = Math.max(1, Number(config.smmPanelPriceUnit) || 1000);
+  const rate = Math.max(0, Number(config.smmPanelCurrencyRate) || 0);
+  const markup = Math.max(0, Number(config.smmPanelMarkupPercent) || 0);
+  return { unit, rate, markup };
+}
+
+/** Harga jual panel dalam Rupiah untuk satu satuan harga (per PRICE_UNIT jumlah). */
+function sellPriceForUnit(service) {
+  const price = Number(service?.price);
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  const { rate, markup } = priceSettings();
+  const raw = price * rate * (1 + markup / 100);
+  return Number.isFinite(raw) && raw > 0 ? Math.max(1, Math.ceil(raw - 1e-9)) : 0;
+}
+
+/** Total harga jual (Rupiah, dibulatkan ke atas) untuk jumlah order. 0 bila harga tidak valid. */
+export function calcSmmOrderPrice(service, quantity) {
+  const price = Number(service?.price);
+  const qty = Number(quantity);
+  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(qty) || qty <= 0) return 0;
+  const { unit, rate, markup } = priceSettings();
+  const raw = ((price * qty) / unit) * rate * (1 + markup / 100);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.max(1, Math.ceil(raw - 1e-9));
+}
+
+function quantityError(service, quantity) {
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty) || qty <= 0) return 'Quantity harus berupa angka positif.';
+  const min = Number(service?.min);
+  const max = Number(service?.max);
+  if (Number.isFinite(min) && qty < min) return `Jumlah minimal untuk layanan ini ${min}.`;
+  if (Number.isFinite(max) && max > 0 && qty > max) return `Jumlah maksimal untuk layanan ini ${max}.`;
+  return '';
+}
+
+function countComments(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean).length;
+}
+
+function serviceSnapshot(service) {
+  return {
+    service: String(service.id),
+    serviceName: String(service.name),
+    price: service.price,
+    min: service.min,
+    max: service.max,
+  };
+}
+
 function serviceDetailText(service) {
   const lines = [
     `🛍️ <b>${textValue(service.name)}</b>`,
@@ -315,6 +375,10 @@ function serviceDetailText(service) {
   if (service.category) lines.push(`Kategori: ${textValue(service.category)}`);
   if (service.price !== undefined && service.price !== null && String(service.price).trim() !== '') {
     lines.push(`Harga: ${textValue(service.price)}`);
+    if (paymentEnabled()) {
+      const per = sellPriceForUnit(service);
+      if (per > 0) lines.push(`Harga jual: ${rupiah(per)} per ${priceSettings().unit}`);
+    }
   }
   if (service.min !== undefined || service.max !== undefined) {
     lines.push(`Min / Maks: ${textValue(service.min)} / ${textValue(service.max)}`);
@@ -485,7 +549,7 @@ async function startOrderFromCatalog(ctx, session, serviceId) {
   session.smm = {
     type,
     step: 'target',
-    data: { service: String(service.id), serviceName: String(service.name) },
+    data: serviceSnapshot(service),
   };
   return respondText(ctx, {
     text: [
@@ -729,31 +793,170 @@ function extractOrderId(result) {
   return String(result).trim();
 }
 
-async function submitOrder(ctx, session, userId, payload) {
-  if (!checkRate(`smm-order:${userId}`, { max: 3, windowMs: 60_000 })) {
+async function prepareOrder(ctx, session, userId, payload) {
+  const { service } = await findService(payload.service);
+  if (!service) {
     clearWizard(session);
+    return respondText(ctx, {
+      text: '❌ Layanan tidak ditemukan. Katalog mungkin sudah berubah. Buka ulang katalog.',
+      keyboard: NOT_FOUND_KEYBOARD,
+    });
+  }
+  const isComments = payload.komen !== undefined;
+  const quantity = isComments ? countComments(payload.komen) : Number(payload.quantity);
+  if (isComments && quantity <= 0) {
+    clearWizard(session);
+    return respondText(ctx, { text: '❌ Komentar tidak boleh kosong. Mulai order lagi.' });
+  }
+  const qtyError = quantityError(service, quantity);
+  if (qtyError) {
+    return respondText(ctx, { text: `❌ ${escapeHtml(qtyError)}` });
+  }
+
+  const pay = paymentEnabled();
+  const total = pay ? calcSmmOrderPrice(service, quantity) : 0;
+  if (pay && total <= 0) {
+    return respondText(ctx, { text: '❌ Harga layanan tidak tersedia. Order belum diproses.' });
+  }
+  const user = getUserByTelegramId(userId);
+  if (pay && !user) {
+    return respondText(ctx, { text: '❌ Data akun belum siap. Kirim /start lalu coba lagi.' });
+  }
+  const balance = pay ? getBalance(user.id) : 0;
+  if (pay && balance < total) {
+    clearWizard(session);
+    return respondText(ctx, {
+      text: [
+        '❌ <b>Saldo tidak cukup</b>',
+        `<blockquote>Total bayar: ${rupiah(total)}`,
+        `Saldo Anda: ${rupiah(balance)}`,
+        `Kurang: ${rupiah(total - balance)}</blockquote>`,
+        'Isi saldo dulu lalu ulangi order.',
+      ].join('\n'),
+      keyboard: keyboard([
+        [button('💰 Isi Saldo', 'bal:menu'), button('🛍️ Katalog', 'smm:cat')],
+        [button('🏠 Menu Utama', 'm:main')],
+      ]),
+    });
+  }
+
+  const order = { service: String(service.id), data: payload.data, quantity };
+  if (isComments) {
+    order.username = payload.username || '';
+    order.komen = payload.komen;
+  }
+  session.awaiting = 'smm';
+  session.smm = {
+    type: isComments ? 'comments' : 'default',
+    step: 'confirm',
+    userId: String(userId),
+    data: {
+      order,
+      userId: user?.id ?? null,
+      serviceName: String(service.name),
+      quantity,
+      total,
+    },
+  };
+
+  const lines = [
+    '🧾 <b>Konfirmasi Order Jasa sosmed</b>',
+    '<blockquote>',
+    `Layanan: ${textValue(service.name)} (ID ${textValue(service.id)})`,
+    `Target: ${textValue(payload.data)}`,
+    `Jumlah: ${quantity}`,
+  ];
+  if (order.username) lines.push(`Username: ${textValue(order.username)}`);
+  if (isComments) lines.push(`Komentar: ${textValue(order.komen)}`);
+  if (pay) {
+    lines.push(`Total bayar: <b>${rupiah(total)}</b>`);
+    lines.push(`Saldo Anda: ${rupiah(balance)}`);
+    lines.push(`Sisa saldo: ${rupiah(balance - total)}`);
+  } else {
+    lines.push('Pembayaran saldo nonaktif. Order tidak memotong saldo.');
+  }
+  lines.push('</blockquote>');
+  lines.push(pay ? 'Tekan ✅ Bayar &amp; Order untuk memproses.' : 'Tekan ✅ Kirim Order untuk memproses.');
+  return respondText(ctx, {
+    text: lines.join('\n'),
+    keyboard: keyboard([
+      [button(pay ? '✅ Bayar & Order' : '✅ Kirim Order', 'smm:pay')],
+      [button('❌ Batal', 'smm:pc')],
+    ]),
+  });
+}
+
+function insufficientBalanceKeyboard() {
+  return keyboard([
+    [button('💰 Isi Saldo', 'bal:menu'), button('🛍️ Katalog', 'smm:cat')],
+    [button('🏠 Menu Utama', 'm:main')],
+  ]);
+}
+
+async function handleSmmPay(ctx, session) {
+  const wizard = session?.smm;
+  const d = wizard?.data;
+  if (!wizard || wizard.step !== 'confirm' || !d?.order) {
+    return respondText(ctx, {
+      text: '⌛ Sesi order sudah berakhir. Mulai order lagi dari katalog.',
+      keyboard: NOT_FOUND_KEYBOARD,
+    });
+  }
+  const userId = actorId(ctx);
+  if (String(wizard.userId) !== String(userId)) {
+    return respondText(ctx, { text: '❌ Sesi order ini bukan milik Anda.' });
+  }
+  if (d.paying) return;
+  if (!checkRate(`smm-order:${userId}`, { max: 3, windowMs: 60_000 })) {
     return respondText(ctx, {
       text: '⏳ Terlalu banyak percobaan order. Tunggu 1 menit lalu coba lagi lewat /smmorder.',
     });
   }
 
+  d.paying = true;
+  const pay = paymentEnabled() && d.total > 0;
+  const token = `SMM-${Date.now().toString(36).toUpperCase()}`;
+  let debited = false;
+  if (pay) {
+    try {
+      debitBalance(d.userId, d.total, 'deduct', {
+        orderId: token,
+        note: `Pembayaran order Jasa sosmed ${String(d.serviceName).slice(0, 80)}`,
+      });
+      debited = true;
+    } catch (error) {
+      d.paying = false;
+      clearWizard(session);
+      if (error.message === 'SALDO_TIDAK_CUKUP') {
+        return respondText(ctx, {
+          text: '❌ Saldo tidak cukup. Isi saldo lalu ulangi order.',
+          keyboard: insufficientBalanceKeyboard(),
+        });
+      }
+      console.error('[smm-panel] gagal potong saldo:', error?.code || error?.message || 'db');
+      return respondText(ctx, { text: '❌ Gagal memproses pembayaran. Coba lagi nanti.' });
+    }
+  }
+
   try {
-    const result = await buildClient().order(payload);
+    const result = await buildClient().order(d.order);
     clearWizard(session);
     const orderId = extractOrderId(result);
-    const type = payload.komen !== undefined ? 'comments' : 'default';
     if (orderId) {
       try {
         recordSmmPanelOrder({
           telegramId: userId,
           panelOrderId: orderId,
-          type,
-          serviceId: payload.service,
-          target: payload.data,
-          username: payload.username || null,
-          quantity: payload.quantity ?? null,
-          comment: payload.komen ?? null,
+          type: d.order.komen !== undefined ? 'comments' : 'default',
+          serviceId: d.order.service,
+          serviceName: d.serviceName,
+          target: d.order.data,
+          username: d.order.username || null,
+          quantity: d.order.quantity,
+          comment: d.order.komen ?? null,
           charge: result && typeof result === 'object' && !Array.isArray(result) ? result.charge : null,
+          totalPaid: debited ? d.total : 0,
+          paymentStatus: debited ? 'paid' : 'free',
         });
       } catch (err) {
         console.warn('[smm-panel] gagal menyimpan order lokal:', err?.code || err?.name || 'db');
@@ -764,11 +967,16 @@ async function submitOrder(ctx, session, userId, payload) {
       '✅ <b>Order Jasa sosmed berhasil dibuat</b>',
       '<blockquote>',
       orderId ? `ID Order: <code>${escapeHtml(truncate(orderId, 60))}</code>` : 'ID Order: tidak dikembalikan panel',
-      `Service ID: ${escapeHtml(truncate(String(payload.service), 40))}`,
-      `Target: ${escapeHtml(truncate(String(payload.data), 200))}`,
+      `Service ID: ${escapeHtml(truncate(String(d.order.service), 40))}`,
+      `Target: ${escapeHtml(truncate(String(d.order.data), 200))}`,
+      `Jumlah: ${escapeHtml(String(d.order.quantity))}`,
     ];
-    if (payload.quantity !== undefined) lines.push(`Jumlah: ${escapeHtml(String(payload.quantity))}`);
-    if (payload.username) lines.push(`Username: ${escapeHtml(truncate(String(payload.username), 60))}`);
+    if (d.order.username) lines.push(`Username: ${escapeHtml(truncate(String(d.order.username), 60))}`);
+    if (debited) {
+      const current = getUserByTelegramId(userId);
+      lines.push(`Total dibayar: ${rupiah(d.total)}`);
+      lines.push(current ? `Sisa saldo: ${rupiah(getBalance(current.id))}` : `Kode transaksi: ${token}`);
+    }
     lines.push('</blockquote>');
     if (orderId) {
       lines.push(`Cek progres dengan /status ${escapeHtml(truncate(orderId, 60))} atau tombol di bawah.`);
@@ -788,7 +996,27 @@ async function submitOrder(ctx, session, userId, payload) {
     return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
   } catch (error) {
     clearWizard(session);
-    return replyError(ctx, error);
+    let refundNote = '';
+    if (debited) {
+      try {
+        creditBalance(d.userId, d.total, 'refund_balance', {
+          orderId: token,
+          note: `Refund order Jasa sosmed ${String(d.serviceName).slice(0, 70)}`,
+        });
+        refundNote = `\nSaldo ${rupiah(d.total)} sudah dikembalikan.`;
+      } catch (err) {
+        console.error('[smm-panel] gagal refund saldo:', err?.code || err?.message || 'db');
+        refundNote = '\nRefund saldo gagal diproses. Hubungi admin.';
+      }
+    }
+    if (error instanceof SmmPanelError) {
+      console.warn(`[smm-panel] gagal (${error.code || 'error'})`);
+      return respondText(ctx, {
+        text: `❌ ${escapeHtml(truncate(String(error.message || 'Permintaan gagal.'), 300))}${refundNote}`,
+      });
+    }
+    console.error('[smm-panel] error:', error?.code || error?.name || 'unknown');
+    return respondText(ctx, { text: `❌ ${GENERIC_ERROR_TEXT}${refundNote}` });
   }
 }
 
@@ -868,7 +1096,7 @@ async function handleOrderCommand(ctx, session, userId, body, type) {
     const komen = match ? String(match[4] ?? '').trim() : '';
     if (!match || !komen) return startWizard(ctx, session, 'comments');
     const username = match[3] === '-' ? '' : match[3];
-    return submitOrder(ctx, session, userId, {
+    return prepareOrder(ctx, session, userId, {
       service: match[1],
       data: match[2],
       username,
@@ -882,7 +1110,7 @@ async function handleOrderCommand(ctx, session, userId, body, type) {
   if (!Number.isFinite(quantity) || quantity <= 0) {
     return respondText(ctx, { text: '❌ Quantity harus berupa angka positif.' });
   }
-  return submitOrder(ctx, session, userId, {
+  return prepareOrder(ctx, session, userId, {
     service: tokens[0],
     data: tokens[1],
     quantity,
@@ -1040,6 +1268,11 @@ export async function handleSmmCallback(ctx, session, parts = []) {
         return await showServiceDetail(ctx, arg);
       case 'order':
         return await startOrderFromCatalog(ctx, session, arg);
+      case 'pay':
+        return await handleSmmPay(ctx, session);
+      case 'pc':
+        clearWizard(session);
+        return respondText(ctx, { text: '❌ Order dibatalkan.', keyboard: backKeyboard() });
       case 'comments':
         return await startWizard(ctx, session, 'comments');
       case 'profile': {
@@ -1101,11 +1334,23 @@ export async function handleSmmText(ctx, session, user, text) {
 
   const total = wizard.type === 'comments' ? (data.service ? 3 : 4) : data.service ? 2 : 3;
 
+  if (wizard.step === 'confirm') {
+    return respondText(ctx, {
+      text: '🧾 Tekan tombol ✅ Bayar & Order atau ❌ Batal di pesan konfirmasi.',
+      keyboard: keyboard([
+        [button(paymentEnabled() ? '✅ Bayar & Order' : '✅ Kirim Order', 'smm:pay')],
+        [button('❌ Batal', 'smm:pc')],
+      ]),
+    });
+  }
+
   if (wizard.step === 'service') {
     if (!input) return say('Kirim ID layanan (service_id), contoh: 123.');
-    data.service = input;
+    const { service } = await findService(input);
+    if (!service) return say('❌ Layanan tidak ditemukan. Kirim ID layanan lain.');
+    Object.assign(data, serviceSnapshot(service));
     wizard.step = 'target';
-    return say(`Langkah 2/${total}: kirim URL atau username target.`);
+    return say(`Langkah 2/${wizard.type === 'comments' ? 3 : 2}: kirim URL atau username target.`);
   }
 
   if (wizard.step === 'target') {
@@ -1129,7 +1374,7 @@ export async function handleSmmText(ctx, session, user, text) {
   if (wizard.step === 'comments') {
     if (!input) return say('Komentar tidak boleh kosong. Kirim komentar untuk order ini.');
     data.komen = input;
-    return submitOrder(ctx, session, actorId(ctx), data);
+    return prepareOrder(ctx, session, actorId(ctx), data);
   }
 
   if (wizard.step === 'quantity') {
@@ -1138,7 +1383,7 @@ export async function handleSmmText(ctx, session, user, text) {
       return say('❌ Quantity harus berupa angka positif. Kirim jumlah order.');
     }
     data.quantity = quantity;
-    return submitOrder(ctx, session, actorId(ctx), data);
+    return prepareOrder(ctx, session, actorId(ctx), data);
   }
 
   clearWizard(session);

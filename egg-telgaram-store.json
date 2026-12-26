@@ -859,6 +859,46 @@
       "field_type": "text"
     },
     {
+      "name": "Pembayaran Saldo Jasa Sosmed",
+      "description": "true = order Jasa sosmed memotong saldo user. false = mode uji admin tanpa potong saldo.",
+      "env_variable": "SMM_PANEL_PAYMENT_ENABLED",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Markup Harga Jasa Sosmed (%)",
+      "description": "Persen keuntungan di atas harga panel.",
+      "env_variable": "SMM_PANEL_MARKUP_PERCENT",
+      "default_value": "0",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|numeric|min:0",
+      "field_type": "text"
+    },
+    {
+      "name": "Kurs Harga Panel ke Rupiah",
+      "description": "1 = harga panel sudah Rupiah. Isi kurs bila harga panel memakai mata uang lain.",
+      "env_variable": "SMM_PANEL_CURRENCY_RATE",
+      "default_value": "1",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|numeric|min:0",
+      "field_type": "text"
+    },
+    {
+      "name": "Satuan Harga Panel",
+      "description": "Harga panel dianggap per jumlah ini (default 1000).",
+      "env_variable": "SMM_PANEL_PRICE_UNIT",
+      "default_value": "1000",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|min:1",
+      "field_type": "text"
+    },
+    {
       "name": "Action Refill Panel SMM",
       "description": "Nama action refill satu order; ganti jika panel memakai nama lama (mis. refillorder).",
       "env_variable": "SMM_PANEL_ACTION_REFILL",

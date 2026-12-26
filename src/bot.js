@@ -190,7 +190,9 @@ export function createBot() {
       if (ns !== 'noop') {
         session.admin = null;
         session.awaiting = null;
-        session.smm = null;
+        // Tombol pembayaran Jasa sosmed butuh wizard aktif di session.
+        const keepSmm = ns === 'smm' && ['pay', 'pc'].includes(data.split(':')[1]);
+        if (!keepSmm) session.smm = null;
       }
       if (needsVerification(user)) {
         await answerCb(ctx, 'Verifikasi dulu.', true);

@@ -6,33 +6,40 @@ export function recordSmmPanelOrder({
   panelOrderId,
   type = 'default',
   serviceId,
+  serviceName,
   target,
   username,
   quantity,
   comment,
   charge,
+  totalPaid = 0,
+  paymentStatus = 'free',
 }) {
   const db = getDb();
   const now = nowIso();
   const numericCharge = charge === undefined || charge === null || charge === '' ? NaN : Number(charge);
+  const numericPaid = Math.max(0, Math.trunc(Number(totalPaid) || 0));
   const info = db
     .prepare(
       `INSERT INTO smm_panel_orders (
-        telegram_id, panel_order_id, type, service_id, target, username, quantity, comment,
-        panel_charge, panel_status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        telegram_id, panel_order_id, type, service_id, service_name, target, username, quantity, comment,
+        panel_charge, panel_status, total_paid, payment_status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       Number(telegramId) || null,
       panelOrderId ? String(panelOrderId) : null,
       type === 'comments' ? 'comments' : 'default',
       String(serviceId ?? ''),
+      serviceName ? String(serviceName) : null,
       String(target ?? ''),
       username ? String(username) : null,
       quantity === undefined || quantity === null ? null : Number(quantity),
       comment === undefined || comment === null ? null : String(comment),
       Number.isFinite(numericCharge) ? numericCharge : null,
       'submitted',
+      numericPaid,
+      paymentStatus === 'paid' ? 'paid' : 'free',
       now,
       now,
     );
