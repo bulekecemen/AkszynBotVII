@@ -43,9 +43,9 @@ export function mainMenuKeyboard({ counts, admin = false, lang = 'id', maintenan
   if (config.langToggleEnabled) {
     rows.push([button('🌏 Bahasa / Language', 'lang:menu')]);
   }
-  // Panel SMM hanya tampil bila fitur aktif dan user berhak memakainya.
+  // Jasa sosmed hanya tampil bila fitur aktif dan user berhak memakainya.
   if (config.smmPanelEnabled && (!config.smmPanelAdminOnly || admin)) {
-    rows.push([button('📈 Panel SMM', 'smm:menu')]);
+    rows.push([button('📈 Jasa sosmed', 'smm:menu')]);
   }
   if (admin) rows.push([button(t(lang, 'admin'), 'adm:home')]);
   if (maintenance) rows.push([button(t(lang, 'mainMenu'), 'm:main')]);

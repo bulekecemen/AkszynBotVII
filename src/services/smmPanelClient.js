@@ -112,12 +112,12 @@ export function createSmmPanelClient(options = {}) {
       rawText = await response.text();
     } catch (error) {
       if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
-        throw new SmmPanelError('Permintaan ke panel SMM melewati batas waktu.', {
+        throw new SmmPanelError('Permintaan ke Jasa sosmed melewati batas waktu.', {
           code: 'TIMEOUT',
           cause: error,
         });
       }
-      throw new SmmPanelError('Gagal terhubung ke panel SMM. Coba lagi nanti.', {
+      throw new SmmPanelError('Gagal terhubung ke Jasa sosmed. Coba lagi nanti.', {
         code: 'NETWORK_ERROR',
         cause: error,
       });
@@ -129,7 +129,7 @@ export function createSmmPanelClient(options = {}) {
     try {
       json = JSON.parse(rawText);
     } catch {
-      throw new SmmPanelError(`Respons panel SMM bukan JSON (HTTP ${response?.status ?? '-'}).`, {
+      throw new SmmPanelError(`Respons Jasa sosmed bukan JSON (HTTP ${response?.status ?? '-'}).`, {
         status: response?.status,
         raw: rawText,
         code: 'INVALID_JSON',
@@ -137,7 +137,7 @@ export function createSmmPanelClient(options = {}) {
     }
 
     if (!json || typeof json !== 'object' || Array.isArray(json)) {
-      throw new SmmPanelError('Respons panel SMM tidak valid.', {
+      throw new SmmPanelError('Respons Jasa sosmed tidak valid.', {
         status: response?.status,
         raw: rawText,
         code: 'INVALID_RESPONSE',
@@ -146,8 +146,8 @@ export function createSmmPanelClient(options = {}) {
 
     if (json.status === false) {
       const message = redactSecrets(
-        String(json.data?.msg || json.msg || 'Panel SMM menolak permintaan.').trim() ||
-          'Panel SMM menolak permintaan.',
+        String(json.data?.msg || json.msg || 'Jasa sosmed menolak permintaan.').trim() ||
+          'Jasa sosmed menolak permintaan.',
         [apiKey, secretKey],
       );
       throw new SmmPanelError(message, {
@@ -159,7 +159,7 @@ export function createSmmPanelClient(options = {}) {
     }
 
     if (response && response.ok === false && json.status !== true) {
-      throw new SmmPanelError(`Panel SMM mengembalikan HTTP ${response.status}.`, {
+      throw new SmmPanelError(`Jasa sosmed mengembalikan HTTP ${response.status}.`, {
         status: response.status,
         data: json.data,
         raw: json,

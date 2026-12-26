@@ -73,19 +73,19 @@ const COMMANDS = [
 ];
 
 const SMM_COMMANDS = [
-  { command: 'panel', description: 'Menu Panel SMM' },
-  { command: 'panelsaldo', description: 'Profil & saldo panel SMM' },
-  { command: 'layanan', description: 'Daftar layanan panel SMM' },
-  { command: 'smmorder', description: 'Order panel SMM' },
-  { command: 'orderkomentar', description: 'Order custom comments panel SMM' },
-  { command: 'status', description: 'Status order panel SMM' },
-  { command: 'refill', description: 'Refill order panel SMM' },
-  { command: 'refillmassal', description: 'Refill massal panel SMM' },
-  { command: 'smmcancel', description: 'Cancel order panel SMM' },
-  { command: 'cancelmassal', description: 'Cancel massal panel SMM' },
-  { command: 'refillstatus', description: 'Status refill panel SMM' },
-  { command: 'refillstatusmassal', description: 'Status refill massal panel SMM' },
-  { command: 'batal', description: 'Batalkan wizard panel SMM' },
+  { command: 'panel', description: 'Menu Jasa sosmed' },
+  { command: 'panelsaldo', description: 'Profil & saldo Jasa sosmed' },
+  { command: 'layanan', description: 'Daftar layanan Jasa sosmed' },
+  { command: 'smmorder', description: 'Order Jasa sosmed' },
+  { command: 'orderkomentar', description: 'Order custom comments Jasa sosmed' },
+  { command: 'status', description: 'Status order Jasa sosmed' },
+  { command: 'refill', description: 'Refill order Jasa sosmed' },
+  { command: 'refillmassal', description: 'Refill massal Jasa sosmed' },
+  { command: 'smmcancel', description: 'Cancel order Jasa sosmed' },
+  { command: 'cancelmassal', description: 'Cancel massal Jasa sosmed' },
+  { command: 'refillstatus', description: 'Status refill Jasa sosmed' },
+  { command: 'refillstatusmassal', description: 'Status refill massal Jasa sosmed' },
+  { command: 'batal', description: 'Batalkan wizard Jasa sosmed' },
 ];
 
 async function guard(ctx, fn) {

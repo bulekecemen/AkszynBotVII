@@ -8,10 +8,10 @@ import { escapeHtml, truncate } from '../ui/format.js';
 
 const ADMIN_ONLY_TEXT = '⛔ Perintah ini khusus admin toko.';
 const DISABLED_TEXT =
-  '📈 Panel SMM sedang nonaktif. Admin dapat mengaktifkannya di Panel Admin → Pengaturan .env → Panel SMM.';
+  '📈 Jasa sosmed sedang nonaktif. Admin dapat mengaktifkannya di Panel Admin → Pengaturan .env → Jasa Sosmed.';
 const MISSING_CREDENTIALS_TEXT =
-  '⚠️ Kredensial panel SMM belum lengkap. Isi SMM_PANEL_API_KEY dan SMM_PANEL_SECRET_KEY di Panel Admin → Pengaturan .env → Panel SMM.';
-const GENERIC_ERROR_TEXT = 'Terjadi kesalahan saat memproses permintaan panel SMM.';
+  '⚠️ Kredensial Jasa sosmed belum lengkap. Isi SMM_PANEL_API_KEY dan SMM_PANEL_SECRET_KEY di Panel Admin → Pengaturan .env → Jasa Sosmed.';
+const GENERIC_ERROR_TEXT = 'Terjadi kesalahan saat memproses permintaan Jasa sosmed.';
 
 const FIELD_LABELS = {
   status: 'Status',
@@ -93,8 +93,8 @@ function buildClient() {
 
 export function smmMenuText() {
   return [
-    '🤖 <b>Menu Panel SMM</b>',
-    '<blockquote>Perintah panel SMM Pusat Panel. Kunci API dan secret tidak pernah ditampilkan.</blockquote>',
+    '🤖 <b>Menu Jasa sosmed</b>',
+    '<blockquote>Perintah Jasa sosmed (Pusat Panel). Kunci API dan secret tidak pernah ditampilkan.</blockquote>',
     '<b>Cek</b>',
     '• /panelsaldo — profil dan saldo panel',
     '• /layanan [kategori] — daftar layanan panel',
@@ -121,12 +121,12 @@ export function smmMenuText() {
 export function formatProfile(profile) {
   const data = Array.isArray(profile) ? profile[0] : profile;
   if (!data || typeof data !== 'object') {
-    return '❌ Profil panel SMM tidak tersedia.';
+    return '❌ Profil Jasa sosmed tidak tersedia.';
   }
   const balance = data.balance ?? data.funds;
   const currency = data.currency ? ` ${textValue(data.currency)}` : '';
   return [
-    '👤 <b>Profil Panel SMM</b>',
+    '👤 <b>Profil Jasa sosmed</b>',
     '<blockquote>',
     `Username: ${textValue(data.username)}`,
     `Nama: ${textValue(data.full_name ?? data.name)}`,
@@ -155,7 +155,7 @@ export function formatServices(services, category) {
       : 'Belum ada layanan yang tersedia.';
   }
 
-  const lines = [`📈 <b>Daftar layanan panel SMM (${filtered.length})</b>`];
+  const lines = [`📈 <b>Daftar layanan Jasa sosmed (${filtered.length})</b>`];
   let length = lines[0].length;
   let shown = 0;
   for (const service of filtered.slice(0, 30)) {
@@ -190,7 +190,7 @@ export function formatOrderStatus(data, orderId) {
     return `ℹ️ Status order <code>${escapeHtml(truncate(String(orderId), 60))}</code> tidak tersedia.`;
   }
   const lines = [
-    '📋 <b>Status Order Panel SMM</b>',
+    '📋 <b>Status Order Jasa sosmed</b>',
     '<blockquote>',
     `ID Order: <code>${escapeHtml(truncate(String(orderId), 60))}</code>`,
     `Status: ${textValue(item.status)}`,
@@ -372,7 +372,7 @@ async function submitOrder(ctx, session, userId, payload) {
     }
 
     const lines = [
-      '✅ <b>Order Panel SMM berhasil dibuat</b>',
+      '✅ <b>Order Jasa sosmed berhasil dibuat</b>',
       '<blockquote>',
       orderId ? `ID Order: <code>${escapeHtml(truncate(orderId, 60))}</code>` : 'ID Order: tidak dikembalikan panel',
       `Service ID: ${escapeHtml(truncate(String(payload.service), 40))}`,
@@ -400,7 +400,7 @@ function startWizard(ctx, session, type) {
   const label = type === 'comments' ? 'Custom Comments' : 'Default';
   return respondText(ctx, {
     text: [
-      `🧩 <b>Order Panel SMM — ${label}</b>`,
+      `🧩 <b>Order Jasa sosmed — ${label}</b>`,
       `<blockquote>Langkah 1/${total}: kirim ID layanan (service_id). Lihat daftar dengan /layanan.\nKetik /batal untuk membatalkan.</blockquote>`,
     ].join('\n'),
   });
