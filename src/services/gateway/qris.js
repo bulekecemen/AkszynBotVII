@@ -10,6 +10,7 @@ import { pushOrderStatus } from '../orderStatus.js';
 import { notifyAdmin } from '../notify.js';
 import { escapeHtml, rupiah } from '../../ui/format.js';
 import { qrStringCandidate } from '../qris.js';
+import { getSmmAutoPaymentByRef, paySmmFromInvoiceRef } from '../smmAutoPay.js';
 
 function newInvoiceRef() {
   return `TP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
@@ -314,6 +315,14 @@ export async function handleQrisCallback(rawBody, signature) {
   }
   if (result.reason === 'Invoice sudah dikreditkan.') {
     return { status: 200, body: { status: 'ok', duplicate: true } };
+  }
+  // Tagihan pembayaran otomatis Jasa sosmed: jalankan order setelah terbayar.
+  if (getSmmAutoPaymentByRef(ref)) {
+    const paidSmm = await paySmmFromInvoiceRef(ref, 'Callback QRIS otomatis');
+    if (paidSmm?.ok || paidSmm?.processing) {
+      return { status: 200, body: { status: 'ok', smm: paidSmm.payment?.ref || ref } };
+    }
+    return { status: 200, body: { status: 'ignored' } };
   }
   // Bukan topup saldo: cek invoice QRIS order (ref_id maupun nomor invoice provider).
   const order = getOrderByInvoiceRef(ref);

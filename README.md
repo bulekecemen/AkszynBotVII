@@ -489,6 +489,13 @@ secret key tidak pernah ditampilkan ke chat.
   menampilkan ringkasan dan tombol `✅ Bayar & Order`. Saldo dipotong atomik saat tombol ditekan.
   Bila saldo kurang, order tidak dikirim. Bila panel menolak atau gagal, saldo otomatis dikembalikan
   (`refund_balance`). Untuk mode uji admin tanpa potong saldo, set `SMM_PANEL_PAYMENT_ENABLED=false`.
+- **Pembayaran otomatis QRIS** (tampil bila `PAYMENT_AUTO_ENABLED=true` dan `SEKALIPAY_API_KEY` terisi):
+  tombol `💳 Bayar Otomatis (QRIS)` membuat tagihan QRIS SekaliPay sebesar total order lewat
+  `POST /v1/balance` (ref `SMM-...`, disimpan di tabel `smm_auto_payments`). Setelah pembayaran
+  terverifikasi (webhook, callback QRIS, atau polling 25 detik), order Jasa sosmed dijalankan
+  otomatis (klaim atomik, tanpa order ganda) dan hasilnya dikirim ke chat user. Bila panel
+  menolak atau gagal, dana dikembalikan ke saldo user (`refund_balance`) dan admin diberi tahu.
+  Tombol ini juga tampil saat saldo kurang, sehingga user bisa membayar order tanpa isi saldo dulu.
 - Harga jual = `harga panel × jumlah ÷ SMM_PANEL_PRICE_UNIT × SMM_PANEL_CURRENCY_RATE ×
   (1 + SMM_PANEL_MARKUP_PERCENT/100)`, dibulatkan ke atas ke Rupiah. Default harga panel dianggap
   per 1000 jumlah, kurs 1 (sudah Rupiah), markup 0%. Jumlah divalidasi terhadap `min`/`max` layanan;

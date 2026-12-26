@@ -5,6 +5,7 @@ import { api } from './api/client.js';
 import { applyProviderEvent } from './services/orders.js';
 import { handleQrisCallback, payOrderFromQrisInvoice } from './services/gateway/qris.js';
 import { creditAutoTopup } from './services/topup.js';
+import { getSmmAutoPaymentByRef, paySmmFromInvoiceRef } from './services/smmAutoPay.js';
 import { getOrderByInvoiceRef } from './db/orders.js';
 import { logProviderEvent } from './db/provider.js';
 import { catalogStatus } from './services/catalog.js';
@@ -63,6 +64,11 @@ async function processProviderEvent(event, payload) {
     if (ref) {
       const credited = creditAutoTopup(ref, Number(pdata.amount) || 0, 'Webhook QRIS SekaliPay');
       if (credited.ok || credited.reason === 'Invoice sudah dikreditkan.') return;
+      // Tagihan pembayaran otomatis Jasa sosmed: jalankan order setelah terbayar.
+      if (getSmmAutoPaymentByRef(ref)) {
+        await paySmmFromInvoiceRef(ref, 'Webhook QRIS SekaliPay');
+        return;
+      }
       const qrisOrder = getOrderByInvoiceRef(ref);
       if (qrisOrder && qrisOrder.payment_method === 'qris' && ['waiting_payment', 'awaiting_payment', 'draft', 'expired'].includes(qrisOrder.status)) {
         await payOrderFromQrisInvoice(ref, 'Webhook QRIS SekaliPay');

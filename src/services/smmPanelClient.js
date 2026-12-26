@@ -1,4 +1,6 @@
 // Klien API Pusat Panel SMM. Tanpa retry otomatis untuk order (mencegah order ganda).
+import { config } from '../config.js';
+
 const DEFAULT_API_URL = 'https://pusatpanelsmm.com/api/json.php';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_BULK_IDS = 100;
@@ -274,4 +276,29 @@ export function createSmmPanelClient(options = {}) {
       return request(action, params);
     },
   };
+}
+
+/** Klien panel SMM dengan pengaturan dari config/.env (dipakai handler dan pembayaran otomatis). */
+export function buildConfiguredSmmPanelClient() {
+  return createSmmPanelClient({
+    apiUrl: config.smmPanelApiUrl,
+    apiKey: config.smmPanelApiKey,
+    secretKey: config.smmPanelSecretKey,
+    timeout: config.smmPanelTimeoutMs,
+    actions: {
+      refill: config.smmPanelActionRefill,
+      refillMass: config.smmPanelActionRefillMass,
+      cancel: config.smmPanelActionCancel,
+      cancelMass: config.smmPanelActionCancelMass,
+      refillStatus: config.smmPanelActionRefillStatus,
+      refillStatusMass: config.smmPanelActionRefillStatusMass,
+    },
+    fields: {
+      statusId: config.smmPanelFieldStatusId,
+      orderId: config.smmPanelFieldOrderId,
+      orderIds: config.smmPanelFieldOrderIds,
+      refillId: config.smmPanelFieldRefillId,
+      refillIds: config.smmPanelFieldRefillIds,
+    },
+  });
 }

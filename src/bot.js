@@ -54,6 +54,7 @@ import {
 import { handleAddSaldoCommand } from './scenes/adminBalance.js';
 import { startDailyReport } from './handlers/admin/reportAdmin.js';
 import { handleSmmCallback, handleSmmCommand, handleSmmText } from './handlers/smmPanel.js';
+import { pollSmmAutoPayments } from './services/smmAutoPay.js';
 
 const COMMANDS = [
   { command: 'start', description: 'Mulai & buka katalog' },
@@ -191,7 +192,7 @@ export function createBot() {
         session.admin = null;
         session.awaiting = null;
         // Tombol pembayaran Jasa sosmed butuh wizard aktif di session.
-        const keepSmm = ns === 'smm' && ['pay', 'pc'].includes(data.split(':')[1]);
+        const keepSmm = ns === 'smm' && ['pay', 'pc', 'qris'].includes(data.split(':')[1]);
         if (!keepSmm) session.smm = null;
       }
       if (needsVerification(user)) {
@@ -323,6 +324,7 @@ function startSweeps(bot) {
       Promise.resolve()
         .then(() => pollQrisTopups())
         .then(() => pollQrisOrders())
+        .then(() => pollSmmAutoPayments())
         .catch((err) => console.error('[topup] gagal:', err.message));
     }, 25_000),
   );
