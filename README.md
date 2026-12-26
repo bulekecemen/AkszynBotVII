@@ -9,7 +9,7 @@ opsional, struk digital bergambar gaya Canva (fallback teks), serta fitur opsion
 Bot ini adalah hasil refactor dari bot lama (JSON store): command dan logika yang masih jalan
 dipertahankan dan dipindahkan ke struktur baru.
 
-Versi saat ini: **2.2.0** (`package.json`). Daftar fitur per versi ada di [CHANGELOG.md](CHANGELOG.md).
+Versi saat ini: **2.3.0** (`package.json`). Daftar fitur per versi ada di [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -205,7 +205,8 @@ punya `◀️ Kembali`; tiap layar diawali ringkasan blockquote).
 - **Pengguna & Saldo**: Cari user, Tambah/Kurangi saldo (visual + `/addsaldo`), Mutasi,
   Daftar user, Antrean isi saldo manual (konfirmasi/tolak + lihat bukti), Antrean order gagal
   (mutasi saldo / retry / tutup / detail), Broadcast (target semua / aktif 30 hari / pemilik
-  saldo, pratinjau, jeda anti-flood, terjadwal, riwayat).
+  saldo / channel, header `📢 Broadcast dari @username`, tambah channel di pratinjau, jeda
+  anti-flood, terjadwal, riwayat; bot harus jadi admin di channel).
 - **Tampilan Toko**: nama toko, teks banner, on/off banner, foto menu, tentang, pengumuman,
   kontak bantuan, info transfer, Struk Digital, Asisten & FAQ.
 - **Koneksi API**: status API key/secret (dimasker, hanya dari `.env`), URL publik, mode

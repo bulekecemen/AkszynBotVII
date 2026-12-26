@@ -1,6 +1,6 @@
 {
   "name": "topup-store-bot",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "description": "Bot Telegram Topup Store - katalog, order, saldo, struk gambar, backup SQLite (Telegraf v4 ESM + SQLite)",
   "type": "module",

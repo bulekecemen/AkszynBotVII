@@ -2,6 +2,19 @@
 
 Format: versi mengikuti `package.json` (`major.minor.patch`).
 
+## 2.3.0 — 26 Desember 2026
+
+### Broadcast
+
+- Header pengirim di setiap broadcast: `📢 Broadcast dari @username` (atau nama admin bila
+  username kosong). Berlaku untuk broadcast langsung dan terjadwal.
+- Target baru `📡 Kirim ke Channel`: admin mengisi `@username` atau ID `-100...` (beberapa
+  channel dipisah koma, maks 20). Bot harus sudah menjadi admin di channel. Channel yang
+  gagal dikirim dicatat di hasil dan riwayat.
+- Tombol `📡 Tambah Channel` di pratinjau broadcast user: satu broadcast bisa dikirim ke
+  user bot sekaligus ke channel. Kolom `channel_target`, `sender`, `channel_sent`,
+  `channel_failed` ditambah lewat migrasi `012`.
+
 ## 2.2.0 — 26 Desember 2026
 
 ### Jasa sosmed
