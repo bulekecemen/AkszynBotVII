@@ -14,7 +14,8 @@ const MISSING_CREDENTIALS_TEXT =
 const GENERIC_ERROR_TEXT = 'Terjadi kesalahan saat memproses permintaan Jasa sosmed.';
 const SERVICES_TTL_MS = 5 * 60_000;
 const SERVICE_PAGE_SIZE = 8;
-const GROUP_PAGE_SIZE = 20;
+const PLATFORM_PAGE_SIZE = 20;
+const KIND_PAGE_SIZE = 12;
 // Grup layanan dari nama kategori + nama layanan, misalnya "Instagram Followers".
 const PLATFORM_PATTERNS = [
   [/instagram|\big\b/i, 'Instagram'],
@@ -55,6 +56,45 @@ const KIND_PATTERNS = [
   [/joins?/i, 'Joins'],
   [/live/i, 'Live'],
 ];
+const PLATFORM_ICONS = {
+  Instagram: '📸',
+  TikTok: '🎵',
+  YouTube: '▶️',
+  Facebook: '👍',
+  'Twitter/X': '🐦',
+  Telegram: '✈️',
+  WhatsApp: '💬',
+  Spotify: '🎧',
+  Shopee: '🛒',
+  Tokopedia: '🛒',
+  SoundCloud: '☁️',
+  Threads: '🧵',
+  LinkedIn: '💼',
+  Snapchat: '👻',
+  Pinterest: '📌',
+  Twitch: '🎮',
+  Discord: '🎮',
+  Google: '🔎',
+  Line: '💬',
+};
+const KIND_ICONS = {
+  Followers: '👥',
+  Likes: '❤️',
+  Views: '👁️',
+  Comments: '💬',
+  Shares: '🔁',
+  Saves: '🔖',
+  Subscribers: '🔔',
+  Members: '👥',
+  Story: '📖',
+  Plays: '▶️',
+  Streams: '🎧',
+  Votes: '🗳️',
+  Reviews: '⭐',
+  Reposts: '🔁',
+  Joins: '➕',
+  Live: '🔴',
+};
 const PROMPT_REASKS = {
   status: 'Kirim ID order yang ingin dicek.',
   refill: 'Kirim ID order yang ingin di-refill.',
@@ -212,31 +252,51 @@ function detectPattern(text, patterns) {
   return '';
 }
 
-/** Label grup layanan, misalnya "Instagram Followers" atau "TikTok Likes". */
-export function serviceGroupName(service) {
+/** Platform layanan, misalnya "Instagram" atau "TikTok". */
+function servicePlatformName(service) {
   const category = String(service?.category ?? '').trim();
   const name = String(service?.name ?? '').trim();
   const platform = detectPattern(category, PLATFORM_PATTERNS) || detectPattern(name, PLATFORM_PATTERNS);
-  const kindText = `${category} ${name}`;
-  let kind = detectPattern(kindText, KIND_PATTERNS);
-  if (!kind) {
-    const type = `${service?.type ?? ''} ${service?.service_type ?? ''} ${service?.subcategory ?? ''}`.toLowerCase();
-    if (/comment/.test(type)) kind = 'Comments';
-  }
-  if (platform || kind) return [platform, kind].filter(Boolean).join(' ');
+  if (platform) return platform;
   return category || 'Lainnya';
 }
 
-function serviceCategories(items) {
-  const map = new Map();
+/** Jenis layanan, misalnya "Followers", "Likes", atau "Views". */
+function serviceKindLabel(service) {
+  const category = String(service?.category ?? '').trim();
+  const name = String(service?.name ?? '').trim();
+  const kind = detectPattern(`${category} ${name}`, KIND_PATTERNS);
+  if (kind) return kind;
+  const type = `${service?.type ?? ''} ${service?.service_type ?? ''} ${service?.subcategory ?? ''}`.toLowerCase();
+  if (/comment/.test(type)) return 'Comments';
+  return 'Lainnya';
+}
+
+function sortLabel(a, b) {
+  if (a.name === 'Lainnya' && b.name !== 'Lainnya') return 1;
+  if (b.name === 'Lainnya' && a.name !== 'Lainnya') return -1;
+  return a.name.localeCompare(b.name, 'id');
+}
+
+/** Katalog dua tingkat: platform lalu jenis layanan. */
+function buildCatalog(items) {
+  const platformMap = new Map();
   for (const service of items) {
-    const name = serviceGroupName(service);
-    if (!map.has(name)) map.set(name, []);
-    map.get(name).push(service);
+    const platform = servicePlatformName(service);
+    if (!platformMap.has(platform)) platformMap.set(platform, new Map());
+    const kindMap = platformMap.get(platform);
+    const kind = serviceKindLabel(service);
+    if (!kindMap.has(kind)) kindMap.set(kind, []);
+    kindMap.get(kind).push(service);
   }
-  return [...map.entries()]
-    .map(([name, list]) => ({ name, items: list }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  return [...platformMap.entries()]
+    .map(([name, kindMap]) => {
+      const kinds = [...kindMap.entries()]
+        .map(([kindName, list]) => ({ name: kindName, items: list }))
+        .sort(sortLabel);
+      return { name, kinds, count: kinds.reduce((sum, k) => sum + k.items.length, 0) };
+    })
+    .sort(sortLabel);
 }
 
 function serviceKind(service) {
@@ -268,39 +328,47 @@ function serviceDetailText(service) {
 }
 
 function serviceBackKeyboard(service, items) {
-  const cats = serviceCategories(items);
-  const catName = serviceGroupName(service);
-  const catIndex = Math.max(0, cats.findIndex((c) => c.name === catName));
-  const index = cats[catIndex]?.items.findIndex((s) => String(s.id) === String(service.id)) ?? 0;
+  const catalog = buildCatalog(items);
+  const pName = servicePlatformName(service);
+  const kName = serviceKindLabel(service);
+  const pIdx = Math.max(0, catalog.findIndex((p) => p.name === pName));
+  const kinds = catalog[pIdx]?.kinds ?? [];
+  const kIdx = Math.max(0, kinds.findIndex((k) => k.name === kName));
+  const index = kinds[kIdx]?.items.findIndex((s) => String(s.id) === String(service.id)) ?? 0;
   const page = Math.max(1, Math.floor(Math.max(0, index) / SERVICE_PAGE_SIZE) + 1);
   const comments = serviceKind(service) === 'comments';
   return keyboard([
     [
       button(comments ? '💬 Order Custom Comments' : '🛒 Order', `smm:order:${String(service.id).slice(0, 48)}`),
     ],
-    [button('◀️ Kategori', `smm:catc:${catIndex}:${page}`), button('🏠 Menu Utama', 'm:main')],
+    [button('◀️ Kembali', `smm:kind:${pIdx}:${kIdx}:${page}`), button('🏠 Menu Utama', 'm:main')],
   ]);
 }
 
 async function showServicesCatalog(ctx, pageNumber = 1) {
   const items = await loadServices();
-  const cats = serviceCategories(items);
-  if (!cats.length) {
+  const catalog = buildCatalog(items);
+  if (!catalog.length) {
     return respondText(ctx, {
       text: 'Belum ada layanan yang tersedia di panel.',
       keyboard: backKeyboard(),
     });
   }
-  const pages = Math.max(1, Math.ceil(cats.length / GROUP_PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil(catalog.length / PLATFORM_PAGE_SIZE));
   const page = Math.min(Math.max(1, Number(pageNumber) || 1), pages);
-  const start = (page - 1) * GROUP_PAGE_SIZE;
-  const slice = cats.slice(start, start + GROUP_PAGE_SIZE);
+  const start = (page - 1) * PLATFORM_PAGE_SIZE;
+  const slice = catalog.slice(start, start + PLATFORM_PAGE_SIZE);
   const lines = [
     '🛍️ <b>Katalog Jasa sosmed</b>',
-    `<blockquote>Pilih layanan sesuai platform dan jenisnya. Halaman ${page} / ${pages} · Total ${items.length} layanan dalam ${cats.length} pilihan.</blockquote>`,
+    `<blockquote>Pilih platform layanan. Halaman ${page} / ${pages} · Total ${items.length} layanan dalam ${catalog.length} platform.</blockquote>`,
   ];
   const rows = chunk(
-    slice.map((c, i) => button(truncateButton(`📂 ${c.name} (${c.items.length})`, 40), `smm:catc:${start + i}:1`)),
+    slice.map((p, i) =>
+      button(
+        truncateButton(`${PLATFORM_ICONS[p.name] || '📱'} ${p.name} (${p.count})`, 40),
+        `smm:plat:${start + i}:1`,
+      ),
+    ),
     2,
   );
   const nav = [];
@@ -312,17 +380,50 @@ async function showServicesCatalog(ctx, pageNumber = 1) {
   return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
 }
 
-async function showServiceCategory(ctx, catIndex, pageNumber) {
+async function showServicePlatform(ctx, platformIndex, pageNumber = 1) {
   const items = await loadServices();
-  const cats = serviceCategories(items);
-  const cat = cats[catIndex];
-  if (!cat) return showServicesCatalog(ctx);
-  const pages = Math.max(1, Math.ceil(cat.items.length / SERVICE_PAGE_SIZE));
+  const catalog = buildCatalog(items);
+  const platform = catalog[Math.trunc(Number(platformIndex))];
+  if (!platform) return showServicesCatalog(ctx);
+  const pages = Math.max(1, Math.ceil(platform.kinds.length / KIND_PAGE_SIZE));
   const page = Math.min(Math.max(1, Number(pageNumber) || 1), pages);
-  const slice = cat.items.slice((page - 1) * SERVICE_PAGE_SIZE, page * SERVICE_PAGE_SIZE);
+  const start = (page - 1) * KIND_PAGE_SIZE;
+  const slice = platform.kinds.slice(start, start + KIND_PAGE_SIZE);
   const lines = [
-    `📂 <b>${escapeHtml(truncate(cat.name, 80))}</b>`,
-    `<blockquote>Halaman ${page} / ${pages} · Total ${cat.items.length} layanan</blockquote>`,
+    `${PLATFORM_ICONS[platform.name] || '📱'} <b>${escapeHtml(truncate(platform.name, 80))}</b>`,
+    `<blockquote>Pilih jenis layanan. Halaman ${page} / ${pages} · Total ${platform.count} layanan dalam ${platform.kinds.length} jenis.</blockquote>`,
+  ];
+  const rows = chunk(
+    slice.map((kind, i) =>
+      button(
+        truncateButton(`${KIND_ICONS[kind.name] || '📂'} ${kind.name} (${kind.items.length})`, 40),
+        `smm:kind:${Math.trunc(Number(platformIndex))}:${start + i}:1`,
+      ),
+    ),
+    2,
+  );
+  const nav = [];
+  if (page > 1) nav.push(button('⬅️ Sebelumnya', `smm:plat:${Math.trunc(Number(platformIndex))}:${page - 1}`));
+  if (page < pages) nav.push(button('➡️ Berikutnya', `smm:plat:${Math.trunc(Number(platformIndex))}:${page + 1}`));
+  if (nav.length) rows.push(nav);
+  rows.push([button('◀️ Katalog', 'smm:cat'), button('🏠 Menu Utama', 'm:main')]);
+  return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
+}
+
+async function showServiceKind(ctx, platformIndex, kindIndex, pageNumber = 1) {
+  const items = await loadServices();
+  const catalog = buildCatalog(items);
+  const pIdx = Math.trunc(Number(platformIndex));
+  const kIdx = Math.trunc(Number(kindIndex));
+  const platform = catalog[pIdx];
+  const kind = platform?.kinds[kIdx];
+  if (!kind) return showServicesCatalog(ctx);
+  const pages = Math.max(1, Math.ceil(kind.items.length / SERVICE_PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(pageNumber) || 1), pages);
+  const slice = kind.items.slice((page - 1) * SERVICE_PAGE_SIZE, page * SERVICE_PAGE_SIZE);
+  const lines = [
+    `${KIND_ICONS[kind.name] || '📂'} <b>${escapeHtml(truncate(`${platform.name} ${kind.name}`, 80))}</b>`,
+    `<blockquote>Halaman ${page} / ${pages} · Total ${kind.items.length} layanan</blockquote>`,
   ];
   const rows = slice.map((service) => {
     const icon = serviceKind(service) === 'comments' ? '💬' : '📈';
@@ -334,10 +435,13 @@ async function showServiceCategory(ctx, catIndex, pageNumber) {
     return [button(label, `smm:svc:${String(service.id).slice(0, 48)}`)];
   });
   const nav = [];
-  if (page > 1) nav.push(button('⬅️ Sebelumnya', `smm:catc:${catIndex}:${page - 1}`));
-  if (page < pages) nav.push(button('➡️ Berikutnya', `smm:catc:${catIndex}:${page + 1}`));
+  if (page > 1) nav.push(button('⬅️ Sebelumnya', `smm:kind:${pIdx}:${kIdx}:${page - 1}`));
+  if (page < pages) nav.push(button('➡️ Berikutnya', `smm:kind:${pIdx}:${kIdx}:${page + 1}`));
   if (nav.length) rows.push(nav);
-  rows.push([button('◀️ Kategori', 'smm:cat'), button('🏠 Menu Utama', 'm:main')]);
+  rows.push([
+    button(truncateButton(`◀️ ${platform.name}`, 24), `smm:plat:${pIdx}:1`),
+    button('🏠 Menu Utama', 'm:main'),
+  ]);
   return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
 }
 
@@ -428,7 +532,9 @@ export function formatServices(services, category) {
   const keyword = String(category ?? '').trim().toLowerCase();
   const filtered = keyword
     ? services.filter((service) =>
-        `${String(service?.category ?? '')} ${serviceGroupName(service)}`.toLowerCase().includes(keyword),
+        `${String(service?.category ?? '')} ${servicePlatformName(service)} ${serviceKindLabel(service)}`
+          .toLowerCase()
+          .includes(keyword),
       )
     : services;
 
@@ -925,7 +1031,11 @@ export async function handleSmmCallback(ctx, session, parts = []) {
       case 'cat':
         return await showServicesCatalog(ctx, Number(parts[2]) || 1);
       case 'catc':
-        return await showServiceCategory(ctx, Number(parts[2]), Number(parts[3]) || 1);
+        return await showServicesCatalog(ctx);
+      case 'plat':
+        return await showServicePlatform(ctx, Number(parts[2]), Number(parts[3]) || 1);
+      case 'kind':
+        return await showServiceKind(ctx, Number(parts[2]), Number(parts[3]), Number(parts[4]) || 1);
       case 'svc':
         return await showServiceDetail(ctx, arg);
       case 'order':
