@@ -14,6 +14,47 @@ const MISSING_CREDENTIALS_TEXT =
 const GENERIC_ERROR_TEXT = 'Terjadi kesalahan saat memproses permintaan Jasa sosmed.';
 const SERVICES_TTL_MS = 5 * 60_000;
 const SERVICE_PAGE_SIZE = 8;
+const GROUP_PAGE_SIZE = 20;
+// Grup layanan dari nama kategori + nama layanan, misalnya "Instagram Followers".
+const PLATFORM_PATTERNS = [
+  [/instagram|\big\b/i, 'Instagram'],
+  [/tiktok/i, 'TikTok'],
+  [/youtube|\byt\b/i, 'YouTube'],
+  [/facebook|\bfb\b/i, 'Facebook'],
+  [/twitter|\bx\b/i, 'Twitter/X'],
+  [/telegram/i, 'Telegram'],
+  [/whatsapp|\bwa\b/i, 'WhatsApp'],
+  [/spotify/i, 'Spotify'],
+  [/shopee/i, 'Shopee'],
+  [/tokopedia/i, 'Tokopedia'],
+  [/soundcloud/i, 'SoundCloud'],
+  [/threads/i, 'Threads'],
+  [/linkedin/i, 'LinkedIn'],
+  [/snapchat/i, 'Snapchat'],
+  [/pinterest/i, 'Pinterest'],
+  [/twitch/i, 'Twitch'],
+  [/discord/i, 'Discord'],
+  [/google/i, 'Google'],
+  [/\bline\b/i, 'Line'],
+];
+const KIND_PATTERNS = [
+  [/followers?|\bfollow\b|pengikut/i, 'Followers'],
+  [/\blikes?\b|\bsuka\b/i, 'Likes'],
+  [/\bviews?\b|ditonton|viewer/i, 'Views'],
+  [/comments?|komentar/i, 'Comments'],
+  [/shares?/i, 'Shares'],
+  [/saves?/i, 'Saves'],
+  [/subscribers?|\bsubs\b/i, 'Subscribers'],
+  [/members?/i, 'Members'],
+  [/stor(y|ies)/i, 'Story'],
+  [/\bplays?\b/i, 'Plays'],
+  [/\bstreams?\b/i, 'Streams'],
+  [/\bvotes?\b/i, 'Votes'],
+  [/\breviews?\b/i, 'Reviews'],
+  [/reposts?|retweets?/i, 'Reposts'],
+  [/joins?/i, 'Joins'],
+  [/live/i, 'Live'],
+];
 const PROMPT_REASKS = {
   status: 'Kirim ID order yang ingin dicek.',
   refill: 'Kirim ID order yang ingin di-refill.',
@@ -164,10 +205,32 @@ async function loadServices(force = false) {
   return items;
 }
 
+function detectPattern(text, patterns) {
+  for (const [pattern, label] of patterns) {
+    if (pattern.test(text)) return label;
+  }
+  return '';
+}
+
+/** Label grup layanan, misalnya "Instagram Followers" atau "TikTok Likes". */
+export function serviceGroupName(service) {
+  const category = String(service?.category ?? '').trim();
+  const name = String(service?.name ?? '').trim();
+  const platform = detectPattern(category, PLATFORM_PATTERNS) || detectPattern(name, PLATFORM_PATTERNS);
+  const kindText = `${category} ${name}`;
+  let kind = detectPattern(kindText, KIND_PATTERNS);
+  if (!kind) {
+    const type = `${service?.type ?? ''} ${service?.service_type ?? ''} ${service?.subcategory ?? ''}`.toLowerCase();
+    if (/comment/.test(type)) kind = 'Comments';
+  }
+  if (platform || kind) return [platform, kind].filter(Boolean).join(' ');
+  return category || 'Lainnya';
+}
+
 function serviceCategories(items) {
   const map = new Map();
   for (const service of items) {
-    const name = String(service.category ?? '').trim() || 'Lainnya';
+    const name = serviceGroupName(service);
     if (!map.has(name)) map.set(name, []);
     map.get(name).push(service);
   }
@@ -206,7 +269,7 @@ function serviceDetailText(service) {
 
 function serviceBackKeyboard(service, items) {
   const cats = serviceCategories(items);
-  const catName = String(service.category ?? '').trim() || 'Lainnya';
+  const catName = serviceGroupName(service);
   const catIndex = Math.max(0, cats.findIndex((c) => c.name === catName));
   const index = cats[catIndex]?.items.findIndex((s) => String(s.id) === String(service.id)) ?? 0;
   const page = Math.max(1, Math.floor(Math.max(0, index) / SERVICE_PAGE_SIZE) + 1);
@@ -219,7 +282,7 @@ function serviceBackKeyboard(service, items) {
   ]);
 }
 
-async function showServicesCatalog(ctx) {
+async function showServicesCatalog(ctx, pageNumber = 1) {
   const items = await loadServices();
   const cats = serviceCategories(items);
   if (!cats.length) {
@@ -228,14 +291,22 @@ async function showServicesCatalog(ctx) {
       keyboard: backKeyboard(),
     });
   }
+  const pages = Math.max(1, Math.ceil(cats.length / GROUP_PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(pageNumber) || 1), pages);
+  const start = (page - 1) * GROUP_PAGE_SIZE;
+  const slice = cats.slice(start, start + GROUP_PAGE_SIZE);
   const lines = [
     '🛍️ <b>Katalog Jasa sosmed</b>',
-    `<blockquote>Pilih kategori layanan. Total: ${items.length} layanan dalam ${cats.length} kategori.</blockquote>`,
+    `<blockquote>Pilih layanan sesuai platform dan jenisnya. Halaman ${page} / ${pages} · Total ${items.length} layanan dalam ${cats.length} pilihan.</blockquote>`,
   ];
   const rows = chunk(
-    cats.map((c, index) => button(truncateButton(`📂 ${c.name} (${c.items.length})`, 40), `smm:catc:${index}:1`)),
+    slice.map((c, i) => button(truncateButton(`📂 ${c.name} (${c.items.length})`, 40), `smm:catc:${start + i}:1`)),
     2,
   );
+  const nav = [];
+  if (page > 1) nav.push(button('⬅️ Sebelumnya', `smm:cat:${page - 1}`));
+  if (page < pages) nav.push(button('➡️ Berikutnya', `smm:cat:${page + 1}`));
+  if (nav.length) rows.push(nav);
   rows.push([button('👤 Saldo Panel', 'smm:profile'), button('📋 Cek Status', 'smm:status')]);
   rows.push([button('◀️ Jasa sosmed', 'smm:menu'), button('🏠 Menu Utama', 'm:main')]);
   return respondText(ctx, { text: lines.join('\n'), keyboard: keyboard(rows) });
@@ -357,9 +428,7 @@ export function formatServices(services, category) {
   const keyword = String(category ?? '').trim().toLowerCase();
   const filtered = keyword
     ? services.filter((service) =>
-        String(service?.category ?? '')
-          .toLowerCase()
-          .includes(keyword),
+        `${String(service?.category ?? '')} ${serviceGroupName(service)}`.toLowerCase().includes(keyword),
       )
     : services;
 
@@ -854,7 +923,7 @@ export async function handleSmmCallback(ctx, session, parts = []) {
   try {
     switch (action) {
       case 'cat':
-        return await showServicesCatalog(ctx);
+        return await showServicesCatalog(ctx, Number(parts[2]) || 1);
       case 'catc':
         return await showServiceCategory(ctx, Number(parts[2]), Number(parts[3]) || 1);
       case 'svc':

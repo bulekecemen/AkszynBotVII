@@ -33,6 +33,10 @@ export function mainMenuKeyboard({ counts, admin = false, lang = 'id', maintenan
     button(truncateButton(`${c.emoji} ${c.short} (${counts[c.key] || 0})`, 30), `cat:${c.key}:1`),
   );
   const allButton = button(truncateButton(`🔎 Semua (${counts.semua || 0})`, 30), 'cat:semua:1');
+  // Jasa sosmed hanya tampil bila fitur aktif dan user berhak memakainya. Letaknya di atas.
+  if (config.smmPanelEnabled && (!config.smmPanelAdminOnly || admin)) {
+    rows.push([button('📈 Jasa sosmed', 'smm:menu')]);
+  }
   rows.push(...chunk([allButton, ...catButtons], 2));
   rows.push([button(t(lang, 'topup'), 'bal:menu'), button(t(lang, 'orders'), 'hist:list')]);
   const extras = [button(t(lang, 'search'), 'cari:semua'), button(t(lang, 'guide'), 'panduan')];
@@ -42,10 +46,6 @@ export function mainMenuKeyboard({ counts, admin = false, lang = 'id', maintenan
   if (config.referralEnabled) rows.push([button(t(lang, 'referral'), 'ref:menu')]);
   if (config.langToggleEnabled) {
     rows.push([button('🌏 Bahasa / Language', 'lang:menu')]);
-  }
-  // Jasa sosmed hanya tampil bila fitur aktif dan user berhak memakainya.
-  if (config.smmPanelEnabled && (!config.smmPanelAdminOnly || admin)) {
-    rows.push([button('📈 Jasa sosmed', 'smm:menu')]);
   }
   if (admin) rows.push([button(t(lang, 'admin'), 'adm:home')]);
   if (maintenance) rows.push([button(t(lang, 'mainMenu'), 'm:main')]);
