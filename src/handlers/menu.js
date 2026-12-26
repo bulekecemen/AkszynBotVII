@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { isAdmin } from '../config.js';
 import { counts } from '../services/catalog.js';
 import { menuBanner, maintenanceBannerText } from '../services/theme.js';
@@ -9,6 +10,20 @@ import { escapeHtml, formatDateShort, formatUptime, rupiah, truncate } from '../
 import { langOf, menuHeading, t } from '../ui/messages.js';
 import { mainMenuKeyboard } from '../keyboards/mainMenu.js';
 import { respondPhoto, respondRich, respondText } from '../ui/respond.js';
+
+const require = createRequire(import.meta.url);
+/** Versi bot dibaca dari package.json saat bot start. */
+export const BOT_VERSION = (() => {
+  try {
+    return String(require('../../package.json').version || '').trim();
+  } catch {
+    return '';
+  }
+})();
+
+function versionLine() {
+  return BOT_VERSION ? `🤖 Versi bot: ${escapeHtml(BOT_VERSION)}` : '';
+}
 
 export function memberLines(user, { admin = false } = {}) {
   const orders = userOrders(user.id, 500);
@@ -113,6 +128,7 @@ export function buildMainMenuRich({ user, banner, lang, maintenance, admin = fal
   }
   if (banner.supportContact) parts.push(`<p>☎️ Bantuan: ${escapeHtml(banner.supportContact)}</p>`);
   parts.push(`<p>${escapeHtml(t(lang, 'chooseCategory'))}</p>`);
+  if (BOT_VERSION) parts.push(`<p>🤖 Versi bot: ${escapeHtml(BOT_VERSION)}</p>`);
   return parts.join('\n');
 }
 
@@ -134,6 +150,7 @@ export function buildMenuCaption({ user, banner, lang, maintenance, admin = fals
     ...sections.filter(([key, value]) => value && active.has(key)).map(([, value]) => `\n${value}`),
     withTable ? `\n${memberTableBlock(user, { admin })}` : '',
     `\n\n${escapeHtml(t(lang, 'chooseCategory'))}`,
+    versionLine() ? `\n${versionLine()}` : '',
   ].join('');
   let caption = make(true);
   for (const key of ['about', 'announce', 'support', 'text', 'maint']) {
@@ -142,7 +159,11 @@ export function buildMenuCaption({ user, banner, lang, maintenance, admin = fals
     caption = make(true);
   }
   if (caption.length > 1000) caption = make(false);
-  if (caption.length > 1000) caption = [menuHeading(banner.storeName, lang), escapeHtml(t(lang, 'chooseCategory'))].join('\n\n');
+  if (caption.length > 1000) {
+    caption = [menuHeading(banner.storeName, lang), escapeHtml(t(lang, 'chooseCategory')), versionLine()]
+      .filter(Boolean)
+      .join('\n\n');
+  }
   return caption;
 }
 
@@ -200,6 +221,7 @@ export async function showMainMenu(ctx) {
   if (banner.about) lines.push('', `📄 <b>Tentang ${escapeHtml(banner.storeName)}</b>`, `<blockquote>${escapeHtml(banner.about)}</blockquote>`);
   if (banner.supportContact) lines.push(`☎️ Bantuan: ${escapeHtml(banner.supportContact)}`);
   lines.push('', escapeHtml(t(lang, 'chooseCategory')));
+  if (BOT_VERSION) lines.push('', versionLine());
 
   const text = truncate(lines.join('\n'), 4000);
 
